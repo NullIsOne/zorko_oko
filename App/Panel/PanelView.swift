@@ -1,0 +1,210 @@
+import ImageIO
+import SwiftUI
+import ZorkoCore
+import ZorkoShared
+
+/// Панель в строке меню: источник, режимы Kinect, выходное разрешение, превью, статус.
+struct PanelView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            PreviewView(image: model.preview)
+            statusSection
+            Divider()
+            sourcePicker
+            sourceSettings
+            resolutionRow
+            Divider()
+            footer
+        }
+        .padding(14)
+        .frame(width: 340)
+        .onAppear {
+            model.refreshCameras()
+            model.cameraPermission.refresh()
+        }
+    }
+}
+
+// MARK: - Private
+
+private extension PanelView {
+    var statusSection: some View {
+        Group {
+            StatusRow(title: "Источник", text: model.sourceStatusText, ok: model.sourceState == .running)
+            StatusRow(title: model.cameraName,
+                      text: model.cameraConnected ? "Кадры уходят в камеру" : cameraHint,
+                      ok: model.cameraConnected)
+        }
+    }
+
+    var sourcePicker: some View {
+        @Bindable var model = model
+        return Picker("Источник", selection: $model.selection) {
+            Text("Kinect").tag(SourceSelection.kinect)
+            ForEach(model.cameras) { camera in
+                Text(camera.name).tag(SourceSelection.camera(id: camera.id))
+            }
+            if model.selectedCameraMissing, case .camera(let id) = model.selection {
+                Text("Отключённая камера").tag(SourceSelection.camera(id: id))
+            }
+        }
+    }
+
+    @ViewBuilder
+    var resolutionRow: some View {
+        @Bindable var model = model
+        if model.outputFormats.count > 1 {
+            Picker("Разрешение", selection: $model.outputFormat) {
+                ForEach(model.outputFormats, id: \.self) { Text($0.title).tag($0) }
+            }
+        } else {
+            LabeledContent("Разрешение", value: model.outputFormat.title)
+        }
+    }
+
+    /// Высота места под настройки источника: одна и та же для Kinect и вебки, чтобы панель не прыгала
+    /// при переключении (по самому высокому варианту — Kinect с кнопкой «Повторить»).
+    static let sourceSettingsHeight: CGFloat = 120
+
+    var sourceSettings: some View {
+        Group {
+            if model.selection == .kinect {
+                KinectControls()
+            } else {
+                CameraInfo()
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: Self.sourceSettingsHeight, maxHeight: Self.sourceSettingsHeight,
+               alignment: .topLeading)
+    }
+
+    var footer: some View {
+        HStack {
+            Button("Разрешения и установка…") {
+                openWindow(id: OnboardingView.windowID)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            Spacer()
+            Button("Выйти") { NSApp.terminate(nil) }
+        }
+    }
+
+    var cameraHint: String {
+        guard AppModel.usesOwnExtension else {
+            return "Камера OBS не найдена"
+        }
+        return switch model.installer.state {
+        case .activated: "Расширение установлено, ждём камеру"
+        case .needsApproval: "Разрешите расширение в Системных настройках"
+        case .notInApplications: "Переместите Zorko Oko в «Программы»"
+        case .failed: "Расширение не установлено"
+        default: "Подключение…"
+        }
+    }
+}
+
+/// Настройки вебки: устройство, что реально приходит, и подсказка про разрешение.
+private struct CameraInfo: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LabeledContent("Камера", value: model.selectedCameraName)
+            LabeledContent("Вход", value: model.inputDescription)
+            if model.cameraPermissionBlocksSource {
+                HStack {
+                    Text("Вебкам нужно разрешение «Камера»").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Открыть настройки") { NSWorkspace.shared.open(CameraPermission.settingsURL) }
+                }
+            }
+        }
+        .lineLimit(1)
+    }
+}
+
+private struct KinectControls: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Режим", selection: $model.kinectMode) {
+                ForEach(KinectVideoMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            HStack {
+                Text("Наклон")
+                Slider(value: $model.tilt, in: KinectSource.tiltRange, step: 1) { editing in
+                    if !editing {
+                        model.applyTilt()
+                    }
+                }
+                Text("\(Int(model.tilt))°").monospacedDigit().frame(width: 36, alignment: .trailing)
+            }
+            .disabled(!model.motorAvailable)
+
+            Toggle("Индикатор записи на светодиоде", isOn: $model.recordingIndicator)
+                .help("Мигает красным, пока камеру читает звонок; в покое — зелёный")
+                .disabled(!model.motorAvailable)
+
+            if !model.motorAvailable, model.sourceState == .running {
+                HStack {
+                    Text("Мотор не захватился").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Повторить") { model.retryMotor() }
+                }
+            }
+        }
+    }
+}
+
+struct StatusRow: View {
+    let title: String
+    let text: String
+    let ok: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Circle().fill(ok ? Color.green : Color.orange).frame(width: 8, height: 8)
+            Text(title).fontWeight(.medium)
+            Spacer()
+            Text(text)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(text)
+        }
+        .font(.callout)
+    }
+}
+
+#if DEBUG
+/// Отладка вёрстки без доступа к строке меню: `ZORKO_PANEL_SNAPSHOT=/tmp/panel.png` — через 8 с после запуска
+/// панель с живой моделью рисуется в PNG. ImageRenderer берёт идеальный размер вида, как и окно MenuBarExtra.
+@MainActor
+enum PanelSnapshot {
+    static func scheduleIfRequested(model: AppModel) {
+        guard let path = ProcessInfo.processInfo.environment["ZORKO_PANEL_SNAPSHOT"] else {
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(8))
+            let renderer = ImageRenderer(content: PanelView().environment(model).fixedSize())
+            renderer.scale = 2
+            guard let image = renderer.cgImage,
+                  let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL,
+                                                                    "public.png" as CFString, 1, nil)
+            else {
+                return
+            }
+            CGImageDestinationAddImage(destination, image, nil)
+            CGImageDestinationFinalize(destination)
+        }
+    }
+}
+#endif

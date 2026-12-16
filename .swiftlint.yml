@@ -1,0 +1,105 @@
+# Кодстайл проекта. Проверено на SwiftLint 0.59.
+# Запуск: swiftlint lint (из корня репозитория); в Xcode — build phase scripts/swiftlint.sh.
+
+only_rules:
+    - class_delegate_protocol
+    - closing_brace
+    - closure_end_indentation
+    - closure_parameter_position
+    - closure_spacing
+    - collection_alignment
+    - colon
+    - comma
+    - control_statement
+    - convenience_type
+    - custom_rules
+    - cyclomatic_complexity
+    - duplicate_imports
+    - empty_count
+    - empty_parameters
+    - empty_parentheses_with_trailing_closure
+    - empty_string
+    - explicit_init
+    - first_where
+    - force_cast
+    - force_try
+    - force_unwrapping
+    - function_parameter_count
+    - implicit_getter
+    - implicitly_unwrapped_optional
+    - last_where
+    - leading_whitespace
+    - legacy_cggeometry_functions
+    - legacy_constant
+    - legacy_constructor
+    - legacy_hashing
+    - legacy_nsgeometry_functions
+    - line_length
+    - literal_expression_end_indentation
+    - mark
+    - operator_usage_whitespace
+    - redundant_discardable_let
+    - redundant_optional_initialization
+    - redundant_nil_coalescing
+    - redundant_void_return
+    - return_arrow_whitespace
+    - shorthand_operator
+    - statement_position
+    - syntactic_sugar
+    - todo
+    - toggle_bool
+    - trailing_newline
+    - trailing_semicolon
+    - trailing_whitespace
+    - unused_import
+    - unused_optional_binding
+    - unused_setter_value
+    - vertical_whitespace
+    - void_return
+    - private_outlet
+    - strong_iboutlet
+
+excluded:
+    - research
+    - tools
+    - .build
+    - Packages/*/.build
+    - "**/.build"
+
+custom_rules:
+    mark_newlines:
+        included: ".*.swift"
+        name: "MARK newlines surrounding"
+        regex: '(([}{)\w \t]+\n{1}[ \t]*)(\/\/ MARK: - [\w ]*))|((\/\/ MARK: - [\w ]*)(\n{1}[ \t]*\w+))'
+        message: "Every MARK should be surrounded with 1 newline before and 1 after it"
+        severity: warning
+
+    class_modificators_order:
+        include: ".*.swift"
+        name: "Class modificators order"
+        regex: "final (public|private|open)"
+        message: "Modificator should precede keyword final"
+
+    func_modificators_order:
+        include: ".*.swift"
+        name: "Func modificators order"
+        regex: "(static|class) (public|private|open) func"
+        message: "Modificator should precede keyword static or class"
+
+    big_conditional_returns_on_newline:
+        name: "Conditional Returns on Newline"
+        message: "Conditional statements should always return on the next line"
+        regex: '(guard|if)[^\n]{40,}return'
+
+line_length:
+    warning: 140
+    error: 200
+    ignores_urls: true
+    ignores_function_declarations: true
+    ignores_comments: true
+    ignores_interpolated_strings: true
+
+empty_count:
+  only_after_dot: true
+
+reporter: "xcode"

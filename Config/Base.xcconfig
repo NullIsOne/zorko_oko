@@ -1,0 +1,21 @@
+// Общие настройки сборки ZorkoOko и ZorkoCamera.
+// Подключён как базовый xcconfig проекта (уровень project) для всех конфигураций.
+//
+// ID команды подписи в git не хранится: скопируйте Config/Local.xcconfig.example
+// в Config/Local.xcconfig и впишите свой DEVELOPMENT_TEAM (Xcode → Settings → Accounts).
+// Local.xcconfig в .gitignore. Без него сборка идёт, но подпись не настроена.
+
+CODE_SIGN_STYLE = Automatic
+MACOSX_DEPLOYMENT_TARGET = 14.0
+SWIFT_VERSION = 6.0
+
+// Куда приложение выводит кадры:
+//   obs       — в OBS Virtual Camera (по умолчанию; подпись бесплатным Personal Team);
+//   extension — в своё расширение «Zorko Camera» (нужна capability System Extension,
+//               то есть платный Apple Developer Program; собирать схемой «ZorkoOko + Zorko Camera»).
+// Переопределяется в Config/Local.xcconfig.
+ZORKO_OUTPUT = obs
+ZORKO_SWIFT_CONDITIONS_obs =
+ZORKO_SWIFT_CONDITIONS_extension = ZORKO_CAMERA_EXTENSION
+
+#include? "Local.xcconfig"

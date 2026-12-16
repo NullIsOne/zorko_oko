@@ -1,0 +1,15 @@
+# Кодстайл проекта: настройки SwiftFormat (проверено на SwiftFormat 0.55).
+# Запуск: swiftformat . (из корня репозитория).
+--exclude research,tools,**/.build,**/Package.swift
+
+# format options
+
+--swiftversion 6.0
+--importgrouping testable-bottom
+--trimwhitespace nonblank-lines
+--lineaftermarks true
+--semicolons inline
+--elseposition same-line
+
+# rules
+--disable redundantSelf, redundantInit, fileHeader, hoistPatternLet, isEmpty, linebreaks, strongOutlets, wrapMultilineStatementBraces, redundantType, trailingCommas, indent, blankLinesAtEndOfScope, blankLinesAtStartOfScope, elseOnSameLine, braces, redundantReturn

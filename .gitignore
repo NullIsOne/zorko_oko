@@ -1,3 +1,14 @@
 research/
 tools/kgrab/kgrab
 tools/kmotor/kmotor
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+.build/
+.swiftpm/
+
+# Локальные настройки подписи (ID команды не публикуем)
+Config/Local.xcconfig
