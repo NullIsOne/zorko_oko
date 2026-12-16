@@ -1,5 +1,5 @@
 #!/bin/bash
-# Zorko Oko setup: checks and installs what a Mac needs to use a Kinect for Xbox 360.
+# Zorko Oko — Kinect support: checks and installs what a Mac needs to use a Kinect for Xbox 360.
 #
 #   scripts/kinect-setup.sh            same as --check
 #   scripts/kinect-setup.sh --check    diagnostics only, changes nothing
@@ -123,7 +123,7 @@ if [ -n "$KINECT" ]; then
     add usb_busy ok "No other app holds the Kinect"
   elif printf '%s' "$HOLDERS" | grep -q 'Google Chrome'; then
     add usb_busy warn "Google Chrome holds the Kinect open ($HOLDERS)" \
-      "Video works, but firmware upload, tilt motor and microphones need Chrome closed"
+      "Everything works, but capture may need a few retries; close Chrome if the Kinect does not start"
   else
     add usb_busy warn "Held open by: $HOLDERS" "Close these apps if the Kinect does not start"
   fi
