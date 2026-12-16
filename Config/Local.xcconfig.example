@@ -1,0 +1,8 @@
+// Скопируйте в Config/Local.xcconfig (он в .gitignore) и впишите ID своей команды.
+// ID видно в Xcode → Settings → Accounts → команда, или в developer.apple.com → Membership.
+// Подойдёт и бесплатный Personal Team.
+
+DEVELOPMENT_TEAM = 
+
+// Вывод в своё расширение «Zorko Camera» вместо OBS Virtual Camera (нужен платный аккаунт):
+// ZORKO_OUTPUT = extension
