@@ -5,7 +5,9 @@
 Zoom, Телемост, FaceTime и другие приложения видят Zorko Oko как обычные устройства
 «Zorko Camera» и «Zorko Microphone».
 
-> **Статус:** этап 0.0 (проверка железа) пройден, приложения пока нет. План и этапы — в [ROADMAP.md](ROADMAP.md),
+> **Статус:** идёт этап 0.1 (виртуальная камера): приложение в строке меню выводит Kinect или вебку
+> в камеру «OBS Virtual Camera» — временный мост, пока своё расширение «Zorko Camera» не подписать
+> (см. [docs/stages/0.1.md](docs/stages/0.1.md)). План и этапы — в [ROADMAP.md](ROADMAP.md),
 > итоги проверки Kinect — в [docs/hardware/kinect-1473.md](docs/hardware/kinect-1473.md).
 
 ## Ключевые возможности (планируются)
