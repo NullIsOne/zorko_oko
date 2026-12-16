@@ -149,28 +149,38 @@ else
     "Run --install: it downloads the Xbox 360 update from xbox.com and extracts audios.bin"
 fi
 
-# 7. Live camera test: a few seconds of frames, with retries (the first start after a crash often fails)
+# 7. Live camera test: a few seconds of frames, with retries (the first start after a crash often fails).
+# Uses tools/kgrab, which opens only the camera: freenect-camtest also grabs the audio part,
+# and fails when another app (Chrome) holds it.
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+KGRAB="$ROOT/tools/kgrab/kgrab"
 if [ "$LIVE_TEST" = 1 ] && [ -n "$KINECT" ] && [ -n "$FREENECT_BIN" ]; then
-  LOG=$(mktemp)
-  best_v=0; best_d=0
-  for try in 1 2 3; do
-    "$FREENECT_BIN/freenect-camtest" >"$LOG" 2>&1 & pid=$!
-    perl -e 'select(undef,undef,undef,4)'
-    kill -INT $pid 2>/dev/null
-    perl -e 'select(undef,undef,undef,1.5)'
-    kill -0 $pid 2>/dev/null && kill -TERM $pid 2>/dev/null
-    wait $pid 2>/dev/null
-    v=$(grep -c 'Received video' "$LOG"); d=$(grep -c 'Received depth' "$LOG")
-    [ "$v" -gt "$best_v" ] && best_v=$v
-    [ "$d" -gt "$best_d" ] && best_d=$d
-    [ "$v" -gt 60 ] && [ "$d" -gt 60 ] && break
-  done
-  rm -f "$LOG"
-  if [ "$best_v" -gt 60 ] && [ "$best_d" -gt 60 ]; then
-    add camera ok "Color and depth frames arrive (attempt $try, $best_v color / $best_d depth in 4 s)"
+  if [ ! -x "$KGRAB" ] || [ "$ROOT/tools/kgrab/kgrab.c" -nt "$KGRAB" ]; then
+    PKG_CONFIG_PATH="$($BREW --prefix libfreenect)/lib/pkgconfig" \
+      clang -O2 -o "$KGRAB" "$ROOT/tools/kgrab/kgrab.c" \
+      $(PKG_CONFIG_PATH="$($BREW --prefix libfreenect)/lib/pkgconfig" pkg-config --cflags --libs libfreenect 2>/dev/null) \
+      >/dev/null 2>&1
+  fi
+  if [ ! -x "$KGRAB" ]; then
+    add camera fail "Could not build tools/kgrab for the camera test" "Install Xcode Command Line Tools: xcode-select --install"
   else
-    add camera fail "Kinect camera does not stream ($best_v color / $best_d depth frames)" \
-      "Unplug the Kinect power adapter for 5 seconds and try again"
+    TMP=$(mktemp -d)
+    best_v=0; best_d=0
+    for try in 1 2 3 4; do
+      "$KGRAB" rgb mm 3 "$TMP" >/dev/null 2>&1
+      v=$(sed -n 's/^video=.* frames=\([0-9]*\).*/\1/p' "$TMP/stats.txt" 2>/dev/null); v=${v:-0}
+      d=$(sed -n 's/^depth=.* frames=\([0-9]*\).*/\1/p' "$TMP/stats.txt" 2>/dev/null); d=${d:-0}
+      [ "$v" -gt "$best_v" ] && best_v=$v
+      [ "$d" -gt "$best_d" ] && best_d=$d
+      [ "$v" -gt 60 ] && [ "$d" -gt 60 ] && break
+    done
+    rm -rf "$TMP"
+    if [ "$best_v" -gt 60 ] && [ "$best_d" -gt 60 ]; then
+      add camera ok "Color and depth frames arrive (attempt $try, $best_v color / $best_d depth in 3 s)"
+    else
+      add camera fail "Kinect camera does not stream ($best_v color / $best_d depth frames)" \
+        "Unplug the Kinect power adapter for 5 seconds and try again"
+    fi
   fi
 fi
 
