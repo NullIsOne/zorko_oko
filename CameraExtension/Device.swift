@@ -1,7 +1,7 @@
 @preconcurrency import CoreMediaIO
 import Foundation
 import IOKit.audio
-import ZorkoShared
+import ZorkoCore
 
 /// Устройство «Zorko Camera»: source-поток для приложений звонков и sink-поток, куда пишет хост.
 /// Каждые 1/30 с забираем свежий кадр из sink и отдаём в source; если хоста нет — заглушку.

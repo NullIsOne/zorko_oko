@@ -1,0 +1,232 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import ZorkoApp
+import ZorkoProcessing
+
+/// Окно «Эффекты»: превью и настройки фона, глубины и «невидимой стены», ночного режима и приватности.
+/// Открывается кнопкой в панели; в 0.9 войдёт в главное окно. Вся логика — в `EffectsViewModel`.
+struct EffectsView: View {
+    static let windowID = "effects"
+
+    @Bindable var viewModel: EffectsViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PreviewView(image: viewModel.preview)
+                .frame(maxWidth: .infinity)
+            Text(viewModel.maskSourceText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if viewModel.showsDarkHint {
+                darkBanner
+            }
+            Form {
+                backgroundSection
+                depthSection
+                nightSection
+                privacySection
+            }
+            .formStyle(.grouped)
+            .frame(minHeight: 420)
+            if let error = viewModel.errorMessage {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(16)
+        .frame(width: 420)
+    }
+}
+
+// MARK: - Private
+
+private extension EffectsView {
+    var darkBanner: some View {
+        HStack {
+            Image(systemName: "moon.stars")
+            Text("Темно — включить ночной режим?")
+            Spacer()
+            Button("Включить") {
+                viewModel.enableNightMode()
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.yellow.opacity(0.2)))
+    }
+
+    var backgroundSection: some View {
+        Section {
+            Picker("Фон", selection: $viewModel.background) {
+                ForEach(EffectSettings.Background.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            switch viewModel.background {
+            case .off:
+                EmptyView()
+            case .blur:
+                LabeledContent("Сила") {
+                    Slider(value: $viewModel.blurStrength, in: 0 ... 1)
+                }
+            case .replace:
+                replacementPicker
+            case .remove:
+                ColorPicker("Цвет", selection: colorBinding(\.removeColor), supportsOpacity: false)
+            }
+        } header: {
+            Text("Фон")
+        } footer: {
+            if viewModel.backgroundOverridden {
+                Text("Голограмма заменяет весь кадр: фон и стена при ней не действуют")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    var nightSection: some View {
+        Section {
+            Toggle("Ночной режим", isOn: $viewModel.nightMode)
+            LabeledContent("Яркость ИК-проектора") {
+                HStack {
+                    Slider(value: $viewModel.irBrightness, in: EffectsViewModel.irBrightnessRange, step: 1)
+                    Text("\(Int(viewModel.irBrightness))")
+                        .monospacedDigit()
+                        .frame(width: 28, alignment: .trailing)
+                }
+            }
+            .help("Тусклее — меньше точек узора на ночной картинке, но хуже глубина")
+            Picker("Окраска", selection: $viewModel.nightTint) {
+                ForEach(viewModel.nightTints, id: \.self) { tint in
+                    Text(tint.title).tag(tint)
+                }
+            }
+            Toggle("Включать само, когда темно", isOn: $viewModel.nightAutoSwitch)
+        } header: {
+            Text("Ночь")
+        } footer: {
+            if let hint = viewModel.nightHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .disabled(!viewModel.nightAvailable)
+    }
+
+    var privacySection: some View {
+        Section {
+            Picker("Приватность", selection: $viewModel.privacy) {
+                ForEach(viewModel.privacyModes, id: \.self) { mode in
+                    Text(mode == .hologram && !viewModel.hologramAvailable ? "\(mode.title) (нужна глубина)" : mode.title)
+                        .tag(mode)
+                }
+            }
+            switch viewModel.privacy {
+            case .silhouette:
+                ColorPicker("Цвет силуэта", selection: colorBinding(\.silhouetteColor), supportsOpacity: false)
+            case .hologram:
+                Picker("Вид", selection: $viewModel.hologramStyle) {
+                    ForEach(viewModel.hologramStyles, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!viewModel.hologramAvailable)
+            case .off, .stylized:
+                EmptyView()
+            }
+        } header: {
+            Text("Приватность")
+        } footer: {
+            if let hint = viewModel.privacyHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    var replacementPicker: some View {
+        HStack {
+            Picker("Картинка", selection: $viewModel.replacement) {
+                ForEach(viewModel.builtInBackgrounds, id: \.self) { builtIn in
+                    Text(builtIn.title).tag(EffectSettings.Replacement.builtIn(builtIn))
+                }
+                if let custom = viewModel.customBackground {
+                    Text("Своя картинка").tag(custom)
+                }
+            }
+            Button("Выбрать…") {
+                chooseImage()
+            }
+        }
+    }
+
+    var depthSection: some View {
+        Section {
+            LabeledContent("Граница") {
+                HStack {
+                    Slider(value: $viewModel.depthThreshold, in: viewModel.depthThresholdRange, step: 5)
+                    Text(String(format: "%.2f м", viewModel.depthThreshold / 100))
+                        .monospacedDigit()
+                        .frame(width: 56, alignment: .trailing)
+                }
+            }
+            .disabled(!viewModel.depthAvailable)
+            .help(viewModel.depthHint ?? "Всё дальше этой границы — фон")
+
+            Toggle(isOn: $viewModel.invisibleWall) {
+                HStack(spacing: 6) {
+                    Text("Невидимая стена")
+                    if viewModel.wallIsSimplified {
+                        Text("без глубины")
+                            .font(.caption)
+                            .padding(.horizontal, 5)
+                            .background(Capsule().fill(Color.yellow.opacity(0.3)))
+                    }
+                }
+            }
+        } header: {
+            Text("Глубина")
+        } footer: {
+            VStack(alignment: .leading, spacing: 2) {
+                if let hint = viewModel.depthHint {
+                    Text(hint)
+                }
+                Text(viewModel.wallHint)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    func colorBinding(_ keyPath: ReferenceWritableKeyPath<EffectsViewModel, EffectSettings.RGB>) -> Binding<Color> {
+        Binding {
+            let rgb = viewModel[keyPath: keyPath]
+            return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+        } set: { color in
+            guard let srgb = NSColor(color).usingColorSpace(.sRGB) else {
+                return
+            }
+            viewModel[keyPath: keyPath] = .init(red: srgb.redComponent, green: srgb.greenComponent,
+                                                blue: srgb.blueComponent)
+        }
+    }
+
+    func chooseImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.message = "Картинка для фона"
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        viewModel.chooseBackground(url)
+    }
+}

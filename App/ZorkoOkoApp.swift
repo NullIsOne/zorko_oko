@@ -21,6 +21,11 @@ struct ZorkoOkoApp: App {
                 .environment(model)
         }
         .windowResizability(.contentSize)
+
+        Window("Эффекты", id: EffectsView.windowID) {
+            EffectsView(viewModel: model.effects)
+        }
+        .windowResizability(.contentSize)
     }
 }
 

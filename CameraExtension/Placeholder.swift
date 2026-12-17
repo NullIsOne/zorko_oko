@@ -1,5 +1,5 @@
 import CoreVideo
-import ZorkoShared
+import ZorkoCore
 
 /// Заглушка, когда хост-приложение не запущено или перестало слать кадры.
 final class Placeholder {

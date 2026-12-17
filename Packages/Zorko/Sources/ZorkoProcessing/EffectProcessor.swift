@@ -1,0 +1,472 @@
+import CoreImage.CIFilterBuiltins
+import CoreVideo
+import Metal
+import ZorkoCore
+
+/// Эффект кадра на Core Image. `mask` — растушёванная маска людей (красный канал: 1 — человек) размера кадра;
+/// nil — эффекту маска не нужна.
+public protocol Effect {
+    func apply(to image: CIImage, mask: CIImage?) -> CIImage
+}
+
+/// Всё, что делается по маске человека: фон (размытие, замена, удаление) и приватность человека
+/// (силуэт с контуром, стилизация). Без маски кадр не меняется.
+public struct PersonEffect: Effect {
+    /// Толщина контура силуэта, пиксели кадра 640×480.
+    static let contourRadius: Float = 2
+
+    let settings: EffectSettings
+    let images: BackgroundImages
+
+    public func apply(to image: CIImage, mask: CIImage?) -> CIImage {
+        guard let mask else {
+            return image
+        }
+        let extent = image.extent
+        let blend = CIFilter.blendWithRedMask()
+        blend.inputImage = personLayer(image)
+        blend.backgroundImage = backdrop(image)
+        blend.maskImage = mask
+        let composed = blend.outputImage?.cropped(to: extent) ?? image
+        guard settings.privacy == .silhouette else {
+            return composed
+        }
+        return withContour(composed, mask: mask)
+    }
+}
+
+// MARK: - Private
+
+private extension PersonEffect {
+    func backdrop(_ image: CIImage) -> CIImage {
+        let extent = image.extent
+        switch settings.effectiveBackground {
+        case .off:
+            return image
+        case .blur:
+            return image.clampedToExtent().applyingGaussianBlur(sigma: settings.blurRadius).cropped(to: extent)
+        case .replace:
+            return images.image(for: settings.replacement, extent: extent)
+        case .remove:
+            return Self.solid(settings.removeColor, extent: extent)
+        }
+    }
+
+    func personLayer(_ image: CIImage) -> CIImage {
+        switch settings.privacy {
+        case .off, .hologram:
+            return image
+        case .silhouette:
+            return Self.solid(settings.silhouetteColor, extent: image.extent)
+        case .stylized:
+            let posterize = CIFilter.colorPosterize()
+            posterize.inputImage = image
+            posterize.levels = 5
+            let comic = CIFilter.comicEffect()
+            comic.inputImage = posterize.outputImage ?? image
+            return (comic.outputImage ?? image).cropped(to: image.extent)
+        }
+    }
+
+    /// Светлый контур по краю маски: расширение маски минус сужение.
+    func withContour(_ image: CIImage, mask: CIImage) -> CIImage {
+        let extent = image.extent
+        let outer = CIFilter.morphologyMaximum()
+        outer.inputImage = mask.clampedToExtent()
+        outer.radius = Self.contourRadius
+        let inner = CIFilter.morphologyMinimum()
+        inner.inputImage = mask.clampedToExtent()
+        inner.radius = Self.contourRadius
+        let difference = CIFilter.differenceBlendMode()
+        difference.inputImage = outer.outputImage
+        difference.backgroundImage = inner.outputImage
+        guard let edge = difference.outputImage?.cropped(to: extent) else {
+            return image
+        }
+        let blend = CIFilter.blendWithRedMask()
+        blend.inputImage = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: extent)
+        blend.backgroundImage = image
+        blend.maskImage = edge
+        return blend.outputImage?.cropped(to: extent) ?? image
+    }
+
+    static func solid(_ color: EffectSettings.RGB, extent: CGRect) -> CIImage {
+        CIImage(color: CIColor(red: color.red, green: color.green, blue: color.blue)).cropped(to: extent)
+    }
+}
+
+/// Обработка кадра: маска (глубина, гибрид или Vision) → эффекты → новый буфер в разрешении источника.
+/// Растяжение до выхода делает `FrameRenderer` после. Работает на одном потоке обработки конвейера.
+public final class EffectProcessor: @unchecked Sendable {
+    /// Время шагов последнего кадра, с.
+    public struct StageTimes: Equatable, Sendable {
+        /// Маска на процессоре (глубина, гибрид, сглаживание) и её буфер.
+        public var mask: TimeInterval = 0
+        /// Рендер Core Image на GPU (эффект и растяжение до выхода) до готового буфера.
+        public var composite: TimeInterval = 0
+    }
+
+    /// Суммарное время шагов маски глубины и число масок — для журнала конвейера.
+    public struct MaskTimings: Equatable, Sendable {
+        public var masks = 0
+        public var threshold: TimeInterval = 0
+        public var holes: TimeInterval = 0
+        public var morphology: TimeInterval = 0
+        public var hybrid: TimeInterval = 0
+        public var smooth: TimeInterval = 0
+    }
+
+    /// Растушёвка края маски, пиксели кадра 640×480.
+    static let featherSigma: Double = 1.5
+    /// Маску глубины считаем вдвое меньше кадра (640×480 → 320×240): вчетверо быстрее, а края всё равно
+    /// растушёвываются при растяжении.
+    static let maskDownsample = 2
+    /// Маска глубины считается не чаще 15 раз в секунду: между ними кадр берёт последнюю готовую, а резких
+    /// скачков края нет благодаря сглаживанию во времени (`MaskSmoother`). Половина работы маски на 30 к/с.
+    public static let defaultMaskInterval: TimeInterval = 1.0 / 15
+
+    /// Время шагов последнего обработанного кадра (для замеров в журнале).
+    public private(set) var lastTimes = StageTimes()
+
+    private let context: CIContext
+    private let smoother = MaskSmoother()
+    private let nightLevels = NightLevels()
+    private let hologram: HologramRenderer?
+    private let images = BackgroundImages()
+    private var pools: [Int: PixelBufferPool] = [:]
+    private var maskPool: MaskBufferPool?
+    /// Маска глубины на своей очереди (в приложении): кадр не ждёт маску, а берёт последнюю готовую.
+    private let maskQueue: DispatchQueue?
+    private let maskInterval: TimeInterval
+    private let maskLock = NSLock()
+    // Под `maskLock`.
+    private var latestMask: Mask8?
+    private var maskBusy = false
+    private var maskGeneration = 0
+    private var lastMaskStartedAt: TimeInterval = -.infinity
+    private var maskTimings = MaskTimings()
+    // Только на потоке обработки.
+    /// Есть ли что сбрасывать: маска или сглаживание после прошлого кадра с эффектом.
+    private var maskInUse = false
+    /// Источник маски прошлого кадра: при смене (Kinect ↔ вебка, цвет ↔ ИК) старая маска не годится.
+    private var lastMaskSource: MaskSource?
+
+    /// `asyncMask` — считать маску глубины на отдельной очереди и не держать ею кадр (так в приложении;
+    /// в тестах маска считается сразу, чтобы результат был предсказуем).
+    /// `maskInterval` — не чаще одной асинхронной маски за это время.
+    public init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), asyncMask: Bool = false,
+                maskInterval: TimeInterval = EffectProcessor.defaultMaskInterval) {
+        self.maskInterval = maskInterval
+        hologram = HologramRenderer(device: device)
+        maskQueue = asyncMask ? DispatchQueue(label: "zorko.effects.mask", qos: .userInteractive) : nil
+        // Без управления цветом: пиксели человека проходят без изменений, а кадру не нужны лишние преобразования.
+        let options: [CIContextOption: Any] = [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(),
+                                               .cacheIntermediates: false]
+        if let device {
+            context = CIContext(mtlDevice: device, options: options)
+        } else {
+            context = CIContext(options: options)
+        }
+    }
+
+    /// Кадр с эффектами, растянутый до выходного формата, — одним рендером на GPU: кадрирование по центру
+    /// и масштаб Lanczos идут в том же графе Core Image, что и эффект. Без эффектов — только кадрирование
+    /// и масштаб. Растяжение vImage на процессоре стоило ~9% CPU даже без эффектов (замер 17.12).
+    public func render(_ frame: VideoFrame, configuration: EffectsConfiguration, to format: OutputFormat) -> CVPixelBuffer? {
+        let started = ProcessInfo.processInfo.systemUptime
+        let image = effectImage(frame, configuration: configuration)
+        let maskReady = ProcessInfo.processInfo.systemUptime
+        let output = Self.fitted(image, width: format.width, height: format.height)
+        guard let buffer = pool(width: format.width, height: format.height).make() else {
+            return nil
+        }
+        context.render(output, to: buffer, bounds: CGRect(x: 0, y: 0, width: format.width, height: format.height),
+                       colorSpace: nil)
+        lastTimes = StageTimes(mask: maskReady - started, composite: ProcessInfo.processInfo.systemUptime - maskReady)
+        return buffer
+    }
+
+    /// Только эффект, в разрешении источника; nil — эффекты выключены. Для тестов на синтетических кадрах.
+    public func process(_ frame: VideoFrame, configuration: EffectsConfiguration) -> CVPixelBuffer? {
+        let image = effectImage(frame, configuration: configuration)
+        guard configuration.isActive, let buffer = pool(width: frame.width, height: frame.height).make() else {
+            return nil
+        }
+        context.render(image, to: buffer, bounds: image.extent, colorSpace: nil)
+        return buffer
+    }
+
+    /// Кадрирование по центру до пропорций выхода и масштаб до его размера (как `FrameRenderer`, но на GPU).
+    static func fitted(_ image: CIImage, width: Int, height: Int) -> CIImage {
+        let crop = FrameGeometry.aspectFillCrop(sourceWidth: Int(image.extent.width),
+                                                sourceHeight: Int(image.extent.height),
+                                                targetWidth: width, targetHeight: height)
+        guard crop.width > 0, crop.height > 0 else {
+            return image
+        }
+        // Core Image считает y снизу: тот же прямоугольник, отражённый по вертикали.
+        let flipped = CGRect(x: crop.minX, y: image.extent.height - crop.maxY, width: crop.width, height: crop.height)
+        let cropped = image.cropped(to: flipped).transformed(by: CGAffineTransform(translationX: -flipped.minX,
+                                                                                    y: -flipped.minY))
+        let scale = CGFloat(width) / crop.width
+        guard scale != 1 || CGFloat(height) != crop.height else {
+            return cropped
+        }
+        let lanczos = CIFilter.lanczosScaleTransform()
+        lanczos.inputImage = cropped
+        lanczos.scale = Float(scale)
+        lanczos.aspectRatio = Float((CGFloat(height) / crop.height) / scale)
+        return (lanczos.outputImage ?? cropped).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    /// Дождаться маски, которая сейчас считается (для тестов).
+    func waitForMask() {
+        maskQueue?.sync {}
+    }
+
+    /// Время шагов маски с прошлого вызова (журнал конвейера раз в 5 с), счётчики обнуляются.
+    public func takeMaskTimings() -> MaskTimings {
+        maskLock.withLock {
+            defer { maskTimings = MaskTimings() }
+            return maskTimings
+        }
+    }
+
+    /// Маска человека на процессоре для Kinect: порог глубины, края от Vision, сглаживание во времени.
+    /// Кадр 640×480 и больше — маска вдвое меньше. nil — глубины в кадре нет (поток ещё не пошёл).
+    func depthPersonMask(for frame: VideoFrame, configuration: EffectsConfiguration) -> Mask8? {
+        guard let depth = frame.depth else {
+            return nil
+        }
+        let downsample = depth.width >= 640 ? Self.maskDownsample : 1
+        var (mask, timings) = DepthMask.makeTimed(depth: depth,
+                                                  thresholdMillimeters: Int(configuration.settings.depthThreshold * 10),
+                                                  downsample: downsample)
+        var stopwatch = Stopwatch()
+        if !configuration.isInfrared, let vision = frame.personMask {
+            mask = HybridMask.combine(depth: mask, vision: Mask8(buffer: vision), downsample: downsample)
+        }
+        let hybrid = stopwatch.lap()
+        let smoothed = smoother.smooth(mask)
+        let smooth = stopwatch.lap()
+        maskLock.withLock {
+            maskTimings.masks += 1
+            maskTimings.threshold += timings.threshold
+            maskTimings.holes += timings.holes
+            maskTimings.morphology += timings.morphology
+            maskTimings.hybrid += hybrid
+            maskTimings.smooth += smooth
+        }
+        return smoothed
+    }
+}
+
+// MARK: - Private
+
+private extension EffectProcessor {
+    /// Маски нет (глубина или Vision ещё не готовы) — весь кадр считается фоном: лучше на миг спрятать
+    /// человека, чем показать то, что пользователь хотел скрыть.
+    func maskImage(for frame: VideoFrame, configuration: EffectsConfiguration, extent: CGRect) -> CIImage {
+        maskInUse = true
+        let buffer: CVPixelBuffer? = if configuration.sourceHasDepth {
+            currentDepthMask(for: frame, configuration: configuration).flatMap(maskBuffer)
+        } else {
+            frame.personMask
+        }
+        guard let buffer else {
+            return CIImage(color: .black).cropped(to: extent)
+        }
+        let raw = CIImage(cvPixelBuffer: buffer)
+        let scaled = raw.transformed(by: CGAffineTransform(scaleX: extent.width / raw.extent.width,
+                                                           y: extent.height / raw.extent.height))
+        return scaled.clampedToExtent().applyingGaussianBlur(sigma: Self.featherSigma).cropped(to: extent)
+    }
+
+    /// Граф Core Image кадра с эффектами (без рендера); эффекты выключены — сам кадр.
+    func effectImage(_ frame: VideoFrame, configuration: EffectsConfiguration) -> CIImage {
+        let maskSource = MaskSource(hasDepth: configuration.sourceHasDepth, isInfrared: configuration.isInfrared)
+        if maskSource != lastMaskSource {
+            lastMaskSource = maskSource
+            resetMask()
+        }
+        let image = CIImage(cvPixelBuffer: frame.pixelBuffer)
+        guard configuration.isActive else {
+            resetMask()
+            nightLevels.reset()
+            return image
+        }
+        if configuration.isHologramActive {
+            return hologramImage(frame, configuration: configuration, extent: image.extent)
+        }
+        var output = image
+        if configuration.isNightActive {
+            let levels = nightLevels.update(from: frame.pixelBuffer)
+            output = NightEffect(levels: levels, tint: configuration.settings.nightTint).apply(to: output, mask: nil)
+        } else {
+            nightLevels.reset()
+        }
+        let mask = configuration.settings.needsPersonMask
+            ? maskImage(for: frame, configuration: configuration, extent: image.extent)
+            : nil
+        return PersonEffect(settings: configuration.settings, images: images).apply(to: output, mask: mask)
+    }
+
+    /// Голограмма вместо кадра: шейдер по глубине плюс свечение. Глубины ещё нет — чёрный кадр.
+    func hologramImage(_ frame: VideoFrame, configuration: EffectsConfiguration, extent: CGRect) -> CIImage {
+        let rendered = frame.depth.flatMap { depth in
+            hologram?.render(depth: depth, farMillimeters: Float(configuration.settings.depthThreshold * 10),
+                             style: configuration.settings.hologramStyle)
+        }
+        var output = CIImage(color: .black).cropped(to: extent)
+        if let rendered {
+            let lines = CIImage(cvPixelBuffer: rendered)
+            let scaled = lines.transformed(by: CGAffineTransform(scaleX: extent.width / lines.extent.width,
+                                                                 y: extent.height / lines.extent.height))
+            let glow = scaled.clampedToExtent().applyingGaussianBlur(sigma: 4).cropped(to: extent)
+            let add = CIFilter.additionCompositing()
+            add.inputImage = scaled
+            add.backgroundImage = glow
+            output = add.outputImage?.cropped(to: extent) ?? scaled
+        }
+        return output
+    }
+
+    /// Синхронно — маска этого кадра. Асинхронно — последняя готовая, а этот кадр уходит считаться,
+    /// если очередь маски свободна.
+    func currentDepthMask(for frame: VideoFrame, configuration: EffectsConfiguration) -> Mask8? {
+        guard let maskQueue else {
+            return depthPersonMask(for: frame, configuration: configuration)
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let started: Int? = maskLock.withLock {
+            // Первая маска после сброса — сразу, дальше не чаще `maskInterval`.
+            guard !maskBusy, frame.depth != nil, latestMask == nil || now - lastMaskStartedAt >= maskInterval else {
+                return nil
+            }
+            maskBusy = true
+            lastMaskStartedAt = now
+            return maskGeneration
+        }
+        if let started {
+            let job = MaskJob(frame: frame, configuration: configuration)
+            maskQueue.async { [self] in
+                let mask = depthPersonMask(for: job.frame, configuration: job.configuration)
+                maskLock.withLock {
+                    if started == maskGeneration, let mask {
+                        latestMask = mask
+                    }
+                    maskBusy = false
+                }
+            }
+        }
+        return maskLock.withLock { latestMask }
+    }
+
+    /// Без эффектов вызывается на каждом кадре, поэтому работает, только если было что сбрасывать.
+    func resetMask() {
+        guard maskInUse else {
+            return
+        }
+        maskInUse = false
+        maskLock.withLock {
+            maskGeneration += 1
+            latestMask = nil
+        }
+        if let maskQueue {
+            maskQueue.async { [self] in
+                smoother.reset()
+            }
+        } else {
+            smoother.reset()
+        }
+    }
+
+    func maskBuffer(_ mask: Mask8) -> CVPixelBuffer? {
+        if maskPool?.width != mask.width || maskPool?.height != mask.height {
+            maskPool = MaskBufferPool(width: mask.width, height: mask.height)
+        }
+        return maskPool?.make(bytes: mask.bytes)
+    }
+
+    func pool(width: Int, height: Int) -> PixelBufferPool {
+        let key = width << 16 | height
+        if let pool = pools[key] {
+            return pool
+        }
+        let pool = PixelBufferPool(width: width, height: height)
+        pools[key] = pool
+        return pool
+    }
+}
+
+/// Откуда берётся маска: глубина (в цвете с краями Vision, в ИК без них) или Vision вебки.
+private struct MaskSource: Equatable {
+    let hasDepth: Bool
+    let isInfrared: Bool
+}
+
+/// Кадр и настройки для очереди маски: буферы только читаются.
+private struct MaskJob: @unchecked Sendable {
+    let frame: VideoFrame
+    let configuration: EffectsConfiguration
+}
+
+/// Картинки для замены фона: встроенные градиенты и своя картинка, подогнанные под кадр (заполнение по центру).
+public final class BackgroundImages: @unchecked Sendable {
+    private struct Key: Hashable {
+        let replacement: EffectSettings.Replacement
+        let width: Int
+        let height: Int
+    }
+
+    private var cache: [Key: CIImage] = [:]
+
+    public init() {}
+
+    public func image(for replacement: EffectSettings.Replacement, extent: CGRect) -> CIImage {
+        let key = Key(replacement: replacement, width: Int(extent.width), height: Int(extent.height))
+        if let cached = cache[key] {
+            return cached
+        }
+        let image = make(replacement, extent: extent)
+        cache = [key: image]
+        return image
+    }
+}
+
+// MARK: - Private
+
+private extension BackgroundImages {
+    func make(_ replacement: EffectSettings.Replacement, extent: CGRect) -> CIImage {
+        switch replacement {
+        case .builtIn(let builtIn):
+            return gradient(builtIn, extent: extent)
+        case .file(let path):
+            guard let image = CIImage(contentsOf: URL(fileURLWithPath: path), options: [.applyOrientationProperty: true])
+            else {
+                return gradient(.dusk, extent: extent)
+            }
+            return aspectFill(image, extent: extent)
+        }
+    }
+
+    func gradient(_ builtIn: EffectSettings.BuiltInBackground, extent: CGRect) -> CIImage {
+        let (top, bottom): (CIColor, CIColor) = switch builtIn {
+        case .dusk: (CIColor(red: 0.16, green: 0.12, blue: 0.32), CIColor(red: 0.86, green: 0.48, blue: 0.34))
+        case .sea: (CIColor(red: 0.05, green: 0.22, blue: 0.38), CIColor(red: 0.42, green: 0.74, blue: 0.78))
+        }
+        let filter = CIFilter.linearGradient()
+        filter.point0 = CGPoint(x: extent.midX, y: extent.maxY)
+        filter.point1 = CGPoint(x: extent.midX, y: extent.minY)
+        filter.color0 = top
+        filter.color1 = bottom
+        return (filter.outputImage ?? CIImage(color: bottom)).cropped(to: extent)
+    }
+
+    func aspectFill(_ image: CIImage, extent: CGRect) -> CIImage {
+        let scale = max(extent.width / image.extent.width, extent.height / image.extent.height)
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let dx = extent.midX - scaled.extent.midX, dy = extent.midY - scaled.extent.midY
+        return scaled.transformed(by: CGAffineTransform(translationX: dx, y: dy)).cropped(to: extent)
+    }
+}

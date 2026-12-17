@@ -1,7 +1,8 @@
 import ImageIO
 import SwiftUI
+import ZorkoApp
 import ZorkoCore
-import ZorkoShared
+import ZorkoInput
 
 /// Панель в строке меню: источник, режимы Kinect, выходное разрешение, превью, статус.
 struct PanelView: View {
@@ -23,7 +24,7 @@ struct PanelView: View {
         .frame(width: 340)
         .onAppear {
             model.refreshCameras()
-            model.cameraPermission.refresh()
+            model.permissions.refresh()
         }
     }
 }
@@ -35,7 +36,7 @@ private extension PanelView {
         Group {
             StatusRow(title: "Источник", text: model.sourceStatusText, ok: model.sourceState == .running)
             StatusRow(title: model.cameraName,
-                      text: model.cameraConnected ? "Кадры уходят в камеру" : cameraHint,
+                      text: model.cameraConnected ? model.outputStatusText : cameraHint,
                       ok: model.cameraConnected)
         }
     }
@@ -72,9 +73,9 @@ private extension PanelView {
     var sourceSettings: some View {
         Group {
             if model.selection == .kinect {
-                KinectControls()
+                KinectSettings()
             } else {
-                CameraInfo()
+                CameraSettings()
             }
         }
         .frame(maxWidth: .infinity, minHeight: Self.sourceSettingsHeight, maxHeight: Self.sourceSettingsHeight,
@@ -83,7 +84,11 @@ private extension PanelView {
 
     var footer: some View {
         HStack {
-            Button("Разрешения и установка…") {
+            Button("Эффекты…") {
+                openWindow(id: EffectsView.windowID)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            Button("Разрешения…") {
                 openWindow(id: OnboardingView.windowID)
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -107,7 +112,7 @@ private extension PanelView {
 }
 
 /// Настройки вебки: устройство, что реально приходит, и подсказка про разрешение.
-private struct CameraInfo: View {
+private struct CameraSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -118,7 +123,7 @@ private struct CameraInfo: View {
                 HStack {
                     Text("Вебкам нужно разрешение «Камера»").font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Открыть настройки") { NSWorkspace.shared.open(CameraPermission.settingsURL) }
+                    Button("Открыть настройки") { NSWorkspace.shared.open(PermissionsService.cameraSettingsURL) }
                 }
             }
         }
@@ -126,20 +131,20 @@ private struct CameraInfo: View {
     }
 }
 
-private struct KinectControls: View {
+private struct KinectSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 8) {
             Picker("Режим", selection: $model.kinectMode) {
-                ForEach(KinectVideoMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                ForEach(VideoMode.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
 
             HStack {
                 Text("Наклон")
-                Slider(value: $model.tilt, in: KinectSource.tiltRange, step: 1) { editing in
+                Slider(value: $model.tilt, in: model.tiltRange, step: 1) { editing in
                     if !editing {
                         model.applyTilt()
                     }
