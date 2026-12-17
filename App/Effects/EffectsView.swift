@@ -5,7 +5,7 @@ import ZorkoApp
 import ZorkoProcessing
 
 /// Окно «Эффекты»: превью и настройки фона, глубины и «невидимой стены», ночного режима и приватности.
-/// Открывается кнопкой в панели; в 0.8 войдёт в главное окно. Вся логика — в `EffectsViewModel`.
+/// Открывается кнопкой в панели; в 0.9 войдёт в главное окно. Вся логика — в `EffectsViewModel`.
 struct EffectsView: View {
     static let windowID = "effects"
 
