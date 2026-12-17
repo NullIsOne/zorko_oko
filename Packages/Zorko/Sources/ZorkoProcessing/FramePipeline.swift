@@ -5,9 +5,13 @@ import os
 import ZorkoCore
 
 private let previewLog = Logger(subsystem: "io.github.nullisone.zorkooko", category: "preview")
+private let pipelineLog = Logger(subsystem: "io.github.nullisone.zorkooko", category: "pipeline")
 
-/// Кадр источника → выходной формат → виртуальная камера (FrameSink) и превью в панели.
-/// Пока источник не даёт кадров, шлёт свою заглушку с причиной (камера отключена и т. п.).
+/// Кадр источника → распознавание (если нужно) → эффекты → выходной формат → виртуальная камера (FrameSink)
+/// и превью в панели. Пока источник не даёт кадров, шлёт свою заглушку с причиной (камера отключена и т. п.).
+///
+/// Обработка идёт на своей очереди, а не на потоке источника: поток USB Kinect не должен ждать эффектов.
+/// Если обработка не успевает, берётся самый свежий кадр, промежуточные пропускаются.
 public final class FramePipeline: @unchecked Sendable {
     public struct Placeholder: Equatable, Sendable {
         public var title: String
@@ -24,11 +28,14 @@ public final class FramePipeline: @unchecked Sendable {
         public var fps: Double
         public var inputWidth: Int
         public var inputHeight: Int
+        /// Сколько кадров в секунду ушло в камеру (после обработки).
+        public var outputFps: Double
 
-        public init(fps: Double, inputWidth: Int, inputHeight: Int) {
+        public init(fps: Double, inputWidth: Int, inputHeight: Int, outputFps: Double = 0) {
             self.fps = fps
             self.inputWidth = inputWidth
             self.inputHeight = inputHeight
+            self.outputFps = outputFps
         }
     }
 
@@ -47,7 +54,10 @@ public final class FramePipeline: @unchecked Sendable {
 
     private let lock = NSLock()
     private let renderer = FrameRenderer()
+    private let analyzer: FrameAnalyzer?
+    private let effects: EffectProcessor
     private let timerQueue = DispatchQueue(label: "zorko.pipeline.timer")
+    private let processingQueue = DispatchQueue(label: "zorko.pipeline.processing", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
 
     // Под `lock`.
@@ -59,16 +69,31 @@ public final class FramePipeline: @unchecked Sendable {
     private var frameTimes: [TimeInterval] = []
     private var inputWidth = 0
     private var inputHeight = 0
+    private var configuration = EffectsConfiguration()
+    private var pendingFrame: VideoFrame?
+    private var processingScheduled = false
+    private var outputTimes: [TimeInterval] = []
+    private var timings = Timings()
 
     // Только на `timerQueue`.
     private var lastSinkCheckAt: TimeInterval = 0
     private var sinkConnected = false
     private var outputInUse: Bool?
     private var outputInUseReported = false
+    private var lastTimingsLogAt: TimeInterval = 0
 
-    public init(sink: FrameSink) {
+    /// `analyzer` — распознавание (Vision) для эффектов, которым нужна маска людей.
+    public init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor = EffectProcessor()) {
         self.sink = sink
+        self.analyzer = analyzer
+        self.effects = effects
         self.format = sink.formats[0]
+    }
+
+    /// Эффекты и возможности источника; применяются со следующего кадра.
+    public var effectsConfiguration: EffectsConfiguration {
+        get { lock.withLock { configuration } }
+        set { lock.withLock { configuration = newValue } }
     }
 
     /// Формат, который камера не принимает, заменяется её форматом по умолчанию.
@@ -98,20 +123,35 @@ public final class FramePipeline: @unchecked Sendable {
         lock.withLock { self.placeholder = placeholder }
     }
 
+    /// Вызывается на потоке источника, возвращается сразу.
     public func push(_ frame: VideoFrame) {
         let now = ProcessInfo.processInfo.systemUptime
-        let output = lock.withLock { () -> CVPixelBuffer? in
+        let schedule = lock.withLock { () -> Bool in
             lastFrameAt = now
             frameTimes.append(now)
             inputWidth = frame.width
             inputHeight = frame.height
-            return renderer.render(frame.pixelBuffer, to: format)
+            if pendingFrame != nil {
+                // Обработка не успела взять прежний кадр: он пропущен.
+                timings.dropped += 1
+            }
+            pendingFrame = frame
+            guard !processingScheduled else {
+                return false
+            }
+            processingScheduled = true
+            return true
         }
-        guard let output else {
-            return
+        if schedule {
+            processingQueue.async { [self] in
+                drain()
+            }
         }
-        sink.send(output, time: frame.time)
-        emitPreviewIfDue(output, now: now, interval: 0.1)
+    }
+
+    /// Дождаться, пока обработаются уже полученные кадры (для тестов).
+    func waitUntilIdle() {
+        processingQueue.sync {}
     }
 
     /// Проход таймера (5 раз в секунду): частота кадров, заглушка, подключение к камере.
@@ -120,12 +160,16 @@ public final class FramePipeline: @unchecked Sendable {
         checkSinkConnection(now: now)
         let (stats, placeholderFrame) = lock.withLock { () -> (Stats, CVPixelBuffer?) in
             frameTimes.removeAll { now - $0 > 1 }
+            outputTimes.removeAll { now - $0 > 1 }
             guard let placeholder, now - lastFrameAt > 0.5 else {
-                return (Stats(fps: Double(frameTimes.count), inputWidth: inputWidth, inputHeight: inputHeight), nil)
+                let stats = Stats(fps: Double(frameTimes.count), inputWidth: inputWidth, inputHeight: inputHeight,
+                                  outputFps: Double(outputTimes.count))
+                return (stats, nil)
             }
             return (Stats(fps: 0, inputWidth: 0, inputHeight: 0), placeholderBufferLocked(placeholder))
         }
         onStats?(stats)
+        logTimingsIfDue(now: now, stats: stats)
         if let placeholderFrame {
             sink.send(placeholderFrame, time: SampleBuffers.hostTimeNow)
             emitPreviewIfDue(placeholderFrame, now: now, interval: 0.5)
@@ -140,6 +184,94 @@ private extension FramePipeline {
         let placeholder: Placeholder
         let format: OutputFormat
         let buffer: CVPixelBuffer
+    }
+
+    /// Суммарное время шагов обработки для замеров (лог раз в 5 с).
+    struct Timings {
+        var frames = 0
+        var dropped = 0
+        var analyze: TimeInterval = 0
+        var mask: TimeInterval = 0
+        var composite: TimeInterval = 0
+        var scale: TimeInterval = 0
+        var send: TimeInterval = 0
+        var preview: TimeInterval = 0
+    }
+
+    /// Обработка свежих кадров, пока они есть. Только на `processingQueue`.
+    func drain() {
+        while let frame = nextFrame() {
+            process(frame)
+        }
+    }
+
+    func nextFrame() -> VideoFrame? {
+        lock.withLock {
+            guard let frame = pendingFrame else {
+                processingScheduled = false
+                return nil
+            }
+            pendingFrame = nil
+            return frame
+        }
+    }
+
+    func process(_ input: VideoFrame) {
+        let (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        let requirements = configuration.requirements
+        let started = ProcessInfo.processInfo.systemUptime
+        // Анализатор вызываем и без требований: так он сбрасывает прежнюю маску.
+        let frame = analyzer?.analyze(input, requirements: requirements) ?? input
+        let analyzed = ProcessInfo.processInfo.systemUptime
+        let processed = effects.process(frame, configuration: configuration) ?? frame.pixelBuffer
+        let stageTimes = effects.lastTimes
+        let effectsDone = ProcessInfo.processInfo.systemUptime
+        guard let output = renderer.render(processed, to: format) else {
+            return
+        }
+        let scaled = ProcessInfo.processInfo.systemUptime
+        sink.send(output, time: frame.time)
+        let sent = ProcessInfo.processInfo.systemUptime
+        emitPreviewIfDue(output, now: sent, interval: 0.1)
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.withLock {
+            outputTimes.append(now)
+            timings.frames += 1
+            timings.analyze += analyzed - started
+            timings.mask += stageTimes.mask
+            timings.composite += stageTimes.composite
+            timings.scale += scaled - effectsDone
+            timings.send += sent - scaled
+            timings.preview += now - sent
+        }
+    }
+
+    /// Раз в 5 с: частота на входе и выходе и время шагов — для замеров по эффектам.
+    func logTimingsIfDue(now: TimeInterval, stats: Stats) {
+        guard now - lastTimingsLogAt >= 5 else {
+            return
+        }
+        lastTimingsLogAt = now
+        let (timings, requirements, background) = lock.withLock {
+            defer { self.timings = Timings() }
+            return (self.timings, configuration.requirements, configuration.settings.effectiveBackground)
+        }
+        guard timings.frames > 0 else {
+            return
+        }
+        let ms = { (value: TimeInterval) in
+            value / Double(timings.frames) * 1000
+        }
+        let message = String(
+            format: "in %.0f fps, out %.0f fps, dropped %d, vision %.1f ms, mask %.1f ms, composite %.1f ms, "
+                + "scale %.1f ms, send %.1f ms, preview %.1f ms",
+            stats.fps, stats.outputFps, timings.dropped, ms(timings.analyze), ms(timings.mask),
+            ms(timings.composite), ms(timings.scale), ms(timings.send), ms(timings.preview)
+        )
+        pipelineLog.notice("""
+        \(message, privacy: .public), background \(background.rawValue, privacy: .public), \
+        requirements \(requirements.rawValue)
+        """)
     }
 
     /// Раз в 2 с: подключиться к камере, если её ещё не было, и сообщить о смене подключения и занятости.

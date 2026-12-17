@@ -21,9 +21,12 @@ final class AppModel {
 
     let installer = ExtensionInstaller()
     @ObservationIgnored let container: AppContainer
+    /// Модель окна «Эффекты» (новый паттерн: своя модель через `init`).
+    @ObservationIgnored let effects: EffectsViewModel
 
     init(container: AppContainer = .live(usesOwnExtension: AppModel.usesOwnExtension)) {
         self.container = container
+        self.effects = EffectsViewModel(effects: container.effects, output: container.output)
     }
 
     var permissions: PermissionsService { container.permissions }

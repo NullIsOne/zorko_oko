@@ -1,6 +1,7 @@
 import Foundation
 import ZorkoCore
 import ZorkoInput
+import ZorkoProcessing
 
 /// Настройки приложения поверх `UserDefaults`. Ключи те же, что в 0.1, поэтому выбор пользователя
 /// переживает обновление. В тестах — свой `UserDefaults(suiteName:)`.
@@ -32,6 +33,12 @@ public final class SettingsStore {
         get { defaults.object(forKey: Keys.recordingIndicator) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.recordingIndicator) }
     }
+
+    /// Настройки окна «Эффекты».
+    public var effects: EffectSettings {
+        get { load(EffectSettings.self, forKey: Keys.effects) ?? EffectSettings() }
+        set { save(newValue, forKey: Keys.effects) }
+    }
 }
 
 // MARK: - Private
@@ -42,6 +49,7 @@ private extension SettingsStore {
         static let kinectMode = "kinect.mode"
         static let outputFormat = "output.format"
         static let recordingIndicator = "kinect.recordingIndicator"
+        static let effects = "effects.settings"
     }
 
     func save(_ value: some Encodable, forKey key: String) {

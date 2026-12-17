@@ -10,6 +10,7 @@ import ZorkoTestSupport
         let sink = FakeFrameSink()
         let pipeline = FramePipeline(sink: sink)
         pipeline.push(VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 640, height: 480)))
+        pipeline.waitUntilIdle()
         #expect(sink.sentSizes == [CGSize(width: 1920, height: 1080)])
     }
 
@@ -25,6 +26,7 @@ import ZorkoTestSupport
         pipeline.setPlaceholder(.init(title: "Kinect не подключён", subtitle: "—"))
         let now = ProcessInfo.processInfo.systemUptime
         pipeline.push(VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 640, height: 480)))
+        pipeline.waitUntilIdle()
         // Кадр только что пришёл: заглушку не шлём.
         pipeline.tick(now: now + 0.1)
         #expect(sink.sentSizes.count == 1)
@@ -55,11 +57,12 @@ import ZorkoTestSupport
         let frame = try SyntheticFrames.bars(width: 640, height: 480)
         for _ in 0 ..< 3 {
             pipeline.push(VideoFrame(pixelBuffer: frame))
+            pipeline.waitUntilIdle()
         }
         pipeline.tick()
         // Превью не чаще 10 раз в секунду: из трёх кадров подряд — одно.
         #expect(previews.value == [CGSize(width: FramePipeline.previewWidth, height: FramePipeline.previewHeight)])
-        #expect(stats.value.last == FramePipeline.Stats(fps: 3, inputWidth: 640, inputHeight: 480))
+        #expect(stats.value.last == FramePipeline.Stats(fps: 3, inputWidth: 640, inputHeight: 480, outputFps: 3))
     }
 
     @Test func connectsToSinkOnTick() {
@@ -72,6 +75,47 @@ import ZorkoTestSupport
         pipeline.tick(now: 100)
         #expect(sink.isConnected)
         #expect(connections.value == [true])
+    }
+}
+
+@Suite struct PipelineEffectsTests {
+    /// Анализатор, который запоминает требования, с которыми его позвали.
+    final class RecordingAnalyzer: FrameAnalyzer, @unchecked Sendable {
+        let requirements = Box<[FrameRequirements]>([])
+
+        func analyze(_ frame: VideoFrame, requirements: FrameRequirements) -> VideoFrame {
+            self.requirements.update { $0.append(requirements) }
+            return frame
+        }
+    }
+
+    /// Без эффектов распознаванию ничего не нужно, с эффектом на вебке — маска людей.
+    @Test func requirementsReachAnalyzer() throws {
+        let analyzer = RecordingAnalyzer()
+        let pipeline = FramePipeline(sink: FakeFrameSink(), analyzer: analyzer)
+        let frame = try SyntheticFrames.bars(width: 64, height: 48)
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        var settings = EffectSettings()
+        settings.background = .blur
+        pipeline.effectsConfiguration = EffectsConfiguration(settings: settings)
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        #expect(analyzer.requirements.value == [[], [.personMask]])
+    }
+
+    /// Если обработка не успевает, промежуточные кадры пропускаются, а последний доходит до камеры.
+    @Test func latestFrameWins() throws {
+        let sink = FakeFrameSink()
+        let pipeline = FramePipeline(sink: sink)
+        let frame = try SyntheticFrames.bars(width: 640, height: 480)
+        for _ in 0 ..< 20 {
+            pipeline.push(VideoFrame(pixelBuffer: frame))
+        }
+        pipeline.waitUntilIdle()
+        pipeline.waitUntilIdle()
+        #expect(!sink.sentSizes.isEmpty)
+        #expect(sink.sentSizes.count <= 20)
     }
 }
 

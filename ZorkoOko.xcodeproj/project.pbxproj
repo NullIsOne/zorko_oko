@@ -11,6 +11,7 @@
 		A10000000000000000000103 /* ZorkoApp in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000302 /* ZorkoApp */; };
 		A10000000000000000000104 /* ZorkoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000303 /* ZorkoCore */; };
 		A10000000000000000000105 /* ZorkoInput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000304 /* ZorkoInput */; };
+		A10000000000000000000106 /* ZorkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000305 /* ZorkoProcessing */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -57,6 +58,7 @@
 				A10000000000000000000102 /* ZorkoCore in Frameworks */,
 				A10000000000000000000103 /* ZorkoApp in Frameworks */,
 				A10000000000000000000105 /* ZorkoInput in Frameworks */,
+				A10000000000000000000106 /* ZorkoProcessing in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -144,6 +146,7 @@
 				A10000000000000000000301 /* ZorkoCore */,
 				A10000000000000000000302 /* ZorkoApp */,
 				A10000000000000000000304 /* ZorkoInput */,
+				A10000000000000000000305 /* ZorkoProcessing */,
 			);
 			productName = ZorkoOko;
 			productReference = A10000000000000000000020 /* ZorkoOko.app */;
@@ -523,6 +526,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
 			productName = ZorkoInput;
+		};
+		A10000000000000000000305 /* ZorkoProcessing */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZorkoProcessing;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

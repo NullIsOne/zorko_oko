@@ -84,7 +84,11 @@ private extension PanelView {
 
     var footer: some View {
         HStack {
-            Button("Разрешения и установка…") {
+            Button("Эффекты…") {
+                openWindow(id: EffectsView.windowID)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            Button("Разрешения…") {
                 openWindow(id: OnboardingView.windowID)
                 NSApp.activate(ignoringOtherApps: true)
             }

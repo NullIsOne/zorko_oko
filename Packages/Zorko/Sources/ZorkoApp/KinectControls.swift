@@ -12,8 +12,12 @@ public final class KinectControls {
         didSet {
             settings.kinectMode = mode
             device.mode = mode
+            onModeChange?(mode)
         }
     }
+
+    /// Смена режима «Цвет / ИК» (эффектам важно: в ИК края маски только по глубине).
+    @ObservationIgnored public var onModeChange: ((VideoMode) -> Void)?
 
     /// Светодиод мигает красным, пока камеру читает звонок, и горит зелёным в покое.
     public var recordingIndicator: Bool {

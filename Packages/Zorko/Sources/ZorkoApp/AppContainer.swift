@@ -1,9 +1,11 @@
+import Foundation
 import os
 import ZorkoCore
 import ZorkoInput
 import ZorkoInputKinect
 import ZorkoOutput
 import ZorkoProcessing
+import ZorkoVision
 
 /// Собирает модули и сервисы и связывает конвейер: источник → обработка → виртуальная камера.
 /// Зависимости приходят через `init`, поэтому в тестах вместо Kinect, вебки и камеры — фейки.
@@ -14,6 +16,7 @@ public final class AppContainer {
     public let sources: SourceManager
     public let kinect: KinectControls
     public let output: OutputController
+    public let effects: EffectsController
 
     private let pipeline: FramePipeline
 
@@ -22,8 +25,10 @@ public final class AppContainer {
                 sink: any FrameSink,
                 kinectDevice: any KinectDevice,
                 makeCamera: @escaping (String) -> any VideoSource,
-                listCameras: @escaping () -> [CameraInfo]) {
-        let pipeline = FramePipeline(sink: sink)
+                listCameras: @escaping () -> [CameraInfo],
+                analyzer: FrameAnalyzer? = PersonMaskAnalyzer(),
+                backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
+        let pipeline = FramePipeline(sink: sink, analyzer: analyzer)
         self.settings = settings
         self.permissions = permissions
         self.pipeline = pipeline
@@ -31,6 +36,8 @@ public final class AppContainer {
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
         self.sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
                                      makeCamera: makeCamera, listCameras: listCameras)
+        self.effects = EffectsController(store: settings, target: pipeline, depthDevice: kinectDevice,
+                                         backgroundsDirectory: backgroundsDirectory)
         bind()
     }
 
@@ -70,6 +77,17 @@ private extension AppContainer {
         }
         sources.onStateChange = { [weak self] state, selection in
             self?.kinect.kinectRunningChanged(selection == .kinect && state == .running)
+            self?.updateEffectsSource()
         }
+        kinect.onModeChange = { [weak self] _ in
+            self?.updateEffectsSource()
+        }
+        updateEffectsSource()
+    }
+
+    /// Глубина есть только у Kinect; в ИК края маски только по глубине.
+    func updateEffectsSource() {
+        let isKinect = sources.selection == .kinect
+        effects.sourceChanged(hasDepth: isKinect, isInfrared: isKinect && kinect.mode == .infrared)
     }
 }

@@ -14,11 +14,12 @@ import ZorkoTestSupport
                      sink: sink,
                      kinectDevice: kinect,
                      makeCamera: { _ in FakeVideoSource() },
-                     listCameras: { [] })
+                     listCameras: { [] },
+                     analyzer: nil)
     }
 
     /// Конвейер целиком без приложения: кадр Kinect 640×480 → камера 1920×1080.
-    @Test func kinectFrameReachesCamera() throws {
+    @Test func kinectFrameReachesCamera() async throws {
         let kinect = FakeKinect()
         let sink = FakeFrameSink()
         let container = makeContainer(kinect: kinect, sink: sink)
@@ -28,7 +29,7 @@ import ZorkoTestSupport
 
         kinect.emit(.running)
         kinect.emit(VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 640, height: 480)))
-        #expect(sink.sentSizes.contains(CGSize(width: 1920, height: 1080)))
+        #expect(await eventually { sink.sentSizes.contains(CGSize(width: 1920, height: 1080)) })
     }
 
     /// Kinect отдаёт кадры, а занятость камеры через мост определить нельзя → светодиод мигает красным.
