@@ -84,13 +84,15 @@ public class FakeVideoSource: VideoSource, @unchecked Sendable {
 }
 
 /// Kinect для тестов: источник плюс режимы, мотор и индикатор.
-public final class FakeKinect: FakeVideoSource, HasVideoModes, ProvidesDepth, Tiltable, HasIndicator, @unchecked Sendable {
+public final class FakeKinect: FakeVideoSource, HasVideoModes, ProvidesDepth, HasInfraredProjector, Tiltable, HasIndicator,
+    @unchecked Sendable {
     private let stateLock = NSLock()
     private var lockedMode: VideoMode = .color
     private var lockedTilts: [Double] = []
     private var lockedIndicator: IndicatorState?
     private var lockedMotorRetries = 0
     private var lockedDepthEnabled = false
+    private var lockedIRBrightness: Int?
 
     public var onMotorAvailability: (@Sendable (Bool) -> Void)?
 
@@ -104,6 +106,13 @@ public final class FakeKinect: FakeVideoSource, HasVideoModes, ProvidesDepth, Ti
     public var depthEnabled: Bool {
         get { stateLock.withLock { lockedDepthEnabled } }
         set { stateLock.withLock { lockedDepthEnabled = newValue } }
+    }
+
+    public var irBrightnessRange: ClosedRange<Int> { 1 ... 50 }
+
+    public var irBrightness: Int? {
+        get { stateLock.withLock { lockedIRBrightness } }
+        set { stateLock.withLock { lockedIRBrightness = newValue } }
     }
 
     public var tiltRange: ClosedRange<Double> { -27 ... 27 }

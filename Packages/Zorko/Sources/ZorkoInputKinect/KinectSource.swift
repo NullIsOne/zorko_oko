@@ -26,6 +26,8 @@ private let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "k
 /// - светодиод — индикатор записи (`IndicatorState`, `KinectIndicatorDriver`), при закрытии возвращается в зелёный.
 public final class KinectSource: KinectDevice, @unchecked Sendable {
     public static let tiltRange: ClosedRange<Double> = -27 ... 27
+    /// Яркость ИК-проектора 1473 (`freenect_set_ir_brightness`).
+    public static let irBrightnessRange: ClosedRange<Int> = 1 ... 50
 
     private let policy: RetryPolicy
     private let lock = NSLock()
@@ -44,6 +46,7 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     private var indicator: IndicatorState = .idle
     private var motorRetryRequested = false
     private var desiredDepth = false
+    private var desiredIRBrightness: Int?
 
     // Только на потоке Kinect.
     private var lastFrameAt: TimeInterval?
@@ -69,6 +72,16 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     // MARK: - Управление (с любого потока)
 
     public var tiltRange: ClosedRange<Double> { Self.tiltRange }
+
+    public var irBrightnessRange: ClosedRange<Int> { Self.irBrightnessRange }
+
+    public var irBrightness: Int? {
+        get { lock.withLock { desiredIRBrightness } }
+        set {
+            let range = Self.irBrightnessRange
+            lock.withLock { desiredIRBrightness = newValue.map { min(max($0, range.lowerBound), range.upperBound) } }
+        }
+    }
 
     public var depthEnabled: Bool {
         get { lock.withLock { desiredDepth } }
@@ -311,6 +324,8 @@ private extension KinectSource {
         var depthStartedAt: TimeInterval = 0
         /// Перезапуски вставшей глубины подряд; после `maxDepthRestarts` переоткрываем Kinect целиком.
         var depthRestarts = 0
+        /// Яркость проектора, выставленная в этой сессии (nil — не трогали).
+        var irBrightness: Int?
     }
 
     static let maxDepthRestarts = 3
@@ -373,6 +388,7 @@ private extension KinectSource {
             defer { pendingTilt = nil }
             return (desiredMode, pendingTilt, self.indicator, motorRetryRequested, desiredDepth)
         }
+        applyIRBrightness(dev, state: &state)
         if wantedMode != state.mode {
             let oldMode = state.mode
             log.notice("mode \(oldMode.rawValue, privacy: .public) -> \(wantedMode.rawValue, privacy: .public)")
@@ -454,6 +470,17 @@ private extension KinectSource {
         startDepth(dev, state: &state, now: now)
         state.depthRestarts = restarts
         return nil
+    }
+
+    /// Яркость проектора меняется на лету, по камере (мотор не нужен).
+    func applyIRBrightness(_ dev: OpaquePointer, state: inout StreamState) {
+        let wanted = lock.withLock { desiredIRBrightness }
+        guard let wanted, wanted != state.irBrightness else {
+            return
+        }
+        let result = freenect_set_ir_brightness(dev, UInt16(wanted))
+        log.notice("ir brightness \(wanted) -> \(result), now \(freenect_get_ir_brightness(dev))")
+        state.irBrightness = wanted
     }
 
     func stopStreams(_ dev: OpaquePointer, state: inout StreamState) {

@@ -46,6 +46,14 @@ public protocol ProvidesDepth: AnyObject, Sendable {
     var depthEnabled: Bool { get set }
 }
 
+/// ИК-проектор с регулируемой яркостью (Kinect 1473, `freenect_set_ir_brightness`). Тусклее проектор —
+/// меньше точек узора на ИК-картинке ночью, но хуже глубина.
+public protocol HasInfraredProjector: AnyObject, Sendable {
+    var irBrightnessRange: ClosedRange<Int> { get }
+    /// nil — яркость не трогаем (как выставила прошивка).
+    var irBrightness: Int? { get set }
+}
+
 /// Индикатор записи на устройстве.
 public enum IndicatorState: Sendable, Equatable {
     /// Камера свободна (или индикатор выключен в настройках).
@@ -61,4 +69,5 @@ public protocol HasIndicator: AnyObject, Sendable {
 
 /// Всё, что умеет Kinect, без привязки к libfreenect: сервисы приложения работают с ним через этот тип,
 /// а тесты — с фейком.
-public typealias KinectDevice = HasIndicator & HasVideoModes & ProvidesDepth & Tiltable & VideoSource
+public typealias KinectDevice = HasIndicator & HasInfraredProjector & HasVideoModes & ProvidesDepth & Tiltable
+    & VideoSource
