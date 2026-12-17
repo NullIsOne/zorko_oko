@@ -1,4 +1,5 @@
 import CoreVideo
+import Foundation
 import Testing
 import ZorkoCore
 import ZorkoTestSupport
@@ -75,5 +76,34 @@ import ZorkoTestSupport
             analyzer.waitUntilIdle()
         }
         #expect(analyzer.runCount == 1)
+    }
+}
+
+@Suite struct VisionEdgeRateTests {
+    /// С глубиной Vision уточняет только край — его предел вдвое строже: за окно, где без глубины
+    /// успевает два запуска, с глубиной проходит один.
+    @Test func depthHalvesVisionRate() throws {
+        let frame = VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 320, height: 240))
+        func runs(_ requirements: FrameRequirements) -> Int {
+            let analyzer = PersonMaskAnalyzer(minimumInterval: 0.3)
+            let started = Date()
+            while Date().timeIntervalSince(started) < 0.45 {
+                _ = analyzer.analyze(frame, requirements: requirements)
+                analyzer.waitUntilIdle()
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            return analyzer.runCount
+        }
+        #expect(runs([.personMask]) == 2)
+        #expect(runs([.depth, .personMask]) == 1)
+    }
+}
+
+@Suite struct VisionQualityTests {
+    /// С глубиной (Kinect) Vision уточняет только край — `.fast`; вебка — вся маска, `.balanced`.
+    @Test func fastForEdgeOnlyBalancedForWebcam() {
+        #expect(PersonMaskAnalyzer.quality(for: [.depth, .personMask]) == .fast)
+        #expect(PersonMaskAnalyzer.quality(for: [.personMask]) == .balanced)
+        #expect(PersonMaskAnalyzer.quality(for: [.personMask, .largestPersonOnly]) == .balanced)
     }
 }

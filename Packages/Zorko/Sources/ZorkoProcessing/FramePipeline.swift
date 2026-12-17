@@ -62,7 +62,6 @@ public final class FramePipeline: @unchecked Sendable {
     static let brightnessInterval = 15
 
     private let lock = NSLock()
-    private let renderer = FrameRenderer()
     private let analyzer: FrameAnalyzer?
     private let effects: EffectProcessor
     private let timerQueue = DispatchQueue(label: "zorko.pipeline.timer")
@@ -95,10 +94,13 @@ public final class FramePipeline: @unchecked Sendable {
     private var framesSinceBrightness = 0
 
     /// `analyzer` — распознавание (Vision) для эффектов, которым нужна маска людей.
-    public init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor = EffectProcessor()) {
+    /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
+    /// в месте вызова, и вызов `EffectProcessor()` в нём ломал инкрементальную сборку тестов при смене
+    /// сигнатуры `EffectProcessor.init` (устаревший объектный файл ссылался на старый init).
+    public init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil) {
         self.sink = sink
         self.analyzer = analyzer
-        self.effects = effects
+        self.effects = effects ?? EffectProcessor()
         self.format = sink.formats[0]
     }
 
@@ -207,7 +209,6 @@ private extension FramePipeline {
         var analyze: TimeInterval = 0
         var mask: TimeInterval = 0
         var composite: TimeInterval = 0
-        var scale: TimeInterval = 0
         var send: TimeInterval = 0
         var preview: TimeInterval = 0
     }
@@ -238,12 +239,10 @@ private extension FramePipeline {
         // Анализатор вызываем и без требований: так он сбрасывает прежнюю маску.
         let frame = analyzer?.analyze(input, requirements: requirements) ?? input
         let analyzed = ProcessInfo.processInfo.systemUptime
-        let processed = effects.process(frame, configuration: configuration) ?? frame.pixelBuffer
-        let stageTimes = effects.lastTimes
-        let effectsDone = ProcessInfo.processInfo.systemUptime
-        guard let output = renderer.render(processed, to: format) else {
+        guard let output = effects.render(frame, configuration: configuration, to: format) else {
             return
         }
+        let stageTimes = effects.lastTimes
         let scaled = ProcessInfo.processInfo.systemUptime
         sink.send(output, time: frame.time)
         let sent = ProcessInfo.processInfo.systemUptime
@@ -255,7 +254,6 @@ private extension FramePipeline {
             timings.analyze += analyzed - started
             timings.mask += stageTimes.mask
             timings.composite += stageTimes.composite
-            timings.scale += scaled - effectsDone
             timings.send += sent - scaled
             timings.preview += now - sent
         }
@@ -288,10 +286,10 @@ private extension FramePipeline {
             value / Double(timings.frames) * 1000
         }
         let message = String(
-            format: "in %.0f fps, out %.0f fps, dropped %d, vision %.1f ms, mask %.1f ms, composite %.1f ms, "
-                + "scale %.1f ms, send %.1f ms, preview %.1f ms",
+            format: "in %.0f fps, out %.0f fps, dropped %d, vision %.1f ms, mask %.1f ms, render %.1f ms, "
+                + "send %.1f ms, preview %.1f ms",
             stats.fps, stats.outputFps, timings.dropped, ms(timings.analyze), ms(timings.mask),
-            ms(timings.composite), ms(timings.scale), ms(timings.send), ms(timings.preview)
+            ms(timings.composite), ms(timings.send), ms(timings.preview)
         )
         pipelineLog.notice("""
         \(message, privacy: .public), background \(background.rawValue, privacy: .public), \

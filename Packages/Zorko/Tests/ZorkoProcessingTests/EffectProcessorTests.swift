@@ -113,3 +113,45 @@ func configuration(_ background: EffectSettings.Background, depth: Bool = false)
         #expect(processor.takeMaskTimings().masks >= 1)
     }
 }
+
+@Suite struct GPUOutputTests {
+    /// Растяжение до выхода на GPU даёт то же, что `FrameRenderer`: 4:3 → 16:9 срезает полосы сверху и снизу.
+    @Test func cropsAndScalesLikeFrameRenderer() throws {
+        let source = try SyntheticFrames.bars(width: 640, height: 480, border: 60)
+        let out = try #require(EffectProcessor().render(VideoFrame(pixelBuffer: source),
+                                                        configuration: EffectsConfiguration(), to: .hd720))
+        #expect(CVPixelBufferGetWidth(out) == 1280)
+        #expect(CVPixelBufferGetHeight(out) == 720)
+        let top = try SyntheticFrames.pixel(out, 100, 4)
+        let bottom = try SyntheticFrames.pixel(out, 1200, 715)
+        #expect(top[1] < 40 && top[0] > 200)
+        #expect(bottom[1] < 40 && bottom[2] > 200)
+    }
+
+    /// С эффектом результат сразу в формате выхода.
+    @Test func effectRenderedAtOutputSize() throws {
+        let frame = VideoFrame(pixelBuffer: try checkerFrame(), personMask: personMask())
+        let out = try #require(EffectProcessor().render(frame, configuration: configuration(.blur), to: .hd1080))
+        #expect(CVPixelBufferGetWidth(out) == 1920)
+        #expect(CVPixelBufferGetHeight(out) == 1080)
+    }
+}
+
+@Suite struct MaskRateTests {
+    /// Маска глубины считается не чаще `maskInterval`: между расчётами кадр берёт последнюю готовую.
+    @Test func depthMaskRateLimited() throws {
+        let processor = EffectProcessor(asyncMask: true, maskInterval: 10)
+        let frame = VideoFrame(pixelBuffer: try checkerFrame(), depth: syntheticDepth())
+        let config = configuration(.blur, depth: true)
+        for _ in 0 ..< 6 {
+            _ = processor.process(frame, configuration: config)
+            processor.waitForMask()
+        }
+        #expect(processor.takeMaskTimings().masks == 1)
+    }
+
+    /// По умолчанию — 15 масок в секунду.
+    @Test func defaultIsFifteenPerSecond() {
+        #expect(abs(EffectProcessor.defaultMaskInterval - 1.0 / 15) < 0.0001)
+    }
+}

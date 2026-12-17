@@ -102,7 +102,7 @@ public final class EffectProcessor: @unchecked Sendable {
     public struct StageTimes: Equatable, Sendable {
         /// Маска на процессоре (глубина, гибрид, сглаживание) и её буфер.
         public var mask: TimeInterval = 0
-        /// Сборка эффекта Core Image и рендер на GPU до готового буфера.
+        /// Рендер Core Image на GPU (эффект и растяжение до выхода) до готового буфера.
         public var composite: TimeInterval = 0
     }
 
@@ -121,6 +121,9 @@ public final class EffectProcessor: @unchecked Sendable {
     /// Маску глубины считаем вдвое меньше кадра (640×480 → 320×240): вчетверо быстрее, а края всё равно
     /// растушёвываются при растяжении.
     static let maskDownsample = 2
+    /// Маска глубины считается не чаще 15 раз в секунду: между ними кадр берёт последнюю готовую, а резких
+    /// скачков края нет благодаря сглаживанию во времени (`MaskSmoother`). Половина работы маски на 30 к/с.
+    public static let defaultMaskInterval: TimeInterval = 1.0 / 15
 
     /// Время шагов последнего обработанного кадра (для замеров в журнале).
     public private(set) var lastTimes = StageTimes()
@@ -134,11 +137,13 @@ public final class EffectProcessor: @unchecked Sendable {
     private var maskPool: MaskBufferPool?
     /// Маска глубины на своей очереди (в приложении): кадр не ждёт маску, а берёт последнюю готовую.
     private let maskQueue: DispatchQueue?
+    private let maskInterval: TimeInterval
     private let maskLock = NSLock()
     // Под `maskLock`.
     private var latestMask: Mask8?
     private var maskBusy = false
     private var maskGeneration = 0
+    private var lastMaskStartedAt: TimeInterval = -.infinity
     private var maskTimings = MaskTimings()
     // Только на потоке обработки.
     /// Есть ли что сбрасывать: маска или сглаживание после прошлого кадра с эффектом.
@@ -148,7 +153,10 @@ public final class EffectProcessor: @unchecked Sendable {
 
     /// `asyncMask` — считать маску глубины на отдельной очереди и не держать ею кадр (так в приложении;
     /// в тестах маска считается сразу, чтобы результат был предсказуем).
-    public init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), asyncMask: Bool = false) {
+    /// `maskInterval` — не чаще одной асинхронной маски за это время.
+    public init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), asyncMask: Bool = false,
+                maskInterval: TimeInterval = EffectProcessor.defaultMaskInterval) {
+        self.maskInterval = maskInterval
         hologram = HologramRenderer(device: device)
         maskQueue = asyncMask ? DispatchQueue(label: "zorko.effects.mask", qos: .userInteractive) : nil
         // Без управления цветом: пиксели человека проходят без изменений, а кадру не нужны лишние преобразования.
@@ -161,43 +169,54 @@ public final class EffectProcessor: @unchecked Sendable {
         }
     }
 
-    /// nil — эффекты выключены, кадр идёт как есть.
-    public func process(_ frame: VideoFrame, configuration: EffectsConfiguration) -> CVPixelBuffer? {
-        let maskSource = MaskSource(hasDepth: configuration.sourceHasDepth, isInfrared: configuration.isInfrared)
-        if maskSource != lastMaskSource {
-            lastMaskSource = maskSource
-            resetMask()
-        }
-        guard configuration.isActive else {
-            resetMask()
-            nightLevels.reset()
-            lastTimes = StageTimes()
-            return nil
-        }
+    /// Кадр с эффектами, растянутый до выходного формата, — одним рендером на GPU: кадрирование по центру
+    /// и масштаб Lanczos идут в том же графе Core Image, что и эффект. Без эффектов — только кадрирование
+    /// и масштаб. Растяжение vImage на процессоре стоило ~9% CPU даже без эффектов (замер 17.12).
+    public func render(_ frame: VideoFrame, configuration: EffectsConfiguration, to format: OutputFormat) -> CVPixelBuffer? {
         let started = ProcessInfo.processInfo.systemUptime
-        let image = CIImage(cvPixelBuffer: frame.pixelBuffer)
-        if configuration.isHologramActive {
-            return renderHologram(frame, configuration: configuration, extent: image.extent, started: started)
-        }
-        var output = image
-        if configuration.isNightActive {
-            let levels = nightLevels.update(from: frame.pixelBuffer)
-            output = NightEffect(levels: levels, tint: configuration.settings.nightTint).apply(to: output, mask: nil)
-        } else {
-            nightLevels.reset()
-        }
-        let mask = configuration.settings.needsPersonMask
-            ? maskImage(for: frame, configuration: configuration, extent: image.extent)
-            : nil
+        let image = effectImage(frame, configuration: configuration)
         let maskReady = ProcessInfo.processInfo.systemUptime
-        output = PersonEffect(settings: configuration.settings, images: images).apply(to: output, mask: mask)
-        guard let buffer = pool(width: frame.width, height: frame.height).make() else {
+        let output = Self.fitted(image, width: format.width, height: format.height)
+        guard let buffer = pool(width: format.width, height: format.height).make() else {
             return nil
         }
-        context.render(output, to: buffer, bounds: image.extent, colorSpace: nil)
-        let now = ProcessInfo.processInfo.systemUptime
-        lastTimes = StageTimes(mask: maskReady - started, composite: now - maskReady)
+        context.render(output, to: buffer, bounds: CGRect(x: 0, y: 0, width: format.width, height: format.height),
+                       colorSpace: nil)
+        lastTimes = StageTimes(mask: maskReady - started, composite: ProcessInfo.processInfo.systemUptime - maskReady)
         return buffer
+    }
+
+    /// Только эффект, в разрешении источника; nil — эффекты выключены. Для тестов на синтетических кадрах.
+    public func process(_ frame: VideoFrame, configuration: EffectsConfiguration) -> CVPixelBuffer? {
+        let image = effectImage(frame, configuration: configuration)
+        guard configuration.isActive, let buffer = pool(width: frame.width, height: frame.height).make() else {
+            return nil
+        }
+        context.render(image, to: buffer, bounds: image.extent, colorSpace: nil)
+        return buffer
+    }
+
+    /// Кадрирование по центру до пропорций выхода и масштаб до его размера (как `FrameRenderer`, но на GPU).
+    static func fitted(_ image: CIImage, width: Int, height: Int) -> CIImage {
+        let crop = FrameGeometry.aspectFillCrop(sourceWidth: Int(image.extent.width),
+                                                sourceHeight: Int(image.extent.height),
+                                                targetWidth: width, targetHeight: height)
+        guard crop.width > 0, crop.height > 0 else {
+            return image
+        }
+        // Core Image считает y снизу: тот же прямоугольник, отражённый по вертикали.
+        let flipped = CGRect(x: crop.minX, y: image.extent.height - crop.maxY, width: crop.width, height: crop.height)
+        let cropped = image.cropped(to: flipped).transformed(by: CGAffineTransform(translationX: -flipped.minX,
+                                                                                    y: -flipped.minY))
+        let scale = CGFloat(width) / crop.width
+        guard scale != 1 || CGFloat(height) != crop.height else {
+            return cropped
+        }
+        let lanczos = CIFilter.lanczosScaleTransform()
+        lanczos.inputImage = cropped
+        lanczos.scale = Float(scale)
+        lanczos.aspectRatio = Float((CGFloat(height) / crop.height) / scale)
+        return (lanczos.outputImage ?? cropped).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
     }
 
     /// Дождаться маски, которая сейчас считается (для тестов).
@@ -263,17 +282,41 @@ private extension EffectProcessor {
         return scaled.clampedToExtent().applyingGaussianBlur(sigma: Self.featherSigma).cropped(to: extent)
     }
 
-    /// Голограмма вместо кадра: шейдер по глубине плюс свечение. Глубины ещё нет — чёрный кадр.
-    func renderHologram(_ frame: VideoFrame, configuration: EffectsConfiguration, extent: CGRect,
-                        started: TimeInterval) -> CVPixelBuffer? {
-        guard let buffer = pool(width: frame.width, height: frame.height).make() else {
-            return nil
+    /// Граф Core Image кадра с эффектами (без рендера); эффекты выключены — сам кадр.
+    func effectImage(_ frame: VideoFrame, configuration: EffectsConfiguration) -> CIImage {
+        let maskSource = MaskSource(hasDepth: configuration.sourceHasDepth, isInfrared: configuration.isInfrared)
+        if maskSource != lastMaskSource {
+            lastMaskSource = maskSource
+            resetMask()
         }
+        let image = CIImage(cvPixelBuffer: frame.pixelBuffer)
+        guard configuration.isActive else {
+            resetMask()
+            nightLevels.reset()
+            return image
+        }
+        if configuration.isHologramActive {
+            return hologramImage(frame, configuration: configuration, extent: image.extent)
+        }
+        var output = image
+        if configuration.isNightActive {
+            let levels = nightLevels.update(from: frame.pixelBuffer)
+            output = NightEffect(levels: levels, tint: configuration.settings.nightTint).apply(to: output, mask: nil)
+        } else {
+            nightLevels.reset()
+        }
+        let mask = configuration.settings.needsPersonMask
+            ? maskImage(for: frame, configuration: configuration, extent: image.extent)
+            : nil
+        return PersonEffect(settings: configuration.settings, images: images).apply(to: output, mask: mask)
+    }
+
+    /// Голограмма вместо кадра: шейдер по глубине плюс свечение. Глубины ещё нет — чёрный кадр.
+    func hologramImage(_ frame: VideoFrame, configuration: EffectsConfiguration, extent: CGRect) -> CIImage {
         let rendered = frame.depth.flatMap { depth in
             hologram?.render(depth: depth, farMillimeters: Float(configuration.settings.depthThreshold * 10),
                              style: configuration.settings.hologramStyle)
         }
-        let maskReady = ProcessInfo.processInfo.systemUptime
         var output = CIImage(color: .black).cropped(to: extent)
         if let rendered {
             let lines = CIImage(cvPixelBuffer: rendered)
@@ -285,9 +328,7 @@ private extension EffectProcessor {
             add.backgroundImage = glow
             output = add.outputImage?.cropped(to: extent) ?? scaled
         }
-        context.render(output, to: buffer, bounds: extent, colorSpace: nil)
-        lastTimes = StageTimes(mask: maskReady - started, composite: ProcessInfo.processInfo.systemUptime - maskReady)
-        return buffer
+        return output
     }
 
     /// Синхронно — маска этого кадра. Асинхронно — последняя готовая, а этот кадр уходит считаться,
@@ -296,11 +337,14 @@ private extension EffectProcessor {
         guard let maskQueue else {
             return depthPersonMask(for: frame, configuration: configuration)
         }
+        let now = ProcessInfo.processInfo.systemUptime
         let started: Int? = maskLock.withLock {
-            guard !maskBusy, frame.depth != nil else {
+            // Первая маска после сброса — сразу, дальше не чаще `maskInterval`.
+            guard !maskBusy, frame.depth != nil, latestMask == nil || now - lastMaskStartedAt >= maskInterval else {
                 return nil
             }
             maskBusy = true
+            lastMaskStartedAt = now
             return maskGeneration
         }
         if let started {

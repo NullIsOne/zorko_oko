@@ -49,18 +49,9 @@ public struct Mask8: Equatable, Sendable {
         guard newWidth != width || newHeight != height else {
             return self
         }
-        var result = Mask8(width: newWidth, height: newHeight)
-        var source = bytes
-        source.withUnsafeMutableBytes { sourceBytes in
-            result.bytes.withUnsafeMutableBytes { destinationBytes in
-                var src = vImage_Buffer(data: sourceBytes.baseAddress, height: vImagePixelCount(height),
-                                        width: vImagePixelCount(width), rowBytes: width)
-                var dst = vImage_Buffer(data: destinationBytes.baseAddress, height: vImagePixelCount(newHeight),
-                                        width: vImagePixelCount(newWidth), rowBytes: newWidth)
-                vImageScale_Planar8(&src, &dst, nil, vImage_Flags(kvImageNoFlags))
-            }
+        return transformed(toWidth: newWidth, height: newHeight) { src, dst in
+            vImageScale_Planar8(src, dst, nil, vImage_Flags(kvImageNoFlags))
         }
-        return result
     }
 
     /// Расширение: максимум в окне `size`×`size` (нечётный размер).
@@ -92,17 +83,23 @@ public struct Mask8: Equatable, Sendable {
 
 private extension Mask8 {
     func apply(_ body: (UnsafePointer<vImage_Buffer>, UnsafePointer<vImage_Buffer>) -> vImage_Error) -> Mask8 {
-        var result = Mask8(width: width, height: height)
-        var source = bytes
-        source.withUnsafeMutableBytes { sourceBytes in
-            result.bytes.withUnsafeMutableBytes { destinationBytes in
-                var src = vImage_Buffer(data: sourceBytes.baseAddress, height: vImagePixelCount(height),
-                                        width: vImagePixelCount(width), rowBytes: width)
-                var dst = vImage_Buffer(data: destinationBytes.baseAddress, height: vImagePixelCount(height),
-                                        width: vImagePixelCount(width), rowBytes: width)
+        transformed(toWidth: width, height: height, body)
+    }
+
+    /// Результат vImage в новый массив без обнуления и без копии исходного: `Array(repeating:)` и копии массивов
+    /// в отладочной сборке идут поэлементно и были главным потребителем CPU маски (сэмплинг 17.12).
+    func transformed(toWidth newWidth: Int, height newHeight: Int,
+                     _ body: (UnsafePointer<vImage_Buffer>, UnsafePointer<vImage_Buffer>) -> vImage_Error) -> Mask8 {
+        let resultBytes = bytes.withUnsafeBufferPointer { source in
+            [UInt8](unsafeUninitializedCapacity: newWidth * newHeight) { destination, count in
+                var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: source.baseAddress),
+                                        height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width)
+                var dst = vImage_Buffer(data: destination.baseAddress, height: vImagePixelCount(newHeight),
+                                        width: vImagePixelCount(newWidth), rowBytes: newWidth)
                 _ = body(&src, &dst)
+                count = newWidth * newHeight
             }
         }
-        return result
+        return Mask8(width: newWidth, height: newHeight, bytes: resultBytes)
     }
 }

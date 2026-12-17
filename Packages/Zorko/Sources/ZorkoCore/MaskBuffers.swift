@@ -45,19 +45,20 @@ public enum MaskBuffers {
     /// Байты маски по строкам, без выравнивания.
     public static func bytes(of buffer: CVPixelBuffer) -> [UInt8] {
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
-        var result = [UInt8](repeating: 0, count: width * height)
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else {
-            return result
+            return [UInt8](repeating: 0, count: width * height)
         }
         let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
-        result.withUnsafeMutableBytes { destination in
+        // Без обнуления: в отладочной сборке `Array(repeating:)` идёт поэлементно.
+        return [UInt8](unsafeUninitializedCapacity: width * height) { destination, count in
             for y in 0 ..< height {
-                destination.baseAddress?.advanced(by: y * width).copyMemory(from: base + y * rowBytes, byteCount: width)
+                destination.baseAddress?.advanced(by: y * width).update(
+                    from: base.advanced(by: y * rowBytes).assumingMemoryBound(to: UInt8.self), count: width)
             }
+            count = width * height
         }
-        return result
     }
 }
 

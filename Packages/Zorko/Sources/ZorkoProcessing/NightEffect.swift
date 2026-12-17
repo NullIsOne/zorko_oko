@@ -66,19 +66,34 @@ public final class NightLevels: @unchecked Sendable {
         public var high: Int
     }
 
+    /// Уровни пересчитываются раз в столько кадров (между ними — прежние): гистограмма — главный расход CPU
+    /// ночного режима, а уровни и так сглажены во времени.
+    static let updateInterval = 4
     static let lowPercentile = 0.01
     static let highPercentile = 0.99
     /// Минимальный разброс, иначе на ровной картинке растягивается шум.
     static let minimumSpread = 24
-    /// Доля прежних уровней.
-    static let previousWeight = 0.8
+    /// Доля прежних уровней (пересчёт раз в `updateInterval` кадров).
+    static let previousWeight = 0.6
 
     private var smoothed: (low: Double, high: Double)?
+    private var framesSinceUpdate = 0
+    private var lastLevels: Levels?
 
     public init() {}
 
     public func update(from buffer: CVPixelBuffer) -> Levels {
-        let current = Self.percentiles(Self.histogram(buffer))
+        framesSinceUpdate += 1
+        if let lastLevels, framesSinceUpdate < Self.updateInterval {
+            return lastLevels
+        }
+        framesSinceUpdate = 0
+        let levels = smoothedLevels(Self.percentiles(Self.histogram(buffer)))
+        lastLevels = levels
+        return levels
+    }
+
+    func smoothedLevels(_ current: Levels) -> Levels {
         guard let previous = smoothed else {
             smoothed = (Double(current.low), Double(current.high))
             return current
@@ -92,9 +107,15 @@ public final class NightLevels: @unchecked Sendable {
 
     public func reset() {
         smoothed = nil
+        lastLevels = nil
+        framesSinceUpdate = 0
     }
 
-    /// Гистограмма зелёного канала BGRA (ИК-кадр серый: каналы одинаковые).
+    /// Каждая какая строка идёт в гистограмму.
+    static let rowStep = 4
+
+    /// Гистограмма зелёного канала BGRA (ИК-кадр серый: каналы одинаковые) по каждой `rowStep`-й строке:
+    /// для уровней и средней яркости этого хватает, а считать вчетверо меньше.
     static func histogram(_ buffer: CVPixelBuffer) -> [vImagePixelCount] {
         var red = [vImagePixelCount](repeating: 0, count: 256)
         var green = [vImagePixelCount](repeating: 0, count: 256)
@@ -102,10 +123,11 @@ public final class NightLevels: @unchecked Sendable {
         var alpha = [vImagePixelCount](repeating: 0, count: 256)
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let rows = max(1, CVPixelBufferGetHeight(buffer) / rowStep)
         var source = vImage_Buffer(data: CVPixelBufferGetBaseAddress(buffer),
-                                   height: vImagePixelCount(CVPixelBufferGetHeight(buffer)),
+                                   height: vImagePixelCount(rows),
                                    width: vImagePixelCount(CVPixelBufferGetWidth(buffer)),
-                                   rowBytes: CVPixelBufferGetBytesPerRow(buffer))
+                                   rowBytes: CVPixelBufferGetBytesPerRow(buffer) * rowStep)
         guard source.data != nil else {
             return green
         }

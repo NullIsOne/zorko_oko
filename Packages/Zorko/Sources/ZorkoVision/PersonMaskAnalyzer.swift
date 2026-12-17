@@ -13,11 +13,17 @@ import ZorkoCore
 /// новые кадры его не ждут. Так Vision (10–17 мс) не входит в бюджет кадра 33 мс.
 ///
 /// Vision запускается не чаще `minimumInterval` (15 раз в секунду): без предела он считал подряд почти на каждый
-/// кадр и занимал ~20% процессора (замер 17.12). С Kinect он только уточняет край, а маска сглаживается во времени.
+/// кадр и занимал ~20% процессора (замер 17.12). С Kinect (в требованиях есть глубина) Vision только уточняет
+/// край маски глубины, поэтому там предел вдвое строже — `edgeOnlyFactor` — и качество `.fast`: на кадр
+/// 6 мс вместо 17 и заметно меньше нагрузки на процессор, а внутри силуэта всё равно решает глубина.
 public final class PersonMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
     public static let defaultMinimumInterval: TimeInterval = 1.0 / 15
+    /// Во сколько раз реже Vision, когда маска — глубина Kinect, а Vision уточняет только край (7,5 раза в секунду).
+    static let edgeOnlyFactor: Double = 2
 
-    private let segmentation: VNGeneratePersonSegmentationRequest
+    /// Вся маска (вебка) — `.balanced`; только край маски глубины (Kinect) — `.fast`.
+    private let balancedSegmentation: VNGeneratePersonSegmentationRequest
+    private let fastSegmentation: VNGeneratePersonSegmentationRequest
     private let instances = VNGeneratePersonInstanceMaskRequest()
     private let sequence = VNSequenceRequestHandler()
     private let visionQueue = DispatchQueue(label: "zorko.vision", qos: .userInteractive)
@@ -38,10 +44,13 @@ public final class PersonMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
     /// `minimumInterval` — не чаще одного распознавания за это время (0 — без предела, для тестов).
     public init(minimumInterval: TimeInterval = PersonMaskAnalyzer.defaultMinimumInterval) {
         self.minimumInterval = minimumInterval
-        let request = VNGeneratePersonSegmentationRequest()
-        request.qualityLevel = .balanced
-        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
-        segmentation = request
+        balancedSegmentation = Self.segmentationRequest(.balanced)
+        fastSegmentation = Self.segmentationRequest(.fast)
+    }
+
+    /// Качество сегментации по требованиям: с глубиной Vision уточняет только край — хватает `.fast`.
+    public static func quality(for requirements: FrameRequirements) -> VNGeneratePersonSegmentationRequest.QualityLevel {
+        requirements.contains(.depth) ? .fast : .balanced
     }
 
     /// Средняя длительность распознавания за последние кадры, мс (для замеров в отчёте).
@@ -63,7 +72,9 @@ public final class PersonMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
             reset()
             lastRequirements = requirements
         }
-        startIfIdle(frame.pixelBuffer, largestOnly: requirements.contains(.largestPersonOnly))
+        let interval = requirements.contains(.depth) ? minimumInterval * Self.edgeOnlyFactor : minimumInterval
+        startIfIdle(frame.pixelBuffer, largestOnly: requirements.contains(.largestPersonOnly),
+                    quality: Self.quality(for: requirements), interval: interval)
         var result = frame
         result.personMask = lock.withLock { latestMask }
         return result
@@ -92,11 +103,21 @@ private extension PersonMaskAnalyzer {
         }
     }
 
-    func startIfIdle(_ pixelBuffer: CVPixelBuffer, largestOnly: Bool) {
+    static func segmentationRequest(
+        _ quality: VNGeneratePersonSegmentationRequest.QualityLevel
+    ) -> VNGeneratePersonSegmentationRequest {
+        let request = VNGeneratePersonSegmentationRequest()
+        request.qualityLevel = quality
+        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        return request
+    }
+
+    func startIfIdle(_ pixelBuffer: CVPixelBuffer, largestOnly: Bool,
+                     quality: VNGeneratePersonSegmentationRequest.QualityLevel, interval: TimeInterval) {
         let now = ProcessInfo.processInfo.systemUptime
         let started: Int? = lock.withLock {
-            // Первая маска после сброса считается сразу, дальше — не чаще `minimumInterval`.
-            guard !busy, latestMask == nil || now - lastStartedAt >= minimumInterval else {
+            // Первая маска после сброса считается сразу, дальше — не чаще `interval`.
+            guard !busy, latestMask == nil || now - lastStartedAt >= interval else {
                 return nil
             }
             busy = true
@@ -110,7 +131,7 @@ private extension PersonMaskAnalyzer {
         let buffer = UncheckedBuffer(pixelBuffer)
         visionQueue.async { [self] in
             let began = ProcessInfo.processInfo.systemUptime
-            let mask = mask(for: buffer.value, largestOnly: largestOnly)
+            let mask = mask(for: buffer.value, largestOnly: largestOnly, quality: quality)
             let duration = ProcessInfo.processInfo.systemUptime - began
             lock.withLock {
                 if started == generation, let mask {
@@ -125,7 +146,9 @@ private extension PersonMaskAnalyzer {
         }
     }
 
-    func mask(for pixelBuffer: CVPixelBuffer, largestOnly: Bool) -> CVPixelBuffer? {
+    func mask(for pixelBuffer: CVPixelBuffer, largestOnly: Bool,
+              quality: VNGeneratePersonSegmentationRequest.QualityLevel) -> CVPixelBuffer? {
+        let segmentation = quality == .fast ? fastSegmentation : balancedSegmentation
         do {
             if largestOnly {
                 try sequence.perform([segmentation, instances], on: pixelBuffer)
@@ -199,15 +222,16 @@ enum MaskMath {
         table[Int(largest)] = 255
         let labelWidth = CVPixelBufferGetWidth(labels), labelHeight = CVPixelBufferGetHeight(labels)
         var keep = MaskBuffers.bytes(of: labels)
-        var keepScaled = [UInt8](repeating: 0, count: width * height)
-        keep.withUnsafeMutableBytes { keepBytes in
-            keepScaled.withUnsafeMutableBytes { scaledBytes in
+        // Без `Array(repeating:)`: в отладочной сборке он идёт поэлементно.
+        let keepScaled = keep.withUnsafeMutableBytes { keepBytes in
+            [UInt8](unsafeUninitializedCapacity: width * height) { scaledBytes, count in
                 var buffer = vImage_Buffer(data: keepBytes.baseAddress, height: vImagePixelCount(labelHeight),
                                            width: vImagePixelCount(labelWidth), rowBytes: labelWidth)
                 var scaled = vImage_Buffer(data: scaledBytes.baseAddress, height: vImagePixelCount(height),
                                            width: vImagePixelCount(width), rowBytes: width)
                 vImageTableLookUp_Planar8(&buffer, &buffer, table, vImage_Flags(kvImageNoFlags))
                 vImageScale_Planar8(&buffer, &scaled, nil, vImage_Flags(kvImageEdgeExtend))
+                count = width * height
             }
         }
         let values = VectorConvert.floats(MaskBuffers.bytes(of: mask))
