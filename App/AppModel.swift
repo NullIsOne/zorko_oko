@@ -55,7 +55,7 @@ final class AppModel {
         return permissions.isCameraDenied
     }
 
-    /// «640 × 480 · 30 к/с» — что реально приходит от источника.
+    /// «640 × 480 · 30 к/с» — что реально приходит от источника (вход, до эффектов).
     var inputDescription: String {
         let stats = container.output.stats
         guard sourceState == .running, stats.inputWidth > 0 else {
@@ -94,6 +94,11 @@ final class AppModel {
     var cameraName: String { container.output.cameraName }
     var outputFormats: [OutputFormat] { container.output.formats }
     var cameraConnected: Bool { container.output.cameraConnected }
+
+    /// Статус вывода в камеру: к/с после обработки, а не к/с источника.
+    var outputStatusText: String {
+        OutputController.connectedStatusText(container.output.stats)
+    }
     var preview: CGImage? { container.output.preview }
 
     // MARK: - Управление

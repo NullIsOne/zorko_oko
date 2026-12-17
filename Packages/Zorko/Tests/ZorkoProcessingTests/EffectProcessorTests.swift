@@ -95,3 +95,21 @@ func configuration(_ background: EffectSettings.Background, depth: Bool = false)
         #expect(processor.depthPersonMask(for: frame, configuration: configuration(.blur, depth: true)) == nil)
     }
 }
+
+@Suite struct AsyncMaskTests {
+    /// В приложении кадр не ждёт маску: первый кадр (маски ещё нет) прячет всё, следующий берёт готовую.
+    @Test func frameUsesLatestReadyMask() throws {
+        let processor = EffectProcessor(asyncMask: true)
+        var config = configuration(.remove, depth: true)
+        config.settings.removeColor = .init(red: 1, green: 0, blue: 0)
+        config.isInfrared = true
+        let source = try checkerFrame()
+        let frame = VideoFrame(pixelBuffer: source, depth: syntheticDepth())
+        let first = try #require(processor.process(frame, configuration: config))
+        #expect(try SyntheticFrames.pixel(first, 31, 29) == [255, 0, 0])
+        processor.waitForMask()
+        let second = try #require(processor.process(frame, configuration: config))
+        #expect(try SyntheticFrames.pixel(second, 31, 29) == SyntheticFrames.pixel(source, 31, 29))
+        #expect(processor.takeMaskTimings().masks >= 1)
+    }
+}

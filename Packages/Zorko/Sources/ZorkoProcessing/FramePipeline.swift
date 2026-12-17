@@ -30,12 +30,15 @@ public final class FramePipeline: @unchecked Sendable {
         public var inputHeight: Int
         /// Сколько кадров в секунду ушло в камеру (после обработки).
         public var outputFps: Double
+        /// Сколько кадров источника в секунду пропущено: обработка не успевала.
+        public var droppedFps: Double
 
-        public init(fps: Double, inputWidth: Int, inputHeight: Int, outputFps: Double = 0) {
+        public init(fps: Double, inputWidth: Int, inputHeight: Int, outputFps: Double = 0, droppedFps: Double = 0) {
             self.fps = fps
             self.inputWidth = inputWidth
             self.inputHeight = inputHeight
             self.outputFps = outputFps
+            self.droppedFps = droppedFps
         }
     }
 
@@ -51,6 +54,12 @@ public final class FramePipeline: @unchecked Sendable {
     public var onSinkConnection: (@Sendable (Bool) -> Void)?
     /// Читает ли камеру приложение звонка (nil — определить нельзя). Вызывается при изменении.
     public var onOutputInUse: (@Sendable (Bool?) -> Void)?
+    /// Средняя яркость цветного кадра 0…1, примерно 2 раза в секунду (для подсказки ночного режима).
+    /// В ИК не вызывается: яркость ИК-картинки не говорит о свете в комнате.
+    public var onBrightness: (@Sendable (Double) -> Void)?
+
+    /// Через сколько обработанных кадров мерить яркость.
+    static let brightnessInterval = 15
 
     private let lock = NSLock()
     private let renderer = FrameRenderer()
@@ -73,6 +82,7 @@ public final class FramePipeline: @unchecked Sendable {
     private var pendingFrame: VideoFrame?
     private var processingScheduled = false
     private var outputTimes: [TimeInterval] = []
+    private var dropTimes: [TimeInterval] = []
     private var timings = Timings()
 
     // Только на `timerQueue`.
@@ -81,6 +91,8 @@ public final class FramePipeline: @unchecked Sendable {
     private var outputInUse: Bool?
     private var outputInUseReported = false
     private var lastTimingsLogAt: TimeInterval = 0
+    // Только на `processingQueue`.
+    private var framesSinceBrightness = 0
 
     /// `analyzer` — распознавание (Vision) для эффектов, которым нужна маска людей.
     public init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor = EffectProcessor()) {
@@ -134,6 +146,7 @@ public final class FramePipeline: @unchecked Sendable {
             if pendingFrame != nil {
                 // Обработка не успела взять прежний кадр: он пропущен.
                 timings.dropped += 1
+                dropTimes.append(now)
             }
             pendingFrame = frame
             guard !processingScheduled else {
@@ -161,9 +174,10 @@ public final class FramePipeline: @unchecked Sendable {
         let (stats, placeholderFrame) = lock.withLock { () -> (Stats, CVPixelBuffer?) in
             frameTimes.removeAll { now - $0 > 1 }
             outputTimes.removeAll { now - $0 > 1 }
+            dropTimes.removeAll { now - $0 > 1 }
             guard let placeholder, now - lastFrameAt > 0.5 else {
                 let stats = Stats(fps: Double(frameTimes.count), inputWidth: inputWidth, inputHeight: inputHeight,
-                                  outputFps: Double(outputTimes.count))
+                                  outputFps: Double(outputTimes.count), droppedFps: Double(dropTimes.count))
                 return (stats, nil)
             }
             return (Stats(fps: 0, inputWidth: 0, inputHeight: 0), placeholderBufferLocked(placeholder))
@@ -219,6 +233,7 @@ private extension FramePipeline {
     func process(_ input: VideoFrame) {
         let (configuration, format) = lock.withLock { (self.configuration, self.format) }
         let requirements = configuration.requirements
+        reportBrightnessIfDue(input, configuration: configuration)
         let started = ProcessInfo.processInfo.systemUptime
         // Анализатор вызываем и без требований: так он сбрасывает прежнюю маску.
         let frame = analyzer?.analyze(input, requirements: requirements) ?? input
@@ -246,6 +261,15 @@ private extension FramePipeline {
         }
     }
 
+    func reportBrightnessIfDue(_ frame: VideoFrame, configuration: EffectsConfiguration) {
+        framesSinceBrightness += 1
+        guard let onBrightness, !configuration.isInfrared, framesSinceBrightness >= Self.brightnessInterval else {
+            return
+        }
+        framesSinceBrightness = 0
+        onBrightness(FrameBrightness.average(frame.pixelBuffer))
+    }
+
     /// Раз в 5 с: частота на входе и выходе и время шагов — для замеров по эффектам.
     func logTimingsIfDue(now: TimeInterval, stats: Stats) {
         guard now - lastTimingsLogAt >= 5 else {
@@ -259,6 +283,7 @@ private extension FramePipeline {
         guard timings.frames > 0 else {
             return
         }
+        let parts = effects.takeMaskTimings()
         let ms = { (value: TimeInterval) in
             value / Double(timings.frames) * 1000
         }
@@ -272,6 +297,17 @@ private extension FramePipeline {
         \(message, privacy: .public), background \(background.rawValue, privacy: .public), \
         requirements \(requirements.rawValue)
         """)
+        guard parts.masks > 0 else {
+            return
+        }
+        let partMs = { (value: TimeInterval) in
+            value / Double(parts.masks) * 1000
+        }
+        let partsMessage = String(format: "mask parts (%d masks): threshold %.1f ms, holes %.1f ms, "
+            + "morphology %.1f ms, hybrid %.1f ms, smooth %.1f ms",
+            parts.masks, partMs(parts.threshold), partMs(parts.holes), partMs(parts.morphology),
+            partMs(parts.hybrid), partMs(parts.smooth))
+        pipelineLog.notice("\(partsMessage, privacy: .public)")
     }
 
     /// Раз в 2 с: подключиться к камере, если её ещё не было, и сообщить о смене подключения и занятости.

@@ -36,7 +36,7 @@ private extension PanelView {
         Group {
             StatusRow(title: "Источник", text: model.sourceStatusText, ok: model.sourceState == .running)
             StatusRow(title: model.cameraName,
-                      text: model.cameraConnected ? "Кадры уходят в камеру" : cameraHint,
+                      text: model.cameraConnected ? model.outputStatusText : cameraHint,
                       ok: model.cameraConnected)
         }
     }

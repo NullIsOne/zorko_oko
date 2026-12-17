@@ -15,7 +15,7 @@ final class EffectsFixture {
     let target = FakeEffectsTarget()
     let kinect = FakeKinect()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("zorko-tests-\(UUID().uuidString)")
-    lazy var effects = EffectsController(store: store, target: target, depthDevice: kinect, backgroundsDirectory: directory)
+    lazy var effects = EffectsController(store: store, target: target, kinect: kinect, backgroundsDirectory: directory)
     lazy var viewModel = EffectsViewModel(
         effects: effects,
         output: OutputController(pipeline: FramePipeline(sink: FakeFrameSink()), settings: store)

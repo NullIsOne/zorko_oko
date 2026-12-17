@@ -113,7 +113,7 @@ final class SourceManagerFixture {
         #expect(fixture.output.lastPlaceholder??.title == "Kinect не подключён")
         #expect(SourceManager.statusText(.starting(attempt: 3), fps: 0) == "Запуск, попытка 3…")
         #expect(SourceManager.statusText(.starting(attempt: 1), fps: 0) == "Запуск…")
-        #expect(SourceManager.statusText(.running, fps: 29.6) == "Кадры идут, 30 к/с")
+        #expect(SourceManager.statusText(.running, fps: 29.6) == "Даёт кадры, 30 к/с")
         #expect(SourceManager.statusText(.waitingForDevice, fps: 0) == "Ждём устройство")
     }
 

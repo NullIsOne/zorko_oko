@@ -15,6 +15,13 @@ extension FramePipeline: EffectsTarget {}
 /// поток глубины Kinect и распознавание Vision работают, только когда активный эффект их требует.
 @MainActor @Observable
 public final class EffectsController {
+    /// Средняя яркость цветного кадра ниже этой — темно (0…1).
+    nonisolated static let darkThreshold = 0.12
+    /// Выше этой — снова светло (зазор против дребезга).
+    nonisolated static let brightThreshold = 0.18
+    /// Сколько секунд должно быть темно, чтобы показать подсказку.
+    nonisolated static let darkDelay: TimeInterval = 3
+
     public var settings: EffectSettings {
         didSet {
             guard settings != oldValue else {
@@ -22,22 +29,31 @@ public final class EffectsController {
             }
             store.effects = settings
             apply()
+            if settings.nightMode != oldValue.nightMode {
+                onNightModeChange?(settings.nightMode)
+            }
         }
     }
 
     public private(set) var configuration = EffectsConfiguration()
+    /// Темно, а ночной режим выключен: показываем «Темно — включить ночной режим?».
+    public private(set) var darkHint = false
+
+    /// Ночной режим включили или выключили: Kinect переходит в ИК или обратно в цвет.
+    @ObservationIgnored public var onNightModeChange: ((Bool) -> Void)?
 
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored private let target: any EffectsTarget
-    @ObservationIgnored private let depthDevice: any ProvidesDepth
+    @ObservationIgnored private let kinect: any HasInfraredProjector & ProvidesDepth
     @ObservationIgnored private let backgroundsDirectory: URL
+    @ObservationIgnored private var darkSince: TimeInterval?
 
     /// `backgroundsDirectory` — куда копируется своя картинка фона (Application Support).
-    public init(store: SettingsStore, target: any EffectsTarget, depthDevice: any ProvidesDepth,
+    public init(store: SettingsStore, target: any EffectsTarget, kinect: any HasInfraredProjector & ProvidesDepth,
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
         self.store = store
         self.target = target
-        self.depthDevice = depthDevice
+        self.kinect = kinect
         self.backgroundsDirectory = backgroundsDirectory
         self.settings = store.effects
         apply()
@@ -60,6 +76,39 @@ public final class EffectsController {
         configuration.sourceHasDepth = hasDepth
         configuration.isInfrared = isInfrared
         apply()
+        if !hasDepth || isInfrared {
+            darkSince = nil
+            darkHint = false
+        }
+    }
+
+    /// Средняя яркость цветного кадра (из конвейера). Темно дольше `darkDelay` с Kinect в цвете —
+    /// подсказка, а с автопереключением — сразу ночной режим. В ИК яркость не приходит.
+    public func brightnessChanged(_ brightness: Double, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard configuration.sourceHasDepth, !configuration.isInfrared, !settings.nightMode else {
+            darkSince = nil
+            darkHint = false
+            return
+        }
+        if brightness >= Self.brightThreshold {
+            darkSince = nil
+            darkHint = false
+            return
+        }
+        guard brightness < Self.darkThreshold else {
+            return
+        }
+        let since = darkSince ?? now
+        darkSince = since
+        guard now - since >= Self.darkDelay else {
+            return
+        }
+        if settings.nightAutoSwitch {
+            Self.log.notice("dark (\(brightness, format: .fixed(precision: 2))), night mode on automatically")
+            settings.nightMode = true
+        } else {
+            darkHint = true
+        }
     }
 
     /// Своя картинка фона: копия в Application Support (оригинал можно удалить или переместить),
@@ -88,7 +137,10 @@ private extension EffectsController {
         configuration.settings = settings
         target.effectsConfiguration = configuration
         let requirements = configuration.requirements
-        depthDevice.depthEnabled = requirements.contains(.depth)
+        kinect.depthEnabled = requirements.contains(.depth)
+        if let brightness = settings.irBrightness {
+            kinect.irBrightness = brightness
+        }
         let background = configuration.settings.effectiveBackground.rawValue
         Self.log.notice("effects \(background, privacy: .public), requirements \(requirements.rawValue)")
     }

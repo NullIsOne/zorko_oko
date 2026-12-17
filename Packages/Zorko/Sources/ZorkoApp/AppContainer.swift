@@ -28,7 +28,8 @@ public final class AppContainer {
                 listCameras: @escaping () -> [CameraInfo],
                 analyzer: FrameAnalyzer? = PersonMaskAnalyzer(),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
-        let pipeline = FramePipeline(sink: sink, analyzer: analyzer)
+        // Маска глубины считается на своей очереди: кадр её не ждёт.
+        let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
         self.settings = settings
         self.permissions = permissions
         self.pipeline = pipeline
@@ -36,7 +37,7 @@ public final class AppContainer {
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
         self.sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
                                      makeCamera: makeCamera, listCameras: listCameras)
-        self.effects = EffectsController(store: settings, target: pipeline, depthDevice: kinectDevice,
+        self.effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                          backgroundsDirectory: backgroundsDirectory)
         bind()
     }
@@ -79,8 +80,25 @@ private extension AppContainer {
             self?.kinect.kinectRunningChanged(selection == .kinect && state == .running)
             self?.updateEffectsSource()
         }
-        kinect.onModeChange = { [weak self] _ in
-            self?.updateEffectsSource()
+        kinect.onModeChange = { [weak self] mode in
+            self?.kinectModeChanged(mode)
+        }
+        effects.onNightModeChange = { [weak self] night in
+            self?.kinect.mode = night ? .infrared : .color
+        }
+        output.onBrightness = { [weak self] brightness in
+            self?.effects.brightnessChanged(brightness)
+        }
+        if effects.settings.nightMode, kinect.mode != .infrared {
+            kinect.mode = .infrared
+        }
+        updateEffectsSource()
+    }
+
+    /// «Цвет» в панели выключает ночной режим; «ИК» без него — сырая ИК-картинка, как в 0.1.
+    func kinectModeChanged(_ mode: VideoMode) {
+        if mode == .color, effects.settings.nightMode {
+            effects.settings.nightMode = false
         }
         updateEffectsSource()
     }

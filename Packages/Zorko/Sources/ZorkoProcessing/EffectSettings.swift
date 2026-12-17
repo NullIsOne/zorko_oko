@@ -38,6 +38,48 @@ public struct EffectSettings: Codable, Equatable, Sendable {
         case file(path: String)
     }
 
+    /// Режим приватности: что показываем вместо человека.
+    public enum Privacy: String, Codable, CaseIterable, Sendable {
+        case off
+        /// Заливка силуэта цветом и контур (по маске, 🟢).
+        case silhouette
+        /// Постеризация и комикс-фильтр человека (по маске, 🟢).
+        case stylized
+        /// Голограмма по глубине на Metal (только Kinect, 🔴).
+        case hologram
+
+        public var title: String {
+            switch self {
+            case .off: "Выкл"
+            case .silhouette: "Силуэт"
+            case .stylized: "Стилизация"
+            case .hologram: "Голограмма"
+            }
+        }
+    }
+
+    public enum HologramStyle: String, Codable, CaseIterable, Sendable {
+        case lines
+        case points
+
+        public var title: String { self == .lines ? "Строки" : "Точки" }
+    }
+
+    /// Окраска ночной ИК-картинки.
+    public enum NightTint: String, Codable, CaseIterable, Sendable {
+        case gray
+        case green
+        case amber
+
+        public var title: String {
+            switch self {
+            case .gray: "Серый"
+            case .green: "Зелёный"
+            case .amber: "Янтарный"
+            }
+        }
+    }
+
     public struct RGB: Codable, Equatable, Hashable, Sendable {
         public var red: Double
         public var green: Double
@@ -62,6 +104,16 @@ public struct EffectSettings: Codable, Equatable, Sendable {
     public var depthThreshold: Double = Self.defaultDepthThreshold
     /// «Невидимая стена»: всё дальше границы исчезает (вебка — остаётся только самый крупный человек).
     public var invisibleWall = false
+    /// Ночной режим: Kinect в ИК плюс обработка (уровни, гамма, подавление точек проектора, тонировка).
+    public var nightMode = false
+    public var nightTint: NightTint = .gray
+    /// Яркость ИК-проектора 1…50; nil — как выставила прошивка.
+    public var irBrightness: Int?
+    /// Сам включать ночной режим, когда темно. По умолчанию выключено.
+    public var nightAutoSwitch = false
+    public var privacy: Privacy = .off
+    public var silhouetteColor = RGB(red: 0.25, green: 0.45, blue: 0.85)
+    public var hologramStyle: HologramStyle = .lines
 
     public init() {}
 
@@ -74,6 +126,13 @@ public struct EffectSettings: Codable, Equatable, Sendable {
         removeColor = try container.decodeIfPresent(RGB.self, forKey: .removeColor) ?? defaults.removeColor
         depthThreshold = try container.decodeIfPresent(Double.self, forKey: .depthThreshold) ?? defaults.depthThreshold
         invisibleWall = try container.decodeIfPresent(Bool.self, forKey: .invisibleWall) ?? defaults.invisibleWall
+        nightMode = try container.decodeIfPresent(Bool.self, forKey: .nightMode) ?? defaults.nightMode
+        nightTint = try container.decodeIfPresent(NightTint.self, forKey: .nightTint) ?? defaults.nightTint
+        irBrightness = try container.decodeIfPresent(Int.self, forKey: .irBrightness)
+        nightAutoSwitch = try container.decodeIfPresent(Bool.self, forKey: .nightAutoSwitch) ?? defaults.nightAutoSwitch
+        privacy = try container.decodeIfPresent(Privacy.self, forKey: .privacy) ?? defaults.privacy
+        silhouetteColor = try container.decodeIfPresent(RGB.self, forKey: .silhouetteColor) ?? defaults.silhouetteColor
+        hologramStyle = try container.decodeIfPresent(HologramStyle.self, forKey: .hologramStyle) ?? defaults.hologramStyle
     }
 
     /// Радиус размытия в пикселях кадра 640×480.
@@ -84,7 +143,10 @@ public struct EffectSettings: Codable, Equatable, Sendable {
         background == .off && invisibleWall ? .remove : background
     }
 
-    public var needsPersonMask: Bool { effectiveBackground != .off }
+    /// Силуэт и стилизация меняют человека по маске.
+    public var privacyNeedsMask: Bool { privacy == .silhouette || privacy == .stylized }
+
+    public var needsPersonMask: Bool { effectiveBackground != .off || privacyNeedsMask }
 }
 
 /// Настройки плюс то, что умеет текущий источник. Отсюда — что нужно включить: глубину, Vision.
@@ -101,11 +163,20 @@ public struct EffectsConfiguration: Equatable, Sendable {
         self.isInfrared = isInfrared
     }
 
-    public var isActive: Bool { settings.needsPersonMask }
+    /// Ночная обработка работает только на ИК-картинке Kinect.
+    public var isNightActive: Bool { settings.nightMode && sourceHasDepth && isInfrared }
+
+    /// Голограмма рисуется по глубине, без неё (вебка) недоступна.
+    public var isHologramActive: Bool { settings.privacy == .hologram && sourceHasDepth }
+
+    public var isActive: Bool { settings.needsPersonMask || isNightActive || isHologramActive }
 
     /// Kinect: маска по порогу глубины с краями от Vision (в цвете). Вебка: маска Vision,
-    /// со стеной — только самый крупный человек. Без эффектов — ничего.
+    /// со стеной — только самый крупный человек. Голограмме нужна только глубина. Без эффектов — ничего.
     public var requirements: FrameRequirements {
+        if isHologramActive {
+            return [.depth]
+        }
         guard settings.needsPersonMask else {
             return []
         }

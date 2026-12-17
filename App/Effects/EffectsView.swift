@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import ZorkoApp
 import ZorkoProcessing
 
-/// Окно «Эффекты»: превью и настройки фона, глубины и «невидимой стены».
+/// Окно «Эффекты»: превью и настройки фона, глубины и «невидимой стены», ночного режима и приватности.
 /// Открывается кнопкой в панели; в 0.8 войдёт в главное окно. Вся логика — в `EffectsViewModel`.
 struct EffectsView: View {
     static let windowID = "effects"
@@ -18,11 +18,17 @@ struct EffectsView: View {
             Text(viewModel.maskSourceText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if viewModel.showsDarkHint {
+                darkBanner
+            }
             Form {
                 backgroundSection
                 depthSection
+                nightSection
+                privacySection
             }
             .formStyle(.grouped)
+            .frame(minHeight: 420)
             if let error = viewModel.errorMessage {
                 Text(error)
                     .font(.caption)
@@ -37,8 +43,21 @@ struct EffectsView: View {
 // MARK: - Private
 
 private extension EffectsView {
+    var darkBanner: some View {
+        HStack {
+            Image(systemName: "moon.stars")
+            Text("Темно — включить ночной режим?")
+            Spacer()
+            Button("Включить") {
+                viewModel.enableNightMode()
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.yellow.opacity(0.2)))
+    }
+
     var backgroundSection: some View {
-        Section("Фон") {
+        Section {
             Picker("Фон", selection: $viewModel.background) {
                 ForEach(EffectSettings.Background.allCases, id: \.self) { mode in
                     Text(mode.title).tag(mode)
@@ -57,7 +76,78 @@ private extension EffectsView {
             case .replace:
                 replacementPicker
             case .remove:
-                ColorPicker("Цвет", selection: removeColorBinding, supportsOpacity: false)
+                ColorPicker("Цвет", selection: colorBinding(\.removeColor), supportsOpacity: false)
+            }
+        } header: {
+            Text("Фон")
+        } footer: {
+            if viewModel.backgroundOverridden {
+                Text("Голограмма заменяет весь кадр: фон и стена при ней не действуют")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    var nightSection: some View {
+        Section {
+            Toggle("Ночной режим", isOn: $viewModel.nightMode)
+            LabeledContent("Яркость ИК-проектора") {
+                HStack {
+                    Slider(value: $viewModel.irBrightness, in: EffectsViewModel.irBrightnessRange, step: 1)
+                    Text("\(Int(viewModel.irBrightness))")
+                        .monospacedDigit()
+                        .frame(width: 28, alignment: .trailing)
+                }
+            }
+            .help("Тусклее — меньше точек узора на ночной картинке, но хуже глубина")
+            Picker("Окраска", selection: $viewModel.nightTint) {
+                ForEach(viewModel.nightTints, id: \.self) { tint in
+                    Text(tint.title).tag(tint)
+                }
+            }
+            Toggle("Включать само, когда темно", isOn: $viewModel.nightAutoSwitch)
+        } header: {
+            Text("Ночь")
+        } footer: {
+            if let hint = viewModel.nightHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .disabled(!viewModel.nightAvailable)
+    }
+
+    var privacySection: some View {
+        Section {
+            Picker("Приватность", selection: $viewModel.privacy) {
+                ForEach(viewModel.privacyModes, id: \.self) { mode in
+                    Text(mode == .hologram && !viewModel.hologramAvailable ? "\(mode.title) (нужна глубина)" : mode.title)
+                        .tag(mode)
+                }
+            }
+            switch viewModel.privacy {
+            case .silhouette:
+                ColorPicker("Цвет силуэта", selection: colorBinding(\.silhouetteColor), supportsOpacity: false)
+            case .hologram:
+                Picker("Вид", selection: $viewModel.hologramStyle) {
+                    ForEach(viewModel.hologramStyles, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(!viewModel.hologramAvailable)
+            case .off, .stylized:
+                EmptyView()
+            }
+        } header: {
+            Text("Приватность")
+        } footer: {
+            if let hint = viewModel.privacyHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -116,15 +206,16 @@ private extension EffectsView {
         }
     }
 
-    var removeColorBinding: Binding<Color> {
+    func colorBinding(_ keyPath: ReferenceWritableKeyPath<EffectsViewModel, EffectSettings.RGB>) -> Binding<Color> {
         Binding {
-            let rgb = viewModel.removeColor
+            let rgb = viewModel[keyPath: keyPath]
             return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
         } set: { color in
             guard let srgb = NSColor(color).usingColorSpace(.sRGB) else {
                 return
             }
-            viewModel.removeColor = .init(red: srgb.redComponent, green: srgb.greenComponent, blue: srgb.blueComponent)
+            viewModel[keyPath: keyPath] = .init(red: srgb.redComponent, green: srgb.greenComponent,
+                                                blue: srgb.blueComponent)
         }
     }
 

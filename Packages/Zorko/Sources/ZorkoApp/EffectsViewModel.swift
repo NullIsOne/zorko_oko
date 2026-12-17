@@ -100,4 +100,80 @@ public final class EffectsViewModel {
     }
 
     public var isBlurStrengthEnabled: Bool { effects.settings.effectiveBackground == .blur }
+
+    // MARK: - Ночной режим
+
+    public static let needsKinectHint = "Нужен Kinect: ночной режим работает через ИК-камеру"
+
+    /// Ночной режим — только Kinect (ИК-камера).
+    public var nightAvailable: Bool { effects.sourceHasDepth }
+
+    public var nightHint: String? { nightAvailable ? nil : Self.needsKinectHint }
+
+    public var nightMode: Bool {
+        get { effects.settings.nightMode }
+        set { effects.settings.nightMode = newValue }
+    }
+
+    public var nightTint: EffectSettings.NightTint {
+        get { effects.settings.nightTint }
+        set { effects.settings.nightTint = newValue }
+    }
+
+    public var nightTints: [EffectSettings.NightTint] { EffectSettings.NightTint.allCases }
+
+    public static let irBrightnessRange: ClosedRange<Double> = 1 ... 50
+    /// Яркость ИК-проектора до первой настройки: прошивку не трогаем, ползунок стоит на максимуме.
+    public static let defaultIRBrightness = 50
+
+    /// Тусклее проектор — меньше точек на ночной картинке, но хуже глубина.
+    public var irBrightness: Double {
+        get { Double(effects.settings.irBrightness ?? Self.defaultIRBrightness) }
+        set { effects.settings.irBrightness = Int(newValue.rounded()) }
+    }
+
+    public var nightAutoSwitch: Bool {
+        get { effects.settings.nightAutoSwitch }
+        set { effects.settings.nightAutoSwitch = newValue }
+    }
+
+    /// «Темно — включить ночной режим?»
+    public var showsDarkHint: Bool { effects.darkHint }
+
+    public func enableNightMode() {
+        effects.settings.nightMode = true
+    }
+
+    // MARK: - Приватность
+
+    public static let needsDepthForHologramHint = "Голограмме нужна глубина — выберите Kinect"
+
+    public var privacy: EffectSettings.Privacy {
+        get { effects.settings.privacy }
+        set { effects.settings.privacy = newValue }
+    }
+
+    public var privacyModes: [EffectSettings.Privacy] { EffectSettings.Privacy.allCases }
+
+    public var hologramAvailable: Bool { effects.sourceHasDepth }
+
+    /// Голограмма выбрана, а глубины нет: эффект не работает, объясняем почему.
+    public var privacyHint: String? {
+        privacy == .hologram && !hologramAvailable ? Self.needsDepthForHologramHint : nil
+    }
+
+    public var silhouetteColor: EffectSettings.RGB {
+        get { effects.settings.silhouetteColor }
+        set { effects.settings.silhouetteColor = newValue }
+    }
+
+    public var hologramStyle: EffectSettings.HologramStyle {
+        get { effects.settings.hologramStyle }
+        set { effects.settings.hologramStyle = newValue }
+    }
+
+    public var hologramStyles: [EffectSettings.HologramStyle] { EffectSettings.HologramStyle.allCases }
+
+    /// Голограмма заменяет весь кадр, поэтому фон и стена при ней не действуют.
+    public var backgroundOverridden: Bool { privacy == .hologram && hologramAvailable }
 }

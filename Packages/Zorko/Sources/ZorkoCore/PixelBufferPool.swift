@@ -1,6 +1,7 @@
 import CoreVideo
 
-/// Пул BGRA-буферов на IOSurface: такие кадры можно передать в расширение камеры без копирования.
+/// Пул BGRA-буферов на IOSurface: такие кадры можно передать в расширение камеры без копирования,
+/// а Metal и Core Image пишут в них напрямую.
 public final class PixelBufferPool: @unchecked Sendable {
     public let width: Int
     public let height: Int
@@ -14,6 +15,8 @@ public final class PixelBufferPool: @unchecked Sendable {
             kCVPixelBufferWidthKey as String: width,
             kCVPixelBufferHeightKey as String: height,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+            // Голограмма пишет в буфер шейдером Metal.
+            kCVPixelBufferMetalCompatibilityKey as String: true,
         ]
         var pool: CVPixelBufferPool?
         CVPixelBufferPoolCreate(kCFAllocatorDefault,

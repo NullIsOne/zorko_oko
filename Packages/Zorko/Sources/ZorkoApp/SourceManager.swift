@@ -92,7 +92,7 @@ public final class SourceManager {
     /// Строка статуса источника для панели.
     nonisolated public static func statusText(_ state: CaptureState, fps: Double) -> String {
         switch state {
-        case .running: String(format: "Кадры идут, %.0f к/с", fps)
+        case .running: String(format: "Даёт кадры, %.0f к/с", fps)
         case .starting(let attempt): attempt > 1 ? "Запуск, попытка \(attempt)…" : "Запуск…"
         case .waitingForDevice: "Ждём устройство"
         case .failed(let message): message

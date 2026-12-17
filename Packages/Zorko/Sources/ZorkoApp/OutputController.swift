@@ -21,6 +21,8 @@ public final class OutputController {
 
     /// Читает ли камеру приложение звонка (nil — определить нельзя).
     @ObservationIgnored public var onOutputInUse: ((Bool?) -> Void)?
+    /// Средняя яркость цветного кадра 0…1 (для подсказки ночного режима).
+    @ObservationIgnored public var onBrightness: ((Double) -> Void)?
 
     @ObservationIgnored private let pipeline: FramePipeline
     @ObservationIgnored private let settings: SettingsStore
@@ -31,6 +33,16 @@ public final class OutputController {
         let stored = settings.outputFormat
         self.outputFormat = pipeline.sink.formats.contains(stored) ? stored : pipeline.sink.formats[0]
         pipeline.outputFormat = outputFormat
+    }
+
+    /// Строка статуса вывода, когда камера подключена: сколько кадров в секунду реально уходит в неё
+    /// (после эффектов), а не сколько даёт источник.
+    nonisolated public static func connectedStatusText(_ stats: FramePipeline.Stats) -> String {
+        guard stats.outputFps > 0 else {
+            return "Камера подключена"
+        }
+        let base = String(format: "Кадры уходят в камеру, %.0f к/с", stats.outputFps)
+        return stats.droppedFps > 0 ? base + " (теряются)" : base
     }
 
     public var cameraName: String { pipeline.sink.cameraName }
@@ -68,6 +80,11 @@ private extension OutputController {
             Self.log.notice("sink connected: \(connected)")
             Task { @MainActor in
                 self?.cameraConnected = connected
+            }
+        }
+        pipeline.onBrightness = { [weak self] brightness in
+            Task { @MainActor in
+                self?.onBrightness?(brightness)
             }
         }
         pipeline.onOutputInUse = { [weak self] inUse in
