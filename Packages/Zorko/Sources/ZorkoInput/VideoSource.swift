@@ -54,6 +54,14 @@ public protocol HasInfraredProjector: AnyObject, Sendable {
     var irBrightness: Int? { get set }
 }
 
+/// Короткий замер яркости цветной камерой, пока видеопоток в ИК (ночной режим): ИК-картинка о свете в комнате
+/// не говорит — светодиодные лампы почти не дают инфракрасного.
+public protocol SamplesColorBrightness: AnyObject, Sendable {
+    /// Переключиться в цвет на долю секунды, померить среднюю яркость (0…1) и вернуться в ИК. Кадры замера
+    /// в выход не идут. `completion` — на потоке устройства; nil — замер не удался или поток не в ИК.
+    func sampleColorBrightness(completion: @escaping @Sendable (Double?) -> Void)
+}
+
 /// Индикатор записи на устройстве.
 public enum IndicatorState: Sendable, Equatable {
     /// Камера свободна (или индикатор выключен в настройках).
@@ -69,5 +77,5 @@ public protocol HasIndicator: AnyObject, Sendable {
 
 /// Всё, что умеет Kinect, без привязки к libfreenect: сервисы приложения работают с ним через этот тип,
 /// а тесты — с фейком.
-public typealias KinectDevice = HasIndicator & HasInfraredProjector & HasVideoModes & ProvidesDepth & Tiltable
-    & VideoSource
+public typealias KinectDevice = HasIndicator & HasInfraredProjector & HasVideoModes & ProvidesDepth
+    & SamplesColorBrightness & Tiltable & VideoSource

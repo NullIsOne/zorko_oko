@@ -67,3 +67,27 @@ import ZorkoTestSupport
         #expect(kinect.depthEnabled)
     }
 }
+
+@Suite struct ColorSampleTests {
+    @Test func averageLumaOfUniformFrame() throws {
+        let rgb = [UInt8](repeating: 128, count: 64 * 48 * 3)
+        let luma = try rgb.withUnsafeBytes { raw in
+            try KinectSource.averageLuma(rgb: #require(raw.baseAddress), width: 64, height: 48)
+        }
+        #expect(abs(luma - 127.0 / 255) < 0.01)
+    }
+
+    /// Первые кадры после переключения в цвет (подстройка экспозиции) в замер не идут.
+    @Test func sampleSkipsSettlingFrames() {
+        var sample = KinectSource.ColorSample(completion: { _ in }, startedAt: 0)
+        for _ in 0 ..< KinectSource.colorSampleSkipFrames {
+            sample.add(0.0)
+        }
+        #expect(!sample.isComplete)
+        for _ in 0 ..< KinectSource.colorSampleFrames {
+            sample.add(0.5)
+        }
+        #expect(sample.isComplete)
+        #expect(sample.average == 0.5)
+    }
+}

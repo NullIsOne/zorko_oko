@@ -85,7 +85,7 @@ public class FakeVideoSource: VideoSource, @unchecked Sendable {
 
 /// Kinect для тестов: источник плюс режимы, мотор и индикатор.
 public final class FakeKinect: FakeVideoSource, HasVideoModes, ProvidesDepth, HasInfraredProjector, Tiltable, HasIndicator,
-    @unchecked Sendable {
+    SamplesColorBrightness, @unchecked Sendable {
     private let stateLock = NSLock()
     private var lockedMode: VideoMode = .color
     private var lockedTilts: [Double] = []
@@ -93,6 +93,8 @@ public final class FakeKinect: FakeVideoSource, HasVideoModes, ProvidesDepth, Ha
     private var lockedMotorRetries = 0
     private var lockedDepthEnabled = false
     private var lockedIRBrightness: Int?
+    private var lockedColorSamples = 0
+    private var lockedColorBrightness: Double?
 
     public var onMotorAvailability: (@Sendable (Bool) -> Void)?
 
@@ -106,6 +108,22 @@ public final class FakeKinect: FakeVideoSource, HasVideoModes, ProvidesDepth, Ha
     public var depthEnabled: Bool {
         get { stateLock.withLock { lockedDepthEnabled } }
         set { stateLock.withLock { lockedDepthEnabled = newValue } }
+    }
+
+    /// Что вернёт следующий замер яркости цветом (nil — замер не удался).
+    public var colorBrightness: Double? {
+        get { stateLock.withLock { lockedColorBrightness } }
+        set { stateLock.withLock { lockedColorBrightness = newValue } }
+    }
+
+    public var colorSamples: Int { stateLock.withLock { lockedColorSamples } }
+
+    public func sampleColorBrightness(completion: @escaping @Sendable (Double?) -> Void) {
+        let value = stateLock.withLock {
+            lockedColorSamples += 1
+            return lockedColorBrightness
+        }
+        completion(value)
     }
 
     public var irBrightnessRange: ClosedRange<Int> { 1 ... 50 }

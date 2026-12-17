@@ -47,6 +47,7 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     private var motorRetryRequested = false
     private var desiredDepth = false
     private var desiredIRBrightness: Int?
+    private var pendingColorSample: (@Sendable (Double?) -> Void)?
 
     // Только на потоке Kinect.
     private var lastFrameAt: TimeInterval?
@@ -55,6 +56,8 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     private var indicatorDriver = KinectIndicatorDriver()
     private let pool = PixelBufferPool(width: 640, height: 480)
     private var latestDepth: DepthFrame?
+    /// Идёт замер яркости цветом (поток Kinect).
+    private var colorSample: ColorSample?
     private var lastDepthAt: TimeInterval?
 
     /// Доступен ли мотор (и светодиод). Вызывается на потоке Kinect.
@@ -80,6 +83,14 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
         set {
             let range = Self.irBrightnessRange
             lock.withLock { desiredIRBrightness = newValue.map { min(max($0, range.lowerBound), range.upperBound) } }
+        }
+    }
+
+    public func sampleColorBrightness(completion: @escaping @Sendable (Double?) -> Void) {
+        lock.withLock {
+            // Новый запрос заменяет прежний, который ещё не начался.
+            pendingColorSample?(nil)
+            pendingColorSample = completion
         }
     }
 
@@ -270,6 +281,11 @@ private extension KinectSource {
         indicatorDriver = KinectIndicatorDriver()
         onMotorAvailability?(opened.motorAvailable)
         let end = stream(ctx: ctx, opened: opened)
+        if let sample = colorSample {
+            // Сессия закончилась посреди замера: сообщить, что замера не будет.
+            colorSample = nil
+            sample.completion(nil)
+        }
         if opened.motorAvailable {
             indicatorDriver.reset(device: opened.device)
         }
@@ -389,6 +405,13 @@ private extension KinectSource {
             return (desiredMode, pendingTilt, self.indicator, motorRetryRequested, desiredDepth)
         }
         applyIRBrightness(dev, state: &state)
+        if let end = applyColorSample(dev, state: &state, now: now) {
+            return end
+        }
+        if colorSample != nil {
+            // Пока идёт замер, режим и глубину не трогаем: вернёмся в ИК и применим запросы потом.
+            return nil
+        }
         if wantedMode != state.mode {
             let oldMode = state.mode
             log.notice("mode \(oldMode.rawValue, privacy: .public) -> \(wantedMode.rawValue, privacy: .public)")
@@ -525,14 +548,71 @@ private extension KinectSource {
         guard width > 0, height > 0 else {
             return
         }
-        let source = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt16.self), count: width * height)
-        var millimeters = Array(source)
+        let count = width * height
+        // Копия одним memcpy: в отладочной сборке создание массива из последовательности идёт поэлементно.
+        var millimeters = [UInt16](unsafeUninitializedCapacity: count) { buffer, initialized in
+            buffer.baseAddress?.update(from: data.assumingMemoryBound(to: UInt16.self), count: count)
+            initialized = count
+        }
         if mode.depth_format == FREENECT_DEPTH_MM {
             millimeters = Self.shifted(millimeters, width: width, height: height,
                                        dx: Self.infraredDepthOffset.x, dy: Self.infraredDepthOffset.y)
         }
         latestDepth = DepthFrame(width: width, height: height, millimeters: millimeters)
         lastDepthAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// Замер яркости цветом в ИК-режиме: переключиться в цвет, дождаться, пока цветная камера подстроит
+    /// экспозицию (`colorSampleSkipFrames`), усреднить несколько кадров и вернуться в ИК.
+    func applyColorSample(_ dev: OpaquePointer, state: inout StreamState, now: TimeInterval) -> SessionEnd? {
+        if var sample = colorSample {
+            let timedOut = now - sample.startedAt > Self.colorSampleTimeout
+            guard sample.isComplete || timedOut else {
+                return nil
+            }
+            let brightness = sample.isComplete ? sample.average : nil
+            colorSample = nil
+            sample.frames = 0
+            log.notice("color sample \(brightness.map { String(format: "%.2f", $0) } ?? "failed", privacy: .public), back to IR")
+            sample.completion(brightness)
+            freenect_stop_video(dev)
+            guard switchVideo(dev, to: .infrared) else {
+                return .failed
+            }
+            state.startedAt = now
+            return nil
+        }
+        let request = lock.withLock { () -> (@Sendable (Double?) -> Void)? in
+            defer { pendingColorSample = nil }
+            return pendingColorSample
+        }
+        guard let request else {
+            return nil
+        }
+        guard state.mode == .infrared else {
+            request(nil)
+            return nil
+        }
+        log.notice("color sample: switching to color briefly")
+        freenect_stop_video(dev)
+        guard switchVideo(dev, to: .color) else {
+            request(nil)
+            return .failed
+        }
+        state.startedAt = now
+        colorSample = ColorSample(completion: request, startedAt: now)
+        return nil
+    }
+
+    /// Смена формата видео без сброса «кадры идут»: замер яркости не должен выглядеть как перезапуск.
+    func switchVideo(_ dev: OpaquePointer, to mode: VideoMode) -> Bool {
+        let format = mode == .color ? FREENECT_VIDEO_RGB : FREENECT_VIDEO_IR_8BIT
+        let frameMode = freenect_find_video_mode(FREENECT_RESOLUTION_MEDIUM, format)
+        guard frameMode.is_valid != 0, freenect_set_video_mode(dev, frameMode) >= 0 else {
+            return false
+        }
+        lastFrameAt = nil
+        return freenect_start_video(dev) >= 0
     }
 
     func startVideo(_ dev: OpaquePointer, mode: VideoMode) -> Bool {
@@ -566,6 +646,13 @@ private extension KinectSource {
         CVPixelBufferUnlockBaseAddress(buffer, [])
 
         lastFrameAt = ProcessInfo.processInfo.systemUptime
+        if colorSample != nil {
+            // Кадры замера в выход не идут: в звонке на долю секунды замирает последний ИК-кадр.
+            if mode.video_format == FREENECT_VIDEO_RGB {
+                colorSample?.add(Self.averageLuma(rgb: data, width: width, height: min(height, 480)))
+            }
+            return
+        }
         if !reportedRunning {
             reportedRunning = true
             emit(.running)
@@ -605,5 +692,51 @@ extension KinectSource {
             }
         }
         return result
+    }
+}
+
+// MARK: - Замер яркости цветом
+
+extension KinectSource {
+    /// Первые кадры после переключения цветная камера подстраивает экспозицию — их пропускаем.
+    static let colorSampleSkipFrames = 6
+    /// Сколько кадров усредняем после пропуска.
+    static let colorSampleFrames = 4
+    /// Нет цветных кадров столько секунд — замер не удался, возвращаемся в ИК.
+    static let colorSampleTimeout: TimeInterval = 2
+
+    struct ColorSample {
+        let completion: @Sendable (Double?) -> Void
+        let startedAt: TimeInterval
+        var frames = 0
+        var sum = 0.0
+        var counted = 0
+
+        var isComplete: Bool { counted >= KinectSource.colorSampleFrames }
+        var average: Double { counted == 0 ? 0 : sum / Double(counted) }
+
+        mutating func add(_ brightness: Double) {
+            frames += 1
+            guard frames > KinectSource.colorSampleSkipFrames, !isComplete else {
+                return
+            }
+            sum += brightness
+            counted += 1
+        }
+    }
+
+    /// Средняя яркость RGB24-кадра 0…1 по сетке через `step` пикселей (около 5 тысяч точек на 640×480).
+    static func averageLuma(rgb: UnsafeRawPointer, width: Int, height: Int, step: Int = 8) -> Double {
+        let pixels = rgb.assumingMemoryBound(to: UInt8.self)
+        var sum = 0, count = 0
+        for y in stride(from: 0, to: height, by: step) {
+            for x in stride(from: 0, to: width, by: step) {
+                let index = (y * width + x) * 3
+                // Яркость по Rec. 601 в целых: (77 R + 150 G + 29 B) / 256.
+                sum += (77 * Int(pixels[index]) + 150 * Int(pixels[index + 1]) + 29 * Int(pixels[index + 2])) >> 8
+                count += 1
+            }
+        }
+        return count == 0 ? 0 : Double(sum) / Double(count) / 255
     }
 }

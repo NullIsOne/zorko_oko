@@ -15,12 +15,8 @@ extension FramePipeline: EffectsTarget {}
 /// поток глубины Kinect и распознавание Vision работают, только когда активный эффект их требует.
 @MainActor @Observable
 public final class EffectsController {
-    /// Средняя яркость цветного кадра ниже этой — темно (0…1).
-    nonisolated static let darkThreshold = 0.12
-    /// Выше этой — снова светло (зазор против дребезга).
-    nonisolated static let brightThreshold = 0.18
-    /// Сколько секунд должно быть темно, чтобы показать подсказку.
-    nonisolated static let darkDelay: TimeInterval = 3
+    /// Как часто писать в журнал текущую яркость кадра (для проверок владельца).
+    nonisolated static let brightnessLogInterval: TimeInterval = 5
 
     public var settings: EffectSettings {
         didSet {
@@ -30,6 +26,10 @@ public final class EffectsController {
             store.effects = settings
             apply()
             if settings.nightMode != oldValue.nightMode {
+                Self.nightLog.notice("night mode \(self.settings.nightMode ? "on" : "off", privacy: .public)")
+                if settings.nightMode {
+                    execute(night.nightTurnedOn(now: ProcessInfo.processInfo.systemUptime))
+                }
                 onNightModeChange?(settings.nightMode)
             }
         }
@@ -44,12 +44,16 @@ public final class EffectsController {
 
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored private let target: any EffectsTarget
-    @ObservationIgnored private let kinect: any HasInfraredProjector & ProvidesDepth
+    @ObservationIgnored private let kinect: any HasInfraredProjector & ProvidesDepth & SamplesColorBrightness
     @ObservationIgnored private let backgroundsDirectory: URL
-    @ObservationIgnored private var darkSince: TimeInterval?
+    @ObservationIgnored private var night = NightAutomation()
+    @ObservationIgnored private var lastBrightnessLogAt: TimeInterval = -.infinity
+    @ObservationIgnored private var nightTimer: Timer?
+    @ObservationIgnored private var loggedTransition: NightAutomation.Transition?
 
     /// `backgroundsDirectory` — куда копируется своя картинка фона (Application Support).
-    public init(store: SettingsStore, target: any EffectsTarget, kinect: any HasInfraredProjector & ProvidesDepth,
+    public init(store: SettingsStore, target: any EffectsTarget,
+                kinect: any HasInfraredProjector & ProvidesDepth & SamplesColorBrightness,
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
         self.store = store
         self.target = target
@@ -76,39 +80,49 @@ public final class EffectsController {
         configuration.sourceHasDepth = hasDepth
         configuration.isInfrared = isInfrared
         apply()
-        if !hasDepth || isInfrared {
-            darkSince = nil
-            darkHint = false
+        execute(night.contextChanged(nightContext))
+    }
+
+    /// Раз в секунду проверять, не пора ли мерить яркость цветом в ночном режиме (вызывает `AppContainer`).
+    public func startNightMonitor() {
+        guard nightTimer == nil else {
+            return
+        }
+        nightTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.checkNight()
+            }
         }
     }
 
-    /// Средняя яркость цветного кадра (из конвейера). Темно дольше `darkDelay` с Kinect в цвете —
-    /// подсказка, а с автопереключением — сразу ночной режим. В ИК яркость не приходит.
+    public func stopNightMonitor() {
+        nightTimer?.invalidate()
+        nightTimer = nil
+    }
+
+    /// Проход проверки ночного режима; `now` подменяется в тестах.
+    public func checkNight(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        execute(night.tick(context: nightContext, now: now))
+    }
+
+    /// Результат замера яркости цветом (с потока Kinect уже на главном).
+    public func colorSampled(_ brightness: Double?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let text = brightness.map { String(format: "%.2f", $0) } ?? "failed"
+        Self.nightLog.notice("color sample \(text, privacy: .public), bright >= \(NightAutomation.brightThreshold)")
+        execute(night.colorSample(brightness, context: nightContext, now: now))
+    }
+
+    /// Средняя яркость цветного кадра (из конвейера, ~2 раза в секунду). Темно дольше трёх секунд с Kinect
+    /// в цвете — подсказка, а с автопереключением — сразу ночной режим (см. `NightAutomation`).
     public func brightnessChanged(_ brightness: Double, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        guard configuration.sourceHasDepth, !configuration.isInfrared, !settings.nightMode else {
-            darkSince = nil
-            darkHint = false
-            return
+        if now - lastBrightnessLogAt >= Self.brightnessLogInterval {
+            lastBrightnessLogAt = now
+            Self.nightLog.notice("""
+            brightness \(brightness, format: .fixed(precision: 2)) (dark < \(NightAutomation.darkThreshold), \
+            bright >= \(NightAutomation.brightThreshold))
+            """)
         }
-        if brightness >= Self.brightThreshold {
-            darkSince = nil
-            darkHint = false
-            return
-        }
-        guard brightness < Self.darkThreshold else {
-            return
-        }
-        let since = darkSince ?? now
-        darkSince = since
-        guard now - since >= Self.darkDelay else {
-            return
-        }
-        if settings.nightAutoSwitch {
-            Self.log.notice("dark (\(brightness, format: .fixed(precision: 2))), night mode on automatically")
-            settings.nightMode = true
-        } else {
-            darkHint = true
-        }
+        execute(night.colorBrightness(brightness, context: nightContext, now: now))
     }
 
     /// Своя картинка фона: копия в Application Support (оригинал можно удалить или переместить),
@@ -132,6 +146,40 @@ public final class EffectsController {
 
 private extension EffectsController {
     nonisolated static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "effects")
+    nonisolated static let nightLog = Logger(subsystem: "io.github.nullisone.zorkooko", category: "night")
+
+    var nightContext: NightAutomation.Context {
+        NightAutomation.Context(autoSwitch: settings.nightAutoSwitch, nightMode: settings.nightMode,
+                                isKinect: configuration.sourceHasDepth, isInfrared: configuration.isInfrared)
+    }
+
+    /// Команды автоматики ночного режима и запись переходов в журнал.
+    func execute(_ commands: [NightAutomation.Command]) {
+        if let transition = night.lastTransition, transition != loggedTransition {
+            Self.nightLog.notice("transition \(String(describing: transition), privacy: .public)")
+        }
+        loggedTransition = night.lastTransition
+        for command in commands {
+            Self.nightLog.notice("command \(String(describing: command), privacy: .public)")
+            switch command {
+            case .showDarkHint:
+                darkHint = true
+            case .hideDarkHint:
+                darkHint = false
+            case .turnNightOn:
+                settings.nightMode = true
+            case .turnNightOff:
+                settings.nightMode = false
+            case .sampleColor:
+                kinect.sampleColorBrightness { [weak self] brightness in
+                    Task { @MainActor in
+                        self?.colorSampled(brightness)
+                    }
+                }
+            }
+        }
+        darkHint = night.darkHint
+    }
 
     func apply() {
         configuration.settings = settings
