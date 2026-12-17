@@ -1,6 +1,7 @@
 import CoreVideo
 import Testing
 import ZorkoCore
+import ZorkoInput
 import ZorkoTestSupport
 @testable import ZorkoInputKinect
 
@@ -48,5 +49,21 @@ import ZorkoTestSupport
         #expect(kinect.mode == .color)
         kinect.mode = .infrared
         #expect(kinect.mode == .infrared)
+    }
+}
+
+@Suite struct KinectDepthTests {
+    @Test func shiftMovesDepthAndClearsEdge() {
+        // 3×2: [1 2 3 / 4 5 6] сдвиг вправо на 1 и вниз на 1.
+        let shifted = KinectSource.shifted([1, 2, 3, 4, 5, 6], width: 3, height: 2, dx: 1, dy: 1)
+        #expect(shifted == [0, 0, 0, 0, 1, 2])
+        #expect(KinectSource.shifted([1, 2], width: 2, height: 1, dx: 0, dy: 0) == [1, 2])
+    }
+
+    @Test func depthToggleThroughProtocol() {
+        let kinect: any ProvidesDepth = KinectSource()
+        #expect(!kinect.depthEnabled)
+        kinect.depthEnabled = true
+        #expect(kinect.depthEnabled)
     }
 }

@@ -1,0 +1,223 @@
+import Accelerate
+import CoreVideo
+import Foundation
+import os
+import Vision
+import ZorkoCore
+
+/// Маска людей для кадра (Apple Vision): `VNGeneratePersonSegmentationRequest` balanced, а для «невидимой стены»
+/// без глубины ещё `VNGeneratePersonInstanceMaskRequest` — из маски убираются все, кроме самого крупного человека.
+///
+/// Работает, только когда эффекты просят `.personMask`. Vision считает на своей очереди и не держит обработку
+/// кадра: к кадру прикладывается последняя готовая маска (отстаёт не больше чем на кадр), а пока Vision занят,
+/// новые кадры его не ждут. Так Vision (10–17 мс) не входит в бюджет кадра 33 мс.
+///
+/// Vision запускается не чаще `minimumInterval` (15 раз в секунду): без предела он считал подряд почти на каждый
+/// кадр и занимал ~20% процессора (замер 17.12). С Kinect он только уточняет край, а маска сглаживается во времени.
+public final class PersonMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
+    public static let defaultMinimumInterval: TimeInterval = 1.0 / 15
+
+    private let segmentation: VNGeneratePersonSegmentationRequest
+    private let instances = VNGeneratePersonInstanceMaskRequest()
+    private let sequence = VNSequenceRequestHandler()
+    private let visionQueue = DispatchQueue(label: "zorko.vision", qos: .userInteractive)
+    private let lock = NSLock()
+    private let minimumInterval: TimeInterval
+
+    // Только на потоке обработки.
+    private var lastRequirements: FrameRequirements = []
+    // Под `lock`.
+    private var latestMask: CVPixelBuffer?
+    private var busy = false
+    /// Номер набора требований: маска, посчитанная для прежних требований, отбрасывается.
+    private var generation = 0
+    private var durations: [TimeInterval] = []
+    private var lastStartedAt: TimeInterval = -.infinity
+    private var runs = 0
+
+    /// `minimumInterval` — не чаще одного распознавания за это время (0 — без предела, для тестов).
+    public init(minimumInterval: TimeInterval = PersonMaskAnalyzer.defaultMinimumInterval) {
+        self.minimumInterval = minimumInterval
+        let request = VNGeneratePersonSegmentationRequest()
+        request.qualityLevel = .balanced
+        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        segmentation = request
+    }
+
+    /// Средняя длительность распознавания за последние кадры, мс (для замеров в отчёте).
+    public var averageMilliseconds: Double {
+        lock.withLock {
+            durations.isEmpty ? 0 : durations.reduce(0, +) / Double(durations.count) * 1000
+        }
+    }
+
+    public func analyze(_ frame: VideoFrame, requirements: FrameRequirements) -> VideoFrame {
+        guard requirements.contains(.personMask) else {
+            if !lastRequirements.isEmpty {
+                reset()
+                lastRequirements = []
+            }
+            return frame
+        }
+        if requirements != lastRequirements {
+            reset()
+            lastRequirements = requirements
+        }
+        startIfIdle(frame.pixelBuffer, largestOnly: requirements.contains(.largestPersonOnly))
+        var result = frame
+        result.personMask = lock.withLock { latestMask }
+        return result
+    }
+
+    /// Сколько раз Vision запускался (для тестов).
+    var runCount: Int {
+        lock.withLock { runs }
+    }
+
+    /// Дождаться текущего распознавания (для тестов).
+    func waitUntilIdle() {
+        visionQueue.sync {}
+    }
+}
+
+// MARK: - Private
+
+private extension PersonMaskAnalyzer {
+    static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "vision")
+
+    func reset() {
+        lock.withLock {
+            generation += 1
+            latestMask = nil
+        }
+    }
+
+    func startIfIdle(_ pixelBuffer: CVPixelBuffer, largestOnly: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let started: Int? = lock.withLock {
+            // Первая маска после сброса считается сразу, дальше — не чаще `minimumInterval`.
+            guard !busy, latestMask == nil || now - lastStartedAt >= minimumInterval else {
+                return nil
+            }
+            busy = true
+            lastStartedAt = now
+            runs += 1
+            return generation
+        }
+        guard let started else {
+            return
+        }
+        let buffer = UncheckedBuffer(pixelBuffer)
+        visionQueue.async { [self] in
+            let began = ProcessInfo.processInfo.systemUptime
+            let mask = mask(for: buffer.value, largestOnly: largestOnly)
+            let duration = ProcessInfo.processInfo.systemUptime - began
+            lock.withLock {
+                if started == generation, let mask {
+                    latestMask = mask
+                }
+                busy = false
+                durations.append(duration)
+                if durations.count > 30 {
+                    durations.removeFirst()
+                }
+            }
+        }
+    }
+
+    func mask(for pixelBuffer: CVPixelBuffer, largestOnly: Bool) -> CVPixelBuffer? {
+        do {
+            if largestOnly {
+                try sequence.perform([segmentation, instances], on: pixelBuffer)
+            } else {
+                try sequence.perform([segmentation], on: pixelBuffer)
+            }
+        } catch {
+            Self.log.error("vision failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        guard let mask = segmentation.results?.first?.pixelBuffer else {
+            return nil
+        }
+        guard largestOnly else {
+            // Копия: маску читают очереди обработки и маски, пока Vision считает следующую,
+            // а свой выходной буфер Vision может переиспользовать.
+            return MaskBuffers.make(width: CVPixelBufferGetWidth(mask), height: CVPixelBufferGetHeight(mask),
+                                    bytes: MaskBuffers.bytes(of: mask))
+        }
+        guard let labels = instances.results?.first?.instanceMask else {
+            // Людей не нашли: маска пустая, оставлять в кадре некого.
+            return MaskMath.empty(like: mask)
+        }
+        return MaskMath.keepLargestInstance(mask: mask, labels: labels)
+    }
+}
+
+/// Кадр для очереди Vision: буфер только читается.
+private struct UncheckedBuffer: @unchecked Sendable {
+    let value: CVPixelBuffer
+
+    init(_ value: CVPixelBuffer) {
+        self.value = value
+    }
+}
+
+/// Операции над масками на процессоре — vImage и vDSP, без циклов по пикселям на Swift (пакет в отладочной
+/// сборке компилируется без оптимизаций). Открыты для тестов на синтетических буферах.
+enum MaskMath {
+    /// Номер самого крупного экземпляра в карте меток (0 — фон); nil — людей нет.
+    static func largestLabel(_ labels: CVPixelBuffer) -> UInt8? {
+        var histogram = [vImagePixelCount](repeating: 0, count: 256)
+        CVPixelBufferLockBaseAddress(labels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(labels, .readOnly) }
+        var source = vImage_Buffer(data: CVPixelBufferGetBaseAddress(labels),
+                                   height: vImagePixelCount(CVPixelBufferGetHeight(labels)),
+                                   width: vImagePixelCount(CVPixelBufferGetWidth(labels)),
+                                   rowBytes: CVPixelBufferGetBytesPerRow(labels))
+        guard source.data != nil,
+              vImageHistogramCalculation_Planar8(&source, &histogram, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+        else {
+            return nil
+        }
+        histogram[0] = 0
+        guard let best = histogram.indices.max(by: { histogram[$0] < histogram[$1] }), histogram[best] > 0 else {
+            return nil
+        }
+        return UInt8(best)
+    }
+
+    /// Убирает из маски людей, кроме самого крупного. Пиксели фона в карте меток (у неё разрешение ниже)
+    /// не трогаем, иначе съедаются края самого крупного человека.
+    static func keepLargestInstance(mask: CVPixelBuffer, labels: CVPixelBuffer) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(mask), height = CVPixelBufferGetHeight(mask)
+        guard let largest = largestLabel(labels) else {
+            return MaskBuffers.make(width: width, height: height, bytes: [UInt8](repeating: 0, count: width * height))
+        }
+        // Метка → «оставить» (255) или «убрать» (0), затем масштаб до размера маски и умножение.
+        var table = [Pixel_8](repeating: 0, count: 256)
+        table[0] = 255
+        table[Int(largest)] = 255
+        let labelWidth = CVPixelBufferGetWidth(labels), labelHeight = CVPixelBufferGetHeight(labels)
+        var keep = MaskBuffers.bytes(of: labels)
+        var keepScaled = [UInt8](repeating: 0, count: width * height)
+        keep.withUnsafeMutableBytes { keepBytes in
+            keepScaled.withUnsafeMutableBytes { scaledBytes in
+                var buffer = vImage_Buffer(data: keepBytes.baseAddress, height: vImagePixelCount(labelHeight),
+                                           width: vImagePixelCount(labelWidth), rowBytes: labelWidth)
+                var scaled = vImage_Buffer(data: scaledBytes.baseAddress, height: vImagePixelCount(height),
+                                           width: vImagePixelCount(width), rowBytes: width)
+                vImageTableLookUp_Planar8(&buffer, &buffer, table, vImage_Flags(kvImageNoFlags))
+                vImageScale_Planar8(&buffer, &scaled, nil, vImage_Flags(kvImageEdgeExtend))
+            }
+        }
+        let values = VectorConvert.floats(MaskBuffers.bytes(of: mask))
+        let factors = vDSP.multiply(1 / 255, VectorConvert.floats(keepScaled))
+        return MaskBuffers.make(width: width, height: height, bytes: VectorConvert.bytes(vDSP.multiply(values, factors)))
+    }
+
+    /// Пустая маска того же размера: оставлять в кадре некого.
+    static func empty(like mask: CVPixelBuffer) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(mask), height = CVPixelBufferGetHeight(mask)
+        return MaskBuffers.make(width: width, height: height, bytes: [UInt8](repeating: 0, count: width * height))
+    }
+}

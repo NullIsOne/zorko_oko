@@ -57,6 +57,7 @@ let package = Package(
         .testTarget(name: "ZorkoInputTests", dependencies: ["ZorkoInput", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoInputKinectTests", dependencies: ["ZorkoInputKinect", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoOutputTests", dependencies: ["ZorkoOutput", "ZorkoTestSupport"]),
+        .testTarget(name: "ZorkoVisionTests", dependencies: ["ZorkoVision", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoProcessingTests", dependencies: ["ZorkoProcessing", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoTestSupport"]),
     ]

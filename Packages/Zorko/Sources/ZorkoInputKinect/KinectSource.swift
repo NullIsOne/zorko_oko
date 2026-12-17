@@ -7,8 +7,13 @@ import ZorkoInput
 
 private let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "kinect")
 
-/// Kinect для Xbox 360 через libfreenect: только видеопоток (цвет 640×480 или ИК 640×488 → 640×480),
-/// плюс мотор наклона и светодиод.
+/// Kinect для Xbox 360 через libfreenect: видеопоток (цвет 640×480 или ИК 640×488 → 640×480),
+/// по запросу поток глубины, плюс мотор наклона и светодиод.
+///
+/// Глубина (этап 0.2) идёт параллельно с видео и кладётся в `VideoFrame.depth`. С цветом — режим
+/// `FREENECT_DEPTH_REGISTERED` (миллиметры, совмещённые с цветом 640×480), с ИК — `FREENECT_DEPTH_MM`:
+/// он снят той же ИК-камерой, поэтому совпадает с ИК-картинкой с точностью до сдвига `infraredDepthOffset`.
+/// Поток глубины включается, только когда он нужен эффектам; если он встал, перезапускается сам.
 ///
 /// Все вызовы libfreenect идут с одного собственного потока: библиотека не потокобезопасна.
 /// Уроки этапа 0.0:
@@ -38,6 +43,7 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     private var pendingTilt: Double?
     private var indicator: IndicatorState = .idle
     private var motorRetryRequested = false
+    private var desiredDepth = false
 
     // Только на потоке Kinect.
     private var lastFrameAt: TimeInterval?
@@ -45,6 +51,8 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     private var autoMotorRetries = 0
     private var indicatorDriver = KinectIndicatorDriver()
     private let pool = PixelBufferPool(width: 640, height: 480)
+    private var latestDepth: DepthFrame?
+    private var lastDepthAt: TimeInterval?
 
     /// Доступен ли мотор (и светодиод). Вызывается на потоке Kinect.
     public var onMotorAvailability: (@Sendable (Bool) -> Void)?
@@ -61,6 +69,11 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     // MARK: - Управление (с любого потока)
 
     public var tiltRange: ClosedRange<Double> { Self.tiltRange }
+
+    public var depthEnabled: Bool {
+        get { lock.withLock { desiredDepth } }
+        set { lock.withLock { desiredDepth = newValue } }
+    }
 
     public var mode: VideoMode {
         get { lock.withLock { desiredMode } }
@@ -294,7 +307,18 @@ private extension KinectSource {
         var mode: VideoMode
         var startedAt = ProcessInfo.processInfo.systemUptime
         var gotFrames = false
+        var depthOn = false
+        var depthStartedAt: TimeInterval = 0
+        /// Перезапуски вставшей глубины подряд; после `maxDepthRestarts` переоткрываем Kinect целиком.
+        var depthRestarts = 0
     }
+
+    static let maxDepthRestarts = 3
+    /// Глубина старше этого к видеокадру не прикладывается.
+    static let depthMaxAge: TimeInterval = 0.1
+    /// Сдвиг глубины (`FREENECT_DEPTH_MM`) относительно ИК-картинки 640×480 в пикселях.
+    /// ИК 640×488 обрезается до 480 строк сверху, глубина снята той же камерой.
+    static let infraredDepthOffset = (x: 0, y: 0)
 
     func stream(ctx: OpaquePointer, opened: OpenedDevice) -> SessionEnd {
         let dev = opened.device
@@ -304,6 +328,12 @@ private extension KinectSource {
                 return
             }
             Unmanaged<KinectSource>.fromOpaque(user).takeUnretainedValue().handleVideo(dev: dev, data: data)
+        }
+        freenect_set_depth_callback(dev) { dev, data, _ in
+            guard let dev, let data, let user = freenect_get_user(dev) else {
+                return
+            }
+            Unmanaged<KinectSource>.fromOpaque(user).takeUnretainedValue().handleDepth(dev: dev, data: data)
         }
 
         var state = StreamState(mode: mode)
@@ -316,7 +346,7 @@ private extension KinectSource {
         while true {
             var timeout = timeval(tv_sec: 0, tv_usec: 100_000)
             if isStopping {
-                freenect_stop_video(dev)
+                stopStreams(dev, state: &state)
                 return .stopped
             }
             if freenect_process_events_timeout(ctx, &timeout) < 0 {
@@ -326,7 +356,9 @@ private extension KinectSource {
             if lastFrameAt != nil {
                 state.gotFrames = true
             }
-            if let end = applyRequests(opened: opened, state: &state) ?? checkWatchdog(dev, state: state) {
+            if let end = applyRequests(opened: opened, state: &state)
+                ?? checkWatchdog(dev, state: &state)
+                ?? checkDepthWatchdog(dev, state: &state) {
                 return end
             }
         }
@@ -336,10 +368,10 @@ private extension KinectSource {
     func applyRequests(opened: OpenedDevice, state: inout StreamState) -> SessionEnd? {
         let dev = opened.device
         let now = ProcessInfo.processInfo.systemUptime
-        let (wantedMode, tilt, indicator, reopen) = lock.withLock {
-            () -> (VideoMode, Double?, IndicatorState, Bool) in
+        let (wantedMode, tilt, indicator, reopen, wantedDepth) = lock.withLock {
+            () -> (VideoMode, Double?, IndicatorState, Bool, Bool) in
             defer { pendingTilt = nil }
-            return (desiredMode, pendingTilt, self.indicator, motorRetryRequested)
+            return (desiredMode, pendingTilt, self.indicator, motorRetryRequested, desiredDepth)
         }
         if wantedMode != state.mode {
             let oldMode = state.mode
@@ -350,6 +382,18 @@ private extension KinectSource {
                 return .failed
             }
             state.startedAt = now
+            if state.depthOn {
+                // Режим глубины зависит от видео: совмещённая с цветом или с ИК-камерой.
+                stopDepth(dev, state: &state)
+                startDepth(dev, state: &state, now: now)
+            }
+        }
+        if wantedDepth != state.depthOn {
+            if wantedDepth {
+                startDepth(dev, state: &state, now: now)
+            } else {
+                stopDepth(dev, state: &state)
+            }
         }
         guard opened.motorAvailable else {
             return motorReopen(requested: reopen, state: state, now: now, device: dev)
@@ -374,18 +418,94 @@ private extension KinectSource {
             autoMotorRetries += 1
         }
         log.notice("reopen for motor, requested \(requested), auto retry \(self.autoMotorRetries)")
-        freenect_stop_video(device)
+        var stopped = state
+        stopStreams(device, state: &stopped)
         return .reopen
     }
 
-    func checkWatchdog(_ dev: OpaquePointer, state: StreamState) -> SessionEnd? {
+    func checkWatchdog(_ dev: OpaquePointer, state: inout StreamState) -> SessionEnd? {
         let now = ProcessInfo.processInfo.systemUptime
         guard policy.isStalled(now: now, startedAt: state.startedAt, lastFrameAt: lastFrameAt) else {
             return nil
         }
-        log.notice("watchdog: no frames, got frames before \(state.gotFrames)")
-        freenect_stop_video(dev)
+        let gotFrames = state.gotFrames
+        log.notice("watchdog: no frames, got frames before \(gotFrames)")
+        stopStreams(dev, state: &state)
         return state.gotFrames ? .lost : .failed
+    }
+
+    /// Глубина встала при живом видео: перезапускаем только её, а после нескольких неудач подряд —
+    /// весь Kinect (как сторож видео из 0.1).
+    func checkDepthWatchdog(_ dev: OpaquePointer, state: inout StreamState) -> SessionEnd? {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard state.depthOn,
+              policy.isStalled(now: now, startedAt: state.depthStartedAt, lastFrameAt: lastDepthAt)
+        else {
+            return nil
+        }
+        state.depthRestarts += 1
+        let restarts = state.depthRestarts
+        log.notice("depth watchdog: no depth frames, restart \(restarts)")
+        guard state.depthRestarts <= Self.maxDepthRestarts else {
+            stopStreams(dev, state: &state)
+            return state.gotFrames ? .lost : .failed
+        }
+        stopDepth(dev, state: &state)
+        startDepth(dev, state: &state, now: now)
+        state.depthRestarts = restarts
+        return nil
+    }
+
+    func stopStreams(_ dev: OpaquePointer, state: inout StreamState) {
+        stopDepth(dev, state: &state)
+        freenect_stop_video(dev)
+    }
+
+    func startDepth(_ dev: OpaquePointer, state: inout StreamState, now: TimeInterval) {
+        let mode = state.mode
+        let format = mode == .color ? FREENECT_DEPTH_REGISTERED : FREENECT_DEPTH_MM
+        let frameMode = freenect_find_depth_mode(FREENECT_RESOLUTION_MEDIUM, format)
+        latestDepth = nil
+        lastDepthAt = nil
+        state.depthStartedAt = now
+        state.depthRestarts = 0
+        guard frameMode.is_valid != 0, freenect_set_depth_mode(dev, frameMode) >= 0,
+              freenect_start_depth(dev) >= 0
+        else {
+            // Сторож глубины повторит запуск.
+            log.error("start depth failed, mode \(mode.rawValue, privacy: .public)")
+            state.depthOn = true
+            return
+        }
+        log.notice("depth started, \(mode == .color ? "registered" : "mm", privacy: .public)")
+        state.depthOn = true
+    }
+
+    func stopDepth(_ dev: OpaquePointer, state: inout StreamState) {
+        guard state.depthOn else {
+            return
+        }
+        freenect_stop_depth(dev)
+        state.depthOn = false
+        latestDepth = nil
+        lastDepthAt = nil
+        log.notice("depth stopped")
+    }
+
+    func handleDepth(dev: OpaquePointer, data: UnsafeMutableRawPointer) {
+        let mode = freenect_get_current_depth_mode(dev)
+        let width = Int(mode.width), height = Int(mode.height)
+        guard width > 0, height > 0 else {
+            return
+        }
+        let source = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt16.self), count: width * height)
+        var millimeters = Array(source)
+        if mode.depth_format == FREENECT_DEPTH_MM {
+            millimeters = Self.shifted(millimeters, width: width, height: height,
+                                       dx: Self.infraredDepthOffset.x, dy: Self.infraredDepthOffset.y)
+        }
+        latestDepth = DepthFrame(width: width, height: height, millimeters: millimeters)
+        lastDepthAt = ProcessInfo.processInfo.systemUptime
     }
 
     func startVideo(_ dev: OpaquePointer, mode: VideoMode) -> Bool {
@@ -424,6 +544,39 @@ private extension KinectSource {
             emit(.running)
         }
         let handler = lock.withLock { self.handler }
-        handler?.frame(VideoFrame(pixelBuffer: buffer))
+        handler?.frame(VideoFrame(pixelBuffer: buffer, depth: freshDepth(now: lastFrameAt ?? 0)))
+    }
+
+    func freshDepth(now: TimeInterval) -> DepthFrame? {
+        guard let lastDepthAt, now - lastDepthAt <= Self.depthMaxAge else {
+            return nil
+        }
+        return latestDepth
+    }
+}
+
+// MARK: - Глубина
+
+extension KinectSource {
+    /// Сдвигает карту глубины на `dx`, `dy` пикселей; открывшийся край — без данных (0).
+    static func shifted(_ millimeters: [UInt16], width: Int, height: Int, dx: Int, dy: Int) -> [UInt16] {
+        guard dx != 0 || dy != 0 else {
+            return millimeters
+        }
+        var result = [UInt16](repeating: DepthFrame.noValue, count: millimeters.count)
+        for y in 0 ..< height {
+            let sourceY = y - dy
+            guard sourceY >= 0, sourceY < height else {
+                continue
+            }
+            for x in 0 ..< width {
+                let sourceX = x - dx
+                guard sourceX >= 0, sourceX < width else {
+                    continue
+                }
+                result[y * width + x] = millimeters[sourceY * width + sourceX]
+            }
+        }
+        return result
     }
 }

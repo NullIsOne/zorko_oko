@@ -40,6 +40,12 @@ public protocol Tiltable: AnyObject, Sendable {
     var onMotorAvailability: (@Sendable (Bool) -> Void)? { get set }
 }
 
+/// Устройство с картой глубины (Kinect). Поток глубины включается, только когда он нужен эффектам:
+/// без него нагрузка на USB и процессор как в 0.1. Глубина приходит в `VideoFrame.depth`.
+public protocol ProvidesDepth: AnyObject, Sendable {
+    var depthEnabled: Bool { get set }
+}
+
 /// Индикатор записи на устройстве.
 public enum IndicatorState: Sendable, Equatable {
     /// Камера свободна (или индикатор выключен в настройках).
@@ -55,4 +61,4 @@ public protocol HasIndicator: AnyObject, Sendable {
 
 /// Всё, что умеет Kinect, без привязки к libfreenect: сервисы приложения работают с ним через этот тип,
 /// а тесты — с фейком.
-public typealias KinectDevice = HasIndicator & HasVideoModes & Tiltable & VideoSource
+public typealias KinectDevice = HasIndicator & HasVideoModes & ProvidesDepth & Tiltable & VideoSource
