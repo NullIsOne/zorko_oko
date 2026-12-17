@@ -1,0 +1,58 @@
+import Foundation
+import ZorkoCore
+
+/// Источник кадров: Kinect, вебка, позже другие устройства. Возможности сверх кадров —
+/// отдельные протоколы (`HasVideoModes`, `Tiltable`, `HasIndicator`), поэтому UI показывает
+/// только то, что устройство умеет.
+public protocol VideoSource: AnyObject, Sendable {
+    func start(handler: CaptureHandler)
+    func stop()
+    /// Остановить и дождаться закрытия устройства (при выходе из приложения).
+    func stopAndWait(timeout: TimeInterval)
+}
+
+public extension VideoSource {
+    func stopAndWait(timeout _: TimeInterval) {
+        stop()
+    }
+}
+
+/// Что отдаёт видеопоток устройства.
+public enum VideoMode: String, CaseIterable, Sendable, Codable {
+    case color
+    case infrared
+
+    public var title: String { self == .color ? "Цвет" : "ИК" }
+}
+
+/// Устройство с несколькими видеорежимами (Kinect: цвет или ИК). Режим меняется на лету.
+public protocol HasVideoModes: AnyObject, Sendable {
+    var mode: VideoMode { get set }
+}
+
+/// Мотор наклона.
+public protocol Tiltable: AnyObject, Sendable {
+    var tiltRange: ClosedRange<Double> { get }
+    func setTilt(degrees: Double)
+    /// Переоткрыть устройство вместе с мотором, если в прошлый раз мотор не захватился.
+    func retryMotor()
+    /// Доступен ли мотор. Вызывается на потоке устройства.
+    var onMotorAvailability: (@Sendable (Bool) -> Void)? { get set }
+}
+
+/// Индикатор записи на устройстве.
+public enum IndicatorState: Sendable, Equatable {
+    /// Камера свободна (или индикатор выключен в настройках).
+    case idle
+    /// Камеру читает приложение звонка.
+    case recording
+}
+
+/// Устройство с индикатором записи (светодиод Kinect).
+public protocol HasIndicator: AnyObject, Sendable {
+    func setIndicator(_ state: IndicatorState)
+}
+
+/// Всё, что умеет Kinect, без привязки к libfreenect: сервисы приложения работают с ним через этот тип,
+/// а тесты — с фейком.
+public typealias KinectDevice = HasIndicator & HasVideoModes & Tiltable & VideoSource

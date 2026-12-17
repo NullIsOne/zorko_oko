@@ -1,6 +1,6 @@
 @preconcurrency import AVFoundation
 import os
-import ZorkoShared
+import ZorkoCore
 
 /// Камера macOS в списке источников.
 public struct CameraInfo: Sendable, Hashable, Identifiable {
@@ -29,7 +29,7 @@ public enum CameraList {
         camera.name == ZorkoIdentity.cameraName
             || camera.modelID == ZorkoIdentity.cameraModel
             || camera.manufacturer == ZorkoIdentity.manufacturer
-            || camera.name == ObsVirtualCameraSink.deviceName
+            || camera.name == ZorkoIdentity.obsCameraName
     }
 
     public static func filtered(_ cameras: [CameraInfo]) -> [CameraInfo] {
@@ -85,7 +85,7 @@ public struct CameraFormatCandidate: Sendable, Equatable {
 
 /// Камера macOS через AVFoundation. Отдаёт BGRA. Если камеру отключили — состояние `waitingForDevice`,
 /// а когда она снова появится, захват поднимается сам.
-public final class SystemCameraSource: NSObject, CaptureSource, @unchecked Sendable {
+public final class SystemCameraSource: NSObject, VideoSource, @unchecked Sendable {
     public let cameraID: String
 
     private let queue = DispatchQueue(label: "zorko.systemcamera.session")

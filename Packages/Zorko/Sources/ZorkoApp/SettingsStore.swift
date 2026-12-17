@@ -1,0 +1,57 @@
+import Foundation
+import ZorkoCore
+import ZorkoInput
+
+/// Настройки приложения поверх `UserDefaults`. Ключи те же, что в 0.1, поэтому выбор пользователя
+/// переживает обновление. В тестах — свой `UserDefaults(suiteName:)`.
+@MainActor
+public final class SettingsStore {
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var selection: SourceSelection {
+        get { load(SourceSelection.self, forKey: Keys.selection) ?? .kinect }
+        set { save(newValue, forKey: Keys.selection) }
+    }
+
+    public var kinectMode: VideoMode {
+        get { VideoMode(rawValue: defaults.string(forKey: Keys.kinectMode) ?? "") ?? .color }
+        set { defaults.set(newValue.rawValue, forKey: Keys.kinectMode) }
+    }
+
+    public var outputFormat: OutputFormat {
+        get { OutputFormat(rawValue: defaults.string(forKey: Keys.outputFormat) ?? "") ?? .hd720 }
+        set { defaults.set(newValue.rawValue, forKey: Keys.outputFormat) }
+    }
+
+    /// Светодиод Kinect мигает красным, пока камеру читает звонок. По умолчанию включён.
+    public var recordingIndicator: Bool {
+        get { defaults.object(forKey: Keys.recordingIndicator) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.recordingIndicator) }
+    }
+}
+
+// MARK: - Private
+
+private extension SettingsStore {
+    enum Keys {
+        static let selection = "source.selection"
+        static let kinectMode = "kinect.mode"
+        static let outputFormat = "output.format"
+        static let recordingIndicator = "kinect.recordingIndicator"
+    }
+
+    func save(_ value: some Encodable, forKey key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+
+    func load<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+}

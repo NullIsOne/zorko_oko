@@ -9,6 +9,8 @@ public enum ZorkoIdentity {
     public static let cameraName = "Zorko Camera"
     public static let manufacturer = "Zorko Oko"
     public static let cameraModel = "Zorko Camera"
+    /// Виртуальная камера OBS: временный мост вывода (этап 0.1). Её, как и свою, нельзя брать источником.
+    public static let obsCameraName = "OBS Virtual Camera"
 
     /// Постоянный ID устройства CMIO: по нему хост находит камеру, а приложения звонков её помнят.
     /// 6B1C1D2E-5A0F-4E6B-9C55-0F1A7E2B3C40

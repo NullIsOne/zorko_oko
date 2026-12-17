@@ -12,7 +12,7 @@ struct OnboardingView: View {
     private let refresh = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     static func shouldShow(_ model: AppModel) -> Bool {
-        model.cameraPermission.status == .notDetermined
+        model.permissions.cameraStatus == .notDetermined
             || (AppModel.usesOwnExtension && !model.installer.isInApplications)
             || UserDefaults.standard.object(forKey: doneKey) == nil
     }
@@ -40,7 +40,7 @@ struct OnboardingView: View {
         }
         .padding(24)
         .frame(width: 520)
-        .onReceive(refresh) { _ in model.cameraPermission.refresh() }
+        .onReceive(refresh) { _ in model.permissions.refresh() }
     }
 }
 
@@ -87,9 +87,9 @@ private extension OnboardingView {
             reason: "Чтобы брать картинку с обычных вебок, встроенной камеры и iPhone. "
                 + "Для Kinect не требуется.",
             status: cameraStatus,
-            granted: model.cameraPermission.isGranted,
-            actionTitle: model.cameraPermission.status == .notDetermined ? "Разрешить" : "Открыть настройки",
-            action: { model.cameraPermission.request() }
+            granted: model.permissions.isCameraGranted,
+            actionTitle: model.permissions.cameraStatus == .notDetermined ? "Разрешить" : "Открыть настройки",
+            action: { model.permissions.requestCamera() }
         )
     }
 
@@ -114,7 +114,7 @@ private extension OnboardingView {
     }
 
     var cameraStatus: String {
-        switch model.cameraPermission.status {
+        switch model.permissions.cameraStatus {
         case .authorized: "Разрешено"
         case .denied: "Запрещено. Вебки не будут работать, Kinect работает. Включите в настройках."
         case .restricted: "Ограничено политикой Mac"

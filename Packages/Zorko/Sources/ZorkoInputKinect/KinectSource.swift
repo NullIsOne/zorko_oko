@@ -2,16 +2,10 @@ import CLibFreenect
 import CoreMedia
 import Foundation
 import os
-import ZorkoShared
+import ZorkoCore
+import ZorkoInput
 
 private let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "kinect")
-
-public enum KinectVideoMode: String, CaseIterable, Sendable, Codable {
-    case color
-    case infrared
-
-    public var title: String { self == .color ? "Цвет" : "ИК" }
-}
 
 /// Kinect для Xbox 360 через libfreenect: только видеопоток (цвет 640×480 или ИК 640×488 → 640×480),
 /// плюс мотор наклона и светодиод.
@@ -24,8 +18,8 @@ public enum KinectVideoMode: String, CaseIterable, Sendable, Codable {
 /// - новый запуск ждёт, пока прежний полностью закроет устройство (иначе аудиочасть с мотором
 ///   может не захватиться при быстром переключении Kinect → вебка → Kinect);
 /// - если мотор не захватился, Kinect сам переоткрывается ещё до двух раз;
-/// - светодиод — индикатор записи (`KinectIndicator`), при закрытии возвращается в зелёный.
-public final class KinectSource: CaptureSource, @unchecked Sendable {
+/// - светодиод — индикатор записи (`IndicatorState`, `KinectIndicatorDriver`), при закрытии возвращается в зелёный.
+public final class KinectSource: KinectDevice, @unchecked Sendable {
     public static let tiltRange: ClosedRange<Double> = -27 ... 27
 
     private let policy: RetryPolicy
@@ -40,9 +34,9 @@ public final class KinectSource: CaptureSource, @unchecked Sendable {
     private var stopRequested = false
     /// Номер запуска: поток прежнего запуска, увидев чужой номер, завершается.
     private var generation = 0
-    private var desiredMode: KinectVideoMode
+    private var desiredMode: VideoMode
     private var pendingTilt: Double?
-    private var indicator: KinectIndicator = .idle
+    private var indicator: IndicatorState = .idle
     private var motorRetryRequested = false
 
     // Только на потоке Kinect.
@@ -55,7 +49,7 @@ public final class KinectSource: CaptureSource, @unchecked Sendable {
     /// Доступен ли мотор (и светодиод). Вызывается на потоке Kinect.
     public var onMotorAvailability: (@Sendable (Bool) -> Void)?
 
-    public init(mode: KinectVideoMode = .color, policy: RetryPolicy = .kinect) {
+    public init(mode: VideoMode = .color, policy: RetryPolicy = .kinect) {
         self.desiredMode = mode
         self.policy = policy
     }
@@ -66,7 +60,9 @@ public final class KinectSource: CaptureSource, @unchecked Sendable {
 
     // MARK: - Управление (с любого потока)
 
-    public var mode: KinectVideoMode {
+    public var tiltRange: ClosedRange<Double> { Self.tiltRange }
+
+    public var mode: VideoMode {
         get { lock.withLock { desiredMode } }
         set { lock.withLock { desiredMode = newValue } }
     }
@@ -77,7 +73,7 @@ public final class KinectSource: CaptureSource, @unchecked Sendable {
     }
 
     /// Индикатор записи на светодиоде; применяется, пока мотор (и светодиод) доступен.
-    public func setIndicator(_ indicator: KinectIndicator) {
+    public func setIndicator(_ indicator: IndicatorState) {
         lock.withLock {
             guard self.indicator != indicator else {
                 return
@@ -295,7 +291,7 @@ private extension KinectSource {
 
     /// Состояние запущенного видеопотока внутри сессии.
     struct StreamState {
-        var mode: KinectVideoMode
+        var mode: VideoMode
         var startedAt = ProcessInfo.processInfo.systemUptime
         var gotFrames = false
     }
@@ -341,7 +337,7 @@ private extension KinectSource {
         let dev = opened.device
         let now = ProcessInfo.processInfo.systemUptime
         let (wantedMode, tilt, indicator, reopen) = lock.withLock {
-            () -> (KinectVideoMode, Double?, KinectIndicator, Bool) in
+            () -> (VideoMode, Double?, IndicatorState, Bool) in
             defer { pendingTilt = nil }
             return (desiredMode, pendingTilt, self.indicator, motorRetryRequested)
         }
@@ -392,7 +388,7 @@ private extension KinectSource {
         return state.gotFrames ? .lost : .failed
     }
 
-    func startVideo(_ dev: OpaquePointer, mode: KinectVideoMode) -> Bool {
+    func startVideo(_ dev: OpaquePointer, mode: VideoMode) -> Bool {
         let format = mode == .color ? FREENECT_VIDEO_RGB : FREENECT_VIDEO_IR_8BIT
         let frameMode = freenect_find_video_mode(FREENECT_RESOLUTION_MEDIUM, format)
         guard frameMode.is_valid != 0, freenect_set_video_mode(dev, frameMode) >= 0 else {

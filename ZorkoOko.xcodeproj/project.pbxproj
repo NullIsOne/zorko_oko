@@ -8,8 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000102 /* ZorkoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000301 /* ZorkoCore */; };
-		A10000000000000000000103 /* ZorkoShared in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000302 /* ZorkoShared */; };
-		A10000000000000000000104 /* ZorkoShared in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000303 /* ZorkoShared */; };
+		A10000000000000000000103 /* ZorkoApp in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000302 /* ZorkoApp */; };
+		A10000000000000000000104 /* ZorkoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000303 /* ZorkoCore */; };
+		A10000000000000000000105 /* ZorkoInput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000304 /* ZorkoInput */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -17,7 +18,7 @@
 		A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = io.github.nullisone.zorkooko.camera.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000022 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000023 /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
-		A10000000000000000000024 /* ZorkoCore */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = ZorkoCore; sourceTree = "<group>"; };
+		A10000000000000000000024 /* Zorko */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = Zorko; sourceTree = "<group>"; };
 		A10000000000000000000025 /* embed-libfreenect.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "embed-libfreenect.sh"; sourceTree = "<group>"; };
 		A10000000000000000000026 /* swiftlint.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = swiftlint.sh; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -54,7 +55,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000102 /* ZorkoCore in Frameworks */,
-				A10000000000000000000103 /* ZorkoShared in Frameworks */,
+				A10000000000000000000103 /* ZorkoApp in Frameworks */,
+				A10000000000000000000105 /* ZorkoInput in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -62,7 +64,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000104 /* ZorkoShared in Frameworks */,
+				A10000000000000000000104 /* ZorkoCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -93,7 +95,7 @@
 		A10000000000000000000012 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000024 /* ZorkoCore */,
+				A10000000000000000000024 /* Zorko */,
 			);
 			path = Packages;
 			sourceTree = "<group>";
@@ -140,7 +142,8 @@
 			name = ZorkoOko;
 			packageProductDependencies = (
 				A10000000000000000000301 /* ZorkoCore */,
-				A10000000000000000000302 /* ZorkoShared */,
+				A10000000000000000000302 /* ZorkoApp */,
+				A10000000000000000000304 /* ZorkoInput */,
 			);
 			productName = ZorkoOko;
 			productReference = A10000000000000000000020 /* ZorkoOko.app */;
@@ -163,7 +166,7 @@
 			);
 			name = ZorkoCamera;
 			packageProductDependencies = (
-				A10000000000000000000303 /* ZorkoShared */,
+				A10000000000000000000303 /* ZorkoCore */,
 			);
 			productName = ZorkoCamera;
 			productReference = A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */;
@@ -198,7 +201,7 @@
 			mainGroup = A10000000000000000000010;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/ZorkoCore" */,
+				A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000011 /* Products */;
@@ -494,27 +497,32 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/ZorkoCore" */ = {
+		A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/ZorkoCore;
+			relativePath = Packages/Zorko;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		A10000000000000000000301 /* ZorkoCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/ZorkoCore" */;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
 			productName = ZorkoCore;
 		};
-		A10000000000000000000302 /* ZorkoShared */ = {
+		A10000000000000000000302 /* ZorkoApp */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/ZorkoCore" */;
-			productName = ZorkoShared;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZorkoApp;
 		};
-		A10000000000000000000303 /* ZorkoShared */ = {
+		A10000000000000000000303 /* ZorkoCore */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/ZorkoCore" */;
-			productName = ZorkoShared;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZorkoCore;
+		};
+		A10000000000000000000304 /* ZorkoInput */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZorkoInput;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

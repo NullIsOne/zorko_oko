@@ -1,7 +1,7 @@
 import CoreMediaIO
 import Foundation
 import os
-import ZorkoShared
+import ZorkoCore
 
 /// CMIO-клиент: находит виртуальную камеру, открывает её sink-поток и кладёт туда кадры.
 /// Расширение камеры пересылает их в поток, который видят приложения звонков.

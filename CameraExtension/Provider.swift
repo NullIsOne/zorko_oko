@@ -1,6 +1,6 @@
 import CoreMediaIO
 import Foundation
-import ZorkoShared
+import ZorkoCore
 
 /// Провайдер расширения: одна камера «Zorko Camera».
 final class ProviderSource: NSObject, CMIOExtensionProviderSource, @unchecked Sendable {

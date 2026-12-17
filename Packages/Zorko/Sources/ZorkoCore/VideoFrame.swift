@@ -37,16 +37,3 @@ public struct CaptureHandler: Sendable {
         self.state = state
     }
 }
-
-public protocol CaptureSource: AnyObject, Sendable {
-    func start(handler: CaptureHandler)
-    func stop()
-}
-
-import ZorkoShared
-
-public extension FrameRenderer {
-    func render(_ frame: VideoFrame, to format: OutputFormat) -> VideoFrame? {
-        render(frame.pixelBuffer, to: format).map { VideoFrame(pixelBuffer: $0, time: frame.time) }
-    }
-}

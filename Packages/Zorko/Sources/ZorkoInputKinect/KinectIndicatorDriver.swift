@@ -1,29 +1,24 @@
 import CLibFreenect
 import Foundation
+import ZorkoInput
 
-/// Индикатор записи на светодиоде Kinect.
+/// Ведёт индикатор записи (`IndicatorState`) на светодиоде Kinect.
 ///
 /// На 1473 libfreenect управляет светодиодом через аудиочасть, и у прошивки только четыре состояния:
 /// выключен, зелёный, красный, мигает зелёным (`fnusb_set_led_alt` в libfreenect 0.7.5). Жёлтый там
 /// подменяется зелёным, а «мигает красным и жёлтым» — выключением. Поэтому мигание красным делаем сами:
-/// красный и выключено по очереди.
-public enum KinectIndicator: Sendable, Equatable {
-    /// Камера свободна (или индикатор выключен в настройках): ровный зелёный.
-    case idle
-    /// Камеру читает приложение звонка: мигает красным.
-    case recording
-}
-
-/// Ведёт светодиод на потоке Kinect, в том же цикле, что и наклон, поэтому команды не пересекаются.
+/// красный и выключено по очереди. Покой — ровный зелёный.
+///
+/// Светодиод ведётся на потоке Kinect, в том же цикле, что и наклон, поэтому команды не пересекаются.
 /// Пишет в устройство только при смене цвета: два раза в секунду при мигании, ни разу в покое.
 struct KinectIndicatorDriver {
     static let blinkInterval: TimeInterval = 0.5
 
-    private var target: KinectIndicator?
+    private var target: IndicatorState?
     private var lastToggleAt: TimeInterval = 0
     private var redIsOn = false
 
-    mutating func set(_ indicator: KinectIndicator, device: OpaquePointer, now: TimeInterval) {
+    mutating func set(_ indicator: IndicatorState, device: OpaquePointer, now: TimeInterval) {
         guard indicator != target else {
             return
         }

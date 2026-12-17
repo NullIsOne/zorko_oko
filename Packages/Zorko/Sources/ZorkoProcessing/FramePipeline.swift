@@ -3,37 +3,47 @@ import CoreMedia
 import Foundation
 import os
 import ZorkoCore
-import ZorkoShared
 
 private let previewLog = Logger(subsystem: "io.github.nullisone.zorkooko", category: "preview")
 
 /// Кадр источника → выходной формат → виртуальная камера (FrameSink) и превью в панели.
 /// Пока источник не даёт кадров, шлёт свою заглушку с причиной (камера отключена и т. п.).
-final class FramePipeline: @unchecked Sendable {
-    struct Placeholder: Equatable, Sendable {
-        var title: String
-        var subtitle: String
+public final class FramePipeline: @unchecked Sendable {
+    public struct Placeholder: Equatable, Sendable {
+        public var title: String
+        public var subtitle: String
+
+        public init(title: String, subtitle: String) {
+            self.title = title
+            self.subtitle = subtitle
+        }
     }
 
     /// Частота и размер кадров источника (до подгонки под выход).
-    struct Stats: Equatable, Sendable {
-        var fps: Double
-        var inputWidth: Int
-        var inputHeight: Int
+    public struct Stats: Equatable, Sendable {
+        public var fps: Double
+        public var inputWidth: Int
+        public var inputHeight: Int
+
+        public init(fps: Double, inputWidth: Int, inputHeight: Int) {
+            self.fps = fps
+            self.inputWidth = inputWidth
+            self.inputHeight = inputHeight
+        }
     }
 
     /// Размер превью: маленькая копия кадра, не связанная с буфером, который уходит в камеру.
-    static let previewWidth = 480
-    static let previewHeight = 270
+    public static let previewWidth = 480
+    public static let previewHeight = 270
 
-    let sink: FrameSink
+    public let sink: FrameSink
 
     /// Превью (~10 к/с), частота кадров источника, подключение к камере. Вызываются не на главном потоке.
-    var onPreview: (@Sendable (CGImage) -> Void)?
-    var onStats: (@Sendable (Stats) -> Void)?
-    var onSinkConnection: (@Sendable (Bool) -> Void)?
+    public var onPreview: (@Sendable (CGImage) -> Void)?
+    public var onStats: (@Sendable (Stats) -> Void)?
+    public var onSinkConnection: (@Sendable (Bool) -> Void)?
     /// Читает ли камеру приложение звонка (nil — определить нельзя). Вызывается при изменении.
-    var onOutputInUse: (@Sendable (Bool?) -> Void)?
+    public var onOutputInUse: (@Sendable (Bool?) -> Void)?
 
     private let lock = NSLock()
     private let renderer = FrameRenderer()
@@ -56,37 +66,39 @@ final class FramePipeline: @unchecked Sendable {
     private var outputInUse: Bool?
     private var outputInUseReported = false
 
-    init(sink: FrameSink) {
+    public init(sink: FrameSink) {
         self.sink = sink
         self.format = sink.formats[0]
     }
 
     /// Формат, который камера не принимает, заменяется её форматом по умолчанию.
-    var outputFormat: OutputFormat {
+    public var outputFormat: OutputFormat {
         get { lock.withLock { format } }
         set { lock.withLock { format = sink.formats.contains(newValue) ? newValue : sink.formats[0] } }
     }
 
-    func start() {
+    public func start() {
         let timer = DispatchSource.makeTimerSource(queue: timerQueue)
         timer.schedule(deadline: .now(), repeating: 0.2)
-        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.setEventHandler { [weak self] in
+            self?.tick()
+        }
         timer.resume()
         self.timer = timer
     }
 
-    func shutdown() {
+    public func shutdown() {
         timer?.cancel()
         timer = nil
         sink.disconnect()
     }
 
     /// nil — источник работает, заглушка не нужна.
-    func setPlaceholder(_ placeholder: Placeholder?) {
+    public func setPlaceholder(_ placeholder: Placeholder?) {
         lock.withLock { self.placeholder = placeholder }
     }
 
-    func push(_ frame: VideoFrame) {
+    public func push(_ frame: VideoFrame) {
         let now = ProcessInfo.processInfo.systemUptime
         let output = lock.withLock { () -> CVPixelBuffer? in
             lastFrameAt = now
@@ -101,19 +113,10 @@ final class FramePipeline: @unchecked Sendable {
         sink.send(output, time: frame.time)
         emitPreviewIfDue(output, now: now, interval: 0.1)
     }
-}
 
-// MARK: - Private
-
-private extension FramePipeline {
-    struct CachedPlaceholder {
-        let placeholder: Placeholder
-        let format: OutputFormat
-        let buffer: CVPixelBuffer
-    }
-
-    func tick() {
-        let now = ProcessInfo.processInfo.systemUptime
+    /// Проход таймера (5 раз в секунду): частота кадров, заглушка, подключение к камере.
+    /// Открыт для тестов, чтобы не ждать таймер.
+    func tick(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         checkSinkConnection(now: now)
         let (stats, placeholderFrame) = lock.withLock { () -> (Stats, CVPixelBuffer?) in
             frameTimes.removeAll { now - $0 > 1 }
@@ -127,6 +130,16 @@ private extension FramePipeline {
             sink.send(placeholderFrame, time: SampleBuffers.hostTimeNow)
             emitPreviewIfDue(placeholderFrame, now: now, interval: 0.5)
         }
+    }
+}
+
+// MARK: - Private
+
+private extension FramePipeline {
+    struct CachedPlaceholder {
+        let placeholder: Placeholder
+        let format: OutputFormat
+        let buffer: CVPixelBuffer
     }
 
     /// Раз в 2 с: подключиться к камере, если её ещё не было, и сообщить о смене подключения и занятости.
@@ -179,5 +192,4 @@ private extension FramePipeline {
         }
         onPreview(image)
     }
-
 }

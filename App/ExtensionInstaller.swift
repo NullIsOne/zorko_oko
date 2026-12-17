@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 import SystemExtensions
-import ZorkoShared
+import ZorkoCore
 
 /// Установка и обновление системного расширения «Zorko Camera».
 /// Запрос активации безопасно слать при каждом запуске: если расширение уже стоит, система сразу
