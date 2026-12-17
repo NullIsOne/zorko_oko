@@ -44,7 +44,7 @@ public final class AppContainer {
 
     /// Настоящие устройства. `usesOwnExtension` — выводить в своё расширение «Zorko Camera», а не в OBS.
     public static func live(usesOwnExtension: Bool) -> AppContainer {
-        let settings = SettingsStore()
+        let settings = SettingsStore(defaults: settingsDefaults())
         let sink: any FrameSink = usesOwnExtension ? ZorkoCameraSink() : ObsVirtualCameraSink()
         return AppContainer(settings: settings,
                             permissions: PermissionsService(),
@@ -54,14 +54,31 @@ public final class AppContainer {
                             listCameras: CameraList.available)
     }
 
+    /// Аргумент запуска для замеров и проверок: свой набор настроек вместо настроек пользователя.
+    public static let settingsSuiteArgument = "ZorkoSettingsSuite"
+
+    /// `-ZorkoSettingsSuite <имя>` при запуске — настройки читаются и пишутся в отдельный `UserDefaults(suiteName:)`,
+    /// настройки пользователя не трогаются. Без аргумента — обычные настройки приложения.
+    public static func settingsDefaults(arguments: UserDefaults = .standard) -> UserDefaults {
+        guard let suite = arguments.string(forKey: settingsSuiteArgument), !suite.isEmpty,
+              let defaults = UserDefaults(suiteName: suite)
+        else {
+            return .standard
+        }
+        log.notice("settings suite \(suite, privacy: .public)")
+        return defaults
+    }
+
     public func start() {
         // Для отчёта 0.1: нужен ли Kinect разрешение «Камера» (ожидаем, что нет — он идёт через libusb).
         Self.log.notice("camera permission at start: \(self.permissions.cameraStatus.rawValue)")
         output.start()
         sources.start()
+        effects.startNightMonitor()
     }
 
     public func shutdown() {
+        effects.stopNightMonitor()
         sources.shutdown()
         output.shutdown()
     }

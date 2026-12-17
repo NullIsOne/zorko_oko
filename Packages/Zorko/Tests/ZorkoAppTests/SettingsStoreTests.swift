@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import ZorkoApp
 import ZorkoCore
@@ -38,5 +39,21 @@ import ZorkoInput
         #expect(settings.kinectMode == .infrared)
         #expect(settings.outputFormat == .hd1080)
         #expect(!settings.recordingIndicator)
+    }
+}
+
+@MainActor
+@Suite struct SettingsSuiteTests {
+    /// Замеры идут с отдельным набором настроек: аргумент запуска выбирает свой UserDefaults.
+    @Test func suiteArgumentSelectsSeparateDefaults() throws {
+        let arguments = makeTestDefaults()
+        #expect(AppContainer.settingsDefaults(arguments: arguments) == .standard)
+        let suite = "zorko.tests.suite.\(UUID().uuidString)"
+        arguments.set(suite, forKey: AppContainer.settingsSuiteArgument)
+        let defaults = AppContainer.settingsDefaults(arguments: arguments)
+        #expect(defaults != .standard)
+        SettingsStore(defaults: defaults).kinectMode = .infrared
+        #expect(UserDefaults(suiteName: suite)?.string(forKey: "kinect.mode") == "infrared")
+        defaults.removePersistentDomain(forName: suite)
     }
 }
