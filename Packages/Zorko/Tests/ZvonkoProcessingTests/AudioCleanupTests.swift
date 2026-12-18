@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 import ZorkoCore
@@ -71,14 +72,48 @@ import ZvonkoTestSupport
         #expect(rms(input.suffix(48000)) - rms(out.suffix(48000)) > 10)
     }
 
-    /// Сила 0 — исходный звук, задержанный на два кадра (выход той же длины, что вход).
-    @Test func rnnoiseStrengthZeroIsDelayedDry() {
+    /// Сила 0 в паузе (VAD RNNoise — не речь): исходный не подмешивается, шум подавлен так же, как при силе 1 —
+    /// иначе подмес проносил бы мимо шумоподавления шум микрофона и гул.
+    @Test func rnnoiseStrengthZeroSuppressesPauses() {
+        let noise = { (index: Int) in SyntheticAudio.noise(amplitude: 0.05, duration: 0.01, seed: UInt64(index + 1)).samples }
+        let input = run(seconds: 2, noise, through: { $0 })
+        let weak = NoiseSuppressor()
+        weak.strength = 0
+        let full = NoiseSuppressor()
+        let weakOut = run(seconds: 2, noise, through: { weak.process($0) })
+        let fullOut = run(seconds: 2, noise, through: { full.process($0) })
+        // На белом шуме VAD RNNoise изредка видит «речь» — там подмес проходит; раньше при силе 0 было 0 dB.
+        #expect(rms(input.suffix(48000)) - rms(weakOut.suffix(48000)) > 6)
+        #expect(abs(rms(weakOut.suffix(48000)) - rms(fullOut.suffix(48000))) < 2)
+    }
+
+    /// Сила 0 на речи — исходный звук, задержанный на два кадра.
+    @Test(.enabled(if: AVSpeechSynthesisVoice(language: "ru-RU") != nil, "нужен русский голос синтеза речи"))
+    @MainActor
+    func rnnoiseStrengthZeroKeepsSpeechDry() async throws {
+        let speech = try #require(await FarFieldSpeech.speech("Проверка подмеса исходного звука на речи."))
         let suppressor = NoiseSuppressor()
         suppressor.strength = 0
-        let input = run(seconds: 0.2, { sine(rmsDB: -20, index: $0) }, through: { $0 })
-        let out = run(seconds: 0.2, { sine(rmsDB: -20, index: $0) }, through: { suppressor.process($0) })
+        var out: [Float] = []
+        var voiced: [Range<Int>] = []
+        for start in stride(from: 0, to: speech.count - 480, by: 480) {
+            out += suppressor.process(Array(speech[start ..< start + 480]))
+            if suppressor.voiceProbability >= NoiseSuppressor.speechProbability {
+                voiced.append(start ..< start + 480)
+            }
+        }
         let delay = NoiseSuppressor.frameSize * 2
-        #expect(zip(out.dropFirst(delay), input).allSatisfy { abs($0 - $1) < 1e-4 })
+        // Выход через два кадра — исходный этого кадра с долей подмеса по VAD следующего: берём кадры, где речь
+        // и в этом, и в следующем (подмес открыт полностью).
+        let inner = voiced.filter { range in voiced.contains { $0.lowerBound == range.lowerBound + 480 } }
+        #expect(inner.count > 50)
+        var worst: Float = 0
+        for range in inner where range.upperBound + delay <= out.count {
+            for index in range {
+                worst = max(worst, abs(out[index + delay] - speech[index]))
+            }
+        }
+        #expect(worst < 1e-3, "наибольшее отличие \(worst)")
     }
 
     /// Порог: тише порога — через `hold` тишина, громче — звук проходит.

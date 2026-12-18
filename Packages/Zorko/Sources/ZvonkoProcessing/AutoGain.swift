@@ -30,7 +30,7 @@ public final class AutoGain {
 
         public static let near = Profile(downTime: 0.1, upTime: 1.5, speechMarginDB: 6, maxGainDB: AutoGain.maxGainDB,
                                          noiseCeilingDB: nil)
-        public static let far = Profile(downTime: 0.3, upTime: 2.5, speechMarginDB: 6, maxGainDB: AutoGain.maxGainDB,
+        public static let far = Profile(downTime: 0.3, upTime: 1.5, speechMarginDB: 6, maxGainDB: AutoGain.maxGainDB,
                                         noiseCeilingDB: -45)
     }
 
@@ -49,15 +49,28 @@ public final class AutoGain {
 
     public init() {}
 
-    public func process(_ samples: [Float], sampleRate: Double = AudioSinkFormat.sampleRate) -> [Float] {
+    /// Порог цифровой тишины: такие куски (вставки джиттер-буфера, выход шумоподавления в паузах) не опускают
+    /// оценку шумового пола — иначе шум и остатки шумоподавления после них считаются речью и раздуваются.
+    public static let digitalSilenceDB: Float = -85
+
+    /// `voiceProbability` — вероятность речи от шумоподавления (RNNoise) для этого куска: если есть, усиление
+    /// подстраивается только по речи (≥ 0,5), в паузах держится. Без неё — по уровню над шумовым полом.
+    public func process(_ samples: [Float], sampleRate: Double = AudioSinkFormat.sampleRate,
+                        voiceProbability: Float? = nil) -> [Float] {
         guard !samples.isEmpty else {
             return samples
         }
         let chunk = AudioChunk(samples: samples, channelCount: 1, sampleRate: sampleRate)
-        let level = meter.process(chunk)
         let blockDB = AudioLevelMeter.measure(samples).rmsDB
-        // Подстраиваемся по речи: громче шумового пола на `speechMarginDB` и не тишина.
-        if blockDB > max(meter.noiseFloorDB + profile.speechMarginDB, -80) || level.isSpeaking {
+        let level = blockDB > Self.digitalSilenceDB ? meter.process(chunk) : meter.level
+        let isSpeech: Bool
+        if let voiceProbability {
+            isSpeech = voiceProbability >= 0.5 && blockDB > -80
+        } else {
+            // Подстраиваемся по речи: громче шумового пола на `speechMarginDB` и не тишина.
+            isSpeech = blockDB > max(meter.noiseFloorDB + profile.speechMarginDB, -80) || level.isSpeaking
+        }
+        if isSpeech {
             var maxGain = profile.maxGainDB
             if let ceiling = profile.noiseCeilingDB, meter.noiseFloorDB > -100 {
                 // Шум комнаты не поднимаем выше потолка — иначе после шумоподавления речь тонет в остатках шума.

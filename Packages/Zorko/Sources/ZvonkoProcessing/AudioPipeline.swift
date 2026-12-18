@@ -42,6 +42,8 @@ public final class AudioPipeline: @unchecked Sendable {
     private let autoGain = AutoGain()
     private let gate = NoiseGate()
     private let normalizer = LevelNormalizer()
+    private let highPass = HighPassFilter()
+    private let humNotch = HumNotch()
     /// Источник — массив микрофонов Kinect: профиль «дальний микрофон».
     private var lockedFarField = false
     private let voice = VoiceChanger()
@@ -156,6 +158,8 @@ public final class AudioPipeline: @unchecked Sendable {
             if farField != lockedFarField {
                 lockedFarField = farField
                 normalizer.reset()
+                highPass.reset()
+                humNotch.reset()
                 autoGain.reset()
             }
             let (mixed, beam) = combine(chunk, speaking: input.isSpeaking)
@@ -189,6 +193,8 @@ public final class AudioPipeline: @unchecked Sendable {
             autoGain.reset()
             gate.reset()
             normalizer.reset()
+            highPass.reset()
+            humNotch.reset()
             voice.reset()
             lockedOutputLevel = .silence
         }
@@ -269,19 +275,31 @@ private extension AudioPipeline {
         if settings.echoCancellation, hasFreshReference, let echo {
             samples = echo.process(samples)
         }
-        if farField, settings.noiseSuppression {
-            samples = normalizer.process(samples)
+        if farField {
+            // Постоянная составляющая, гул 50 Гц и низкий шум Kinect — до любого усиления; гармоники сети
+            // (частота определяется сама по паузам) — режекцией.
+            samples = highPass.process(samples)
+            let isPause = settings.noiseSuppression && (suppressor?.voiceProbability ?? 1) < 0.2
+            samples = humNotch.process(samples, isPause: isPause)
         }
+        if farField, settings.noiseSuppression {
+            let voiceActive = (suppressor?.voiceProbability ?? 1) >= 0.5
+            samples = normalizer.process(samples, voiceActive: voiceActive)
+        }
+        var voiceProbability: Float?
         if settings.noiseSuppression {
             let suppressor = self.suppressor ?? NoiseSuppressor()
             self.suppressor = suppressor
             suppressor.strength = Float(settings.suppressionStrength)
             samples = suppressor.process(samples)
+            voiceProbability = suppressor.voiceProbability
         }
         if settings.autoGain {
             autoGain.profile = farField ? .far : .near
             autoGain.targetDB = Float(settings.targetLevelDB)
-            samples = autoGain.process(samples)
+            // С шумоподавлением усиление растёт только на речи по его VAD: в паузах остаток шумоподавления
+            // (гудение, «музыкальный шум») не раздувается.
+            samples = autoGain.process(samples, voiceProbability: voiceProbability)
         }
         if settings.noiseGate, !farField {
             gate.thresholdDB = Float(settings.gateThresholdDB)

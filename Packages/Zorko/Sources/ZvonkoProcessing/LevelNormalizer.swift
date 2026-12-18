@@ -9,6 +9,9 @@ import ZorkoCore
 public final class LevelNormalizer {
     public var targetDB: Float = -18
     public var fallDBPerSecond: Float = 2
+    /// В паузах огибающая спадает медленнее: после хлопка или громкого шума усиление не застрянет внизу,
+    /// но и не раздует тишину.
+    public var pauseFallDBPerSecond: Float = 0.5
     public var maxGainDB: Float = 40
 
     /// Огибающая пиков входа, dBFS.
@@ -19,14 +22,18 @@ public final class LevelNormalizer {
     /// Текущее усиление, dB.
     public var gainDB: Float { min(max(targetDB - envelopeDB, 0), maxGainDB) }
 
-    public func process(_ samples: [Float], sampleRate: Double = AudioSinkFormat.sampleRate) -> [Float] {
+    /// `voiceActive` — шумоподавление слышало речь в прошлом куске; false — усиление в паузе растёт медленно
+    /// (`pauseFallDBPerSecond`), чтобы не подавать RNNoise раздутый шум: из него получается «музыкальный» остаток и гудение.
+    public func process(_ samples: [Float], sampleRate: Double = AudioSinkFormat.sampleRate,
+                        voiceActive: Bool = true) -> [Float] {
         guard !samples.isEmpty else {
             return samples
         }
         var peak: Float = 0
         vDSP_maxmgv(samples, 1, &peak, vDSP_Length(samples.count))
         let peakDB = 20 * log10f(max(peak, 1e-9))
-        envelopeDB = max(peakDB, envelopeDB - fallDBPerSecond * Float(Double(samples.count) / sampleRate))
+        let fall = (voiceActive ? fallDBPerSecond : pauseFallDBPerSecond) * Float(Double(samples.count) / sampleRate)
+        envelopeDB = max(peakDB, envelopeDB - fall)
         var gain = powf(10, gainDB / 20)
         var output = [Float](repeating: 0, count: samples.count)
         vDSP_vsmul(samples, 1, &gain, &output, 1, vDSP_Length(samples.count))
