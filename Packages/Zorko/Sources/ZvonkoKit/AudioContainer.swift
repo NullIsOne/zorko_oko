@@ -21,6 +21,8 @@ public final class AudioContainer {
     public let microphoneVolume: MicrophoneVolumeController
     /// Опора эхоподавления: запись системного звука.
     public let echoReference: EchoReferenceController
+    /// «Проверить звук»: запись того, что слышит звонок, и проигрывание в колонки.
+    public let soundCheck: SoundCheck
 
     /// `makeSink`, `deviceExists` и `installer` подменяются в тестах: без них идёт настоящий Core Audio.
     public init(settings: AudioSettingsStore,
@@ -32,7 +34,8 @@ public final class AudioContainer {
                 deviceExists: @escaping (String) -> Bool = { AudioHAL.deviceID(forUID: $0) != nil },
                 installer: MicPlugInInstaller? = nil,
                 inputVolume: any InputVolumeProviding = SystemInputVolume(),
-                makeEchoReference: (() -> any EchoReferenceSource)? = EchoReferenceController.liveSourceFactory) {
+                makeEchoReference: (() -> any EchoReferenceSource)? = EchoReferenceController.liveSourceFactory,
+                soundCheckPlayer: any SoundCheckPlaying = SoundCheckPlayer()) {
         let controller = AudioController(processor: AudioProcessor(pipeline: AudioPipeline(settings: settings.processing)))
         self.settings = settings
         self.permission = permission
@@ -51,6 +54,7 @@ public final class AudioContainer {
             echoReference.setEnabled(processing.echoCancellation)
         }
         self.voicePresets = VoicePresetLibrary(settings: settings)
+        self.soundCheck = SoundCheck(pipeline: controller.processor.pipeline, player: soundCheckPlayer)
         let microphoneVolume = MicrophoneVolumeController(provider: inputVolume)
         self.microphoneVolume = microphoneVolume
         sources.onInputFormatChange = { format in
@@ -75,6 +79,7 @@ public final class AudioContainer {
     }
 
     public func shutdown() {
+        soundCheck.cancel()
         echoReference.stop()
         sources.shutdown()
         output.shutdown()

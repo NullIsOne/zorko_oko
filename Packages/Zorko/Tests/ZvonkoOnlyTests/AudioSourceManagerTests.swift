@@ -41,8 +41,11 @@ final class AudioFixture {
         deviceExists: { [unowned self] uid in presentDevices.contains(uid) },
         installer: installer,
         inputVolume: inputVolume,
-        makeEchoReference: { [unowned self] in echoSource }
+        makeEchoReference: { [unowned self] in echoSource },
+        soundCheckPlayer: soundCheckPlayer
     )
+
+    let soundCheckPlayer = FakeSoundCheckPlayer()
 
     let echoSource = FakeEchoReference()
 

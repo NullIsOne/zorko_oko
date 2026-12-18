@@ -163,6 +163,9 @@ public final class AudioViewModel {
     // MARK: - Смена голоса
 
     /// Пункт списка «Голос»: выключено, пресет или свои ползунки без пресета.
+    /// «Проверить звук».
+    public var soundCheck: SoundCheck { audio.soundCheck }
+
     public static let voiceOff = "off"
     public static let voiceCustom = "custom"
 

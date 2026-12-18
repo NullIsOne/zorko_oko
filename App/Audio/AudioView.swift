@@ -51,6 +51,7 @@ struct AudioView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            SoundCheckSection(soundCheck: viewModel.soundCheck)
             beamSection
             cleanupSection
             VoiceSection(viewModel: viewModel)
@@ -61,6 +62,7 @@ struct AudioView: View {
         .frame(width: 420)
         .frame(minHeight: 560, idealHeight: 760)
         .onAppear { viewModel.refresh() }
+        .onDisappear { viewModel.soundCheck.cancel() }
     }
 }
 

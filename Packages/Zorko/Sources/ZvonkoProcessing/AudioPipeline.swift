@@ -43,6 +43,7 @@ public final class AudioPipeline: @unchecked Sendable {
     private let gate = NoiseGate()
     private let voice = VoiceChanger()
     private var lockedSink: (any AudioSink)?
+    private var lockedRecorder: SoundCheckRecorder?
     private var lockedSettings: AudioProcessingSettings
     private var lockedOutputLevel = AudioLevel.silence
     private var estimator: DirectionEstimator?
@@ -63,6 +64,12 @@ public final class AudioPipeline: @unchecked Sendable {
     public var sink: (any AudioSink)? {
         get { lock.withLock { lockedSink } }
         set { lock.withLock { lockedSink = newValue } }
+    }
+
+    /// «Проверить звук»: получает ровно то, что уходит в звонок.
+    public var recorder: SoundCheckRecorder? {
+        get { lock.withLock { lockedRecorder } }
+        set { lock.withLock { lockedRecorder = newValue } }
     }
 
     public var settings: AudioProcessingSettings {
@@ -139,8 +146,9 @@ public final class AudioPipeline: @unchecked Sendable {
             voice.isEnabled = lockedSettings.voiceEnabled
             voice.parameters = lockedSettings.voice
             samples = voice.process(samples)
-            if let sink = lockedSink {
-                samples.withUnsafeBufferPointer { sink.write($0) }
+            samples.withUnsafeBufferPointer { buffer in
+                lockedSink?.write(buffer)
+                lockedRecorder?.append(buffer)
             }
             return AudioLevels(input: input, output: output, direction: lastDirection, beam: beam)
         }
