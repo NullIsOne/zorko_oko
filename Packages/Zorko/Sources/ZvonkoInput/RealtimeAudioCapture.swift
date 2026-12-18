@@ -70,6 +70,12 @@ public final class RealtimeAudioCapture: @unchecked Sendable {
         wake.signal()
     }
 
+    /// Уже чередующиеся кадры (`channelCount` каналов) — с потока устройства, без выделения памяти.
+    public func receive(interleaved samples: UnsafePointer<Float>, frames: Int) {
+        ring.write(samples, frames: frames)
+        wake.signal()
+    }
+
     /// Остановить рабочий поток. После этого `receive` ничего не делает полезного.
     public func stop() {
         lock.withLock { stopped = true }

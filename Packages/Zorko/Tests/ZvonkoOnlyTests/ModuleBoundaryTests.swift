@@ -8,9 +8,9 @@ import Testing
     static let packageRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    static let audioModules = ["ZvonkoInput", "ZvonkoProcessing", "ZvonkoOutput", "ZvonkoKit"]
+    static let audioModules = ["ZvonkoInput", "ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoOutput", "ZvonkoKit"]
     static let videoModules = ["ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing"]
-    /// Общие для звука и картинки. `ZorkoKinectDevice` добавится в шаге 5.
+    /// Общие для звука и картинки: типы и одно устройство Kinect.
     static let sharedModules = ["ZorkoCore", "ZorkoKinectDevice", "CLibFreenect"]
     /// Сторонние C-библиотеки звука.
     static let audioLibraries = ["CRNNoise", "CSpeexDSP"]

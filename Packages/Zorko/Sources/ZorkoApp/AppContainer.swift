@@ -3,9 +3,11 @@ import os
 import ZorkoCore
 import ZorkoInput
 import ZorkoInputKinect
+import ZorkoKinectDevice
 import ZorkoOutput
 import ZorkoProcessing
 import ZorkoVision
+import ZvonkoInputKinect
 import ZvonkoKit
 
 /// Собирает модули и сервисы и связывает конвейер: источник → обработка → виртуальная камера.
@@ -52,13 +54,16 @@ public final class AppContainer {
         let settings = SettingsStore(defaults: settingsDefaults())
         let sink: any FrameSink = usesOwnExtension ? ZorkoCameraSink() : ObsVirtualCameraSink()
         let permissions = PermissionsService()
+        // Одно устройство Kinect на картинку и микрофоны.
+        let kinectConnection = KinectConnection()
         return AppContainer(settings: settings,
                             permissions: permissions,
                             sink: sink,
-                            kinectDevice: KinectSource(mode: settings.kinectMode),
+                            kinectDevice: KinectSource(mode: settings.kinectMode, connection: kinectConnection),
                             makeCamera: { SystemCameraSource(cameraID: $0) },
                             listCameras: CameraList.available,
-                            audio: .live(settings: settings.audio, permission: permissions.microphone))
+                            audio: .live(settings: settings.audio, permission: permissions.microphone,
+                                         makeKinectSource: { KinectAudioSource(connection: kinectConnection) }))
     }
 
     /// Аргумент запуска для замеров и проверок: свой набор настроек вместо настроек пользователя.

@@ -56,10 +56,13 @@ public final class AudioContainer {
     }
 
     /// Настоящие микрофоны macOS.
-    public static func live(settings: AudioSettingsStore, permission: MicrophonePermission) -> AudioContainer {
+    /// `makeKinectSource` — микрофоны Kinect (ZvonkoInputKinect поверх общего с картинкой `KinectConnection`).
+    public static func live(settings: AudioSettingsStore, permission: MicrophonePermission,
+                            makeKinectSource: (() -> any AudioSource)? = nil) -> AudioContainer {
         let devices = SystemAudioDevices()
         return AudioContainer(settings: settings, permission: permission, devices: devices,
-                              makeSystemSource: { SystemMicSource(deviceUID: $0, devices: devices) })
+                              makeSystemSource: { SystemMicSource(deviceUID: $0, devices: devices) },
+                              makeKinectSource: makeKinectSource)
     }
 
     public func start() {
