@@ -109,6 +109,6 @@ private extension AudioController {
         if levels.beam != beam {
             beam = levels.beam
         }
-        onLevel?(levels.output)
+        onLevel?(levels.speech)
     }
 }

@@ -114,7 +114,8 @@ public enum FarFieldSpeech {
     }
 
     /// Сравнить выход обработки с чистой речью кадр за кадром (уровни выровнены по медиане речи).
-    public static func damage(clean: [Float], output: [Float], delay: Int = 960) -> Damage {
+    public static func damage(clean: [Float], output: [Float], delay: Int? = nil) -> Damage {
+        let delay = delay ?? bestDelay(clean: clean, output: output)
         let speech = speechFrames(clean)
         let count = clean.count / frame
         let cleanDB = (0 ..< count).map { 10 * log10f(max(rmsPower(clean[$0 * frame ..< ($0 + 1) * frame]), 1e-12)) }
@@ -138,6 +139,28 @@ public enum FarFieldSpeech {
         let pauses = (0 ..< count).filter { cleanDB[$0] < peak - 60 }.map { outDB[$0] }
         return Damage(cutFraction: Double(cut) / Double(max(speech.count, 1)), gaps: gaps, speechDB: outMedian,
                       pausesDB: median(pauses) - outMedian)
+    }
+
+    /// Задержка обработки (0…100 мс, шаг 1 мс), при которой огибающие чистой речи и выхода совпадают лучше всего.
+    static func bestDelay(clean: [Float], output: [Float]) -> Int {
+        let count = min(clean.count, output.count) / frame
+        func envelope(_ samples: [Float], from offset: Int) -> [Float] {
+            (0 ..< count - 12).map { index in
+                let start = min(index * frame + offset, samples.count - frame)
+                return sqrtf(rmsPower(samples[start ..< start + frame]))
+            }
+        }
+        let reference = envelope(clean, from: 0)
+        var best = (delay: 0, score: -Float.infinity)
+        for delay in stride(from: 0, through: 4800, by: 48) {
+            let shifted = envelope(output, from: delay)
+            let score = zip(reference, shifted).reduce(Float(0)) { $0 + $1.0 * $1.1 }
+                / max(sqrtf(shifted.reduce(0) { $0 + $1 * $1 }), 1e-12)
+            if score > best.score {
+                best = (delay, score)
+            }
+        }
+        return best.delay
     }
 
     /// Кадры (по 10 мс), где в чистой речи есть звук: не тише пика на 30 dB.

@@ -97,8 +97,8 @@ private extension AudioView {
                     Slider(value: $viewModel.beamWidth, in: 0 ... 1)
                 }
             }
-            DirectionIndicatorView(soundDegrees: viewModel.soundDegrees, beamDegrees: viewModel.beamDegrees,
-                                   beamWidth: viewModel.beamWidth)
+            DirectionIndicatorView(soundDegrees: viewModel.soundDegrees, soundOpacity: viewModel.soundOpacity,
+                                   beamDegrees: viewModel.beamDegrees, beamWidth: viewModel.beamWidth)
             Text(viewModel.directionText)
                 .font(.caption)
                 .foregroundStyle(.secondary)

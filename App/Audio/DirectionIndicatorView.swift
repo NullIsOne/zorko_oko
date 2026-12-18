@@ -3,6 +3,8 @@ import SwiftUI
 /// Полукруг «вид сверху на Kinect»: точка — откуда звук, сектор — куда смотрит луч. 0° — прямо вверх.
 struct DirectionIndicatorView: View {
     let soundDegrees: Double?
+    /// Видимость точки звука 0…1 (в паузе плавно гаснет).
+    var soundOpacity: Double = 1
     let beamDegrees: Double?
     /// Сектор луча шире, когда луч шире (0…1).
     let beamWidth: Double
@@ -28,7 +30,7 @@ struct DirectionIndicatorView: View {
                 let angle = (soundDegrees - 90) * .pi / 180
                 let point = CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
                 context.fill(Path(ellipseIn: CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10)),
-                             with: .color(.orange))
+                             with: .color(.orange.opacity(soundOpacity)))
             }
             context.fill(Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6)), with: .color(.primary))
         }

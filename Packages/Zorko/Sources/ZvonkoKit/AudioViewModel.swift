@@ -290,6 +290,8 @@ public final class AudioViewModel {
 
     /// Откуда звук, °; nil — нет массива или оценки.
     public var soundDegrees: Double? { isMicArray ? audio.controller.direction?.degrees : nil }
+    /// Видимость точки направления: 1 во время речи, в паузе держится и плавно гаснет.
+    public var soundOpacity: Double { audio.controller.direction?.confidence ?? 0 }
     public var beamDegrees: Double? { isMicArray ? audio.controller.beam : nil }
 
     /// «Звук 20° вправо · луч 15° вправо».

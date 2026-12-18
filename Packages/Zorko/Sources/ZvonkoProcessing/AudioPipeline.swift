@@ -11,12 +11,18 @@ public struct AudioLevels: Sendable, Equatable {
     public var direction: SoundDirection?
     /// Куда сейчас смотрит луч, °; nil — луча нет.
     public var beam: Double?
+    /// Громкость для эффектов картинки (приватность в такт речи): выход после чистки и направленного шлюза,
+    /// до смены голоса; «говорит» и пики — только на речи по VAD RNNoise и при открытом шлюзе, чтобы телевизор
+    /// или музыка за стеной не анимировали картинку.
+    public var speech: AudioLevel
 
-    public init(input: AudioLevel, output: AudioLevel, direction: SoundDirection? = nil, beam: Double? = nil) {
+    public init(input: AudioLevel, output: AudioLevel, direction: SoundDirection? = nil, beam: Double? = nil,
+                speech: AudioLevel? = nil) {
         self.input = input
         self.output = output
         self.direction = direction
         self.beam = beam
+        self.speech = speech ?? output
     }
 
     public static let silence = AudioLevels(input: .silence, output: .silence)
@@ -44,6 +50,15 @@ public final class AudioPipeline: @unchecked Sendable {
     private let normalizer = LevelNormalizer()
     private let highPass = HighPassFilter()
     private let humNotch = HumNotch()
+    /// VAD, когда шумоподавление выключено: тот же RNNoise, но его выход не используется.
+    private var vadOnly: NoiseSuppressor?
+    /// Сколько ещё считать речь после последнего кадра с VAD ≥ 0,5 (паузы внутри слов), с.
+    private var speechHold: TimeInterval = 0
+    /// Удержание «речи» между кадрами VAD.
+    public static let speechHoldTime: TimeInterval = 0.15
+    /// Порог VAD для картинки строже, чем для подмеса: на музыке RNNoise иногда даёт 0,5–0,8, на речи — 0,9+
+    /// (замер: музыка ≥0,8 — 0 % кадров, речь — 86 %).
+    public static let speechProbability: Float = 0.8
     /// Источник — массив микрофонов Kinect: профиль «дальний микрофон».
     private var lockedFarField = false
     private let voice = VoiceChanger()
@@ -54,7 +69,22 @@ public final class AudioPipeline: @unchecked Sendable {
     private var lockedOutputLevel = AudioLevel.silence
     private var estimator: DirectionEstimator?
     private var beamformer: Beamformer?
+    private var postFilter: SpatialPostFilter?
+    private var directionGate: DirectionalGate?
+    /// Направленный шлюз работает на луче уже этой ширины.
+    public static let gateMaxWidth = 0.5
+    /// Предпросмотр шлюза, с. Решения принимаются по входу, а выход отстаёт на обработку: с шумоподавлением
+    /// (RNNoise, ~20 мс) этого хватает — на записи владельца 16 и 32 мс начала слов не улучшили. Без него
+    /// задержка всего ~17 мс, и шлюз срезал бы первые 10–20 мс слова — тогда выход задерживается на 16 мс.
+    public static func gateLookahead(noiseSuppression: Bool) -> TimeInterval {
+        noiseSuppression ? 0 : 0.016
+    }
+    /// Ширина луча, с которой постфильтр выключается (широкий луч — без него).
+    public static let postFilterMaxWidth = 0.95
     private var lastDirection: SoundDirection?
+    private var directionTracker = DirectionTracker()
+    /// Свежая сырая оценка направления этого куска (для шлюза).
+    private var lastEstimate: SoundDirection?
     private var lockedHeadDirection: (any HeadDirectionProvider)?
 
     /// Луч на звук поворачивается только по уверенной оценке во время речи.
@@ -165,9 +195,13 @@ public final class AudioPipeline: @unchecked Sendable {
             let (mixed, beam) = combine(chunk, speaking: input.isSpeaking)
             var samples = resample(mixed, rate: chunk.sampleRate)
             samples = clean(samples)
+            if let directionGate {
+                samples = directionGate.process(samples)
+            }
             let output = outputMeter.process(AudioChunk(samples: samples, channelCount: 1,
                                                         sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
             lockedOutputLevel = output
+            let speech = speechLevel(output, samples: samples, duration: chunk.duration)
             voice.isEnabled = lockedSettings.voiceEnabled
             voice.parameters = lockedSettings.voice
             samples = voice.process(samples)
@@ -178,7 +212,7 @@ public final class AudioPipeline: @unchecked Sendable {
                 lockedSink?.write(buffer)
                 lockedRecorder?.append(buffer)
             }
-            return AudioLevels(input: input, output: output, direction: lastDirection, beam: beam)
+            return AudioLevels(input: input, output: output, direction: lastDirection, beam: beam, speech: speech)
         }
     }
 
@@ -192,12 +226,18 @@ public final class AudioPipeline: @unchecked Sendable {
             echo?.reset()
             estimator = nil
             beamformer = nil
+            postFilter = nil
+            directionGate = nil
+            directionTracker.reset()
             lastDirection = nil
+            lastEstimate = nil
             autoGain.reset()
             gate.reset()
             normalizer.reset()
             highPass.reset()
             humNotch.reset()
+            vadOnly = nil
+            speechHold = 0
             voice.reset()
             lockedOutputLevel = .silence
         }
@@ -214,19 +254,31 @@ private extension AudioPipeline {
             return (AudioMix.mono(chunk), nil)
         }
         let mode = lockedSettings.beamMode
-        if lockedShowsDirection || mode == .followSound {
+        let gateActive = mode != .off && lockedSettings.beamWidth < Self.gateMaxWidth
+        if lockedShowsDirection || mode == .followSound || gateActive {
             if estimator?.sampleRate != chunk.sampleRate {
                 estimator = DirectionEstimator(geometry: geometry, sampleRate: chunk.sampleRate)
             }
-            if let direction = estimator?.process(chunk) {
-                lastDirection = direction
+            let estimate = estimator?.process(chunk)
+            lastEstimate = estimate
+            // Направление для окна и луча «на звук» — только когда его показывают или ведут по нему луч;
+            // шлюзу узкого луча хватает сырой оценки.
+            if lockedShowsDirection || mode == .followSound {
+                lastDirection = directionTracker.update(estimate, speaking: speaking, duration: chunk.duration)
+            } else {
+                directionTracker.reset()
+                lastDirection = nil
             }
         } else {
             estimator = nil
+            directionTracker.reset()
             lastDirection = nil
+            lastEstimate = nil
         }
         guard mode != .off else {
             beamformer = nil
+            postFilter = nil
+            directionGate = nil
             return (AudioMix.mono(chunk), nil)
         }
         let beamformer = (self.beamformer?.sampleRate == chunk.sampleRate ? self.beamformer : nil)
@@ -237,7 +289,23 @@ private extension AudioPipeline {
             let k = 1 - exp(-chunk.duration / Self.steeringTime)
             beamformer.steer(to: beamformer.steering + (target - beamformer.steering) * k)
         }
-        return (beamformer.process(chunk), beamformer.steering)
+        let beamed = beamformer.process(chunk)
+        let width = min(max(lockedSettings.beamWidth, 0), 1)
+        guard width < Self.postFilterMaxWidth else {
+            postFilter = nil
+            updateGate(width: width, steering: beamformer.steering, speaking: speaking)
+            return (beamed, beamformer.steering)
+        }
+        // Постфильтр по согласованности фаз: delay-and-sum на 22,6 см сбоку глушит слабо (около 1 dB на речи
+        // с 60°), с ним — 18 dB на узком луче. Уже луч — меньше допустимый разброс задержек.
+        let post = (postFilter?.sampleRate == chunk.sampleRate ? postFilter : nil)
+            ?? SpatialPostFilter(geometry: geometry, sampleRate: chunk.sampleRate)
+        postFilter = post
+        post.steering = beamformer.steering
+        post.spread = Float(1.5 + 2.5 * width)
+        post.beamDelay = Int((beamformer.latency * chunk.sampleRate).rounded())
+        updateGate(width: width, steering: beamformer.steering, speaking: speaking)
+        return (post.process(chunk, beam: beamed), beamformer.steering)
     }
 
     /// Под `lock`: строка следа обработки для записи разбора.
@@ -248,6 +316,43 @@ private extension AudioPipeline {
             agcGainDB: lockedSettings.autoGain ? autoGain.gainDB : 0, agcNoiseFloorDB: autoGain.noiseFloorDB,
             voiceProbability: lockedSettings.noiseSuppression ? suppressor?.voiceProbability : nil
         )
+    }
+
+    /// Под `lock`: громкость для картинки — выход, но «говорит» и пики только на речи по VAD RNNoise (≥ 0,8, с удержанием
+    /// `speechHoldTime`) и при открытом направленном шлюзе. Без шумоподавления VAD даёт отдельный RNNoise.
+    func speechLevel(_ output: AudioLevel, samples: [Float], duration: TimeInterval) -> AudioLevel {
+        let probability: Float
+        if lockedSettings.noiseSuppression, let suppressor {
+            vadOnly = nil
+            probability = suppressor.voiceProbability
+        } else {
+            let vad = vadOnly ?? NoiseSuppressor()
+            vadOnly = vad
+            _ = vad.process(samples)
+            probability = vad.voiceProbability
+        }
+        speechHold = probability >= Self.speechProbability ? Self.speechHoldTime : max(0, speechHold - duration)
+        let voiced = speechHold > 0 && (directionGate?.isOpen ?? true)
+        guard !voiced else {
+            return output
+        }
+        var level = output
+        level.isSpeaking = false
+        level.peakDB = level.envelopeDB
+        return level
+    }
+
+    /// Под `lock`: шлюз узкого луча — создать, обновить по свежей оценке направления или убрать на широком луче.
+    func updateGate(width: Double, steering: Double, speaking: Bool) {
+        guard width < Self.gateMaxWidth else {
+            directionGate = nil
+            return
+        }
+        let lookahead = Self.gateLookahead(noiseSuppression: lockedSettings.noiseSuppression)
+        let gate = directionGate.flatMap { $0.lookahead == lookahead ? $0 : nil } ?? DirectionalGate(lookahead: lookahead)
+        directionGate = gate
+        gate.tolerance = 15 + 25 * width
+        gate.update(lastEstimate, target: steering, speaking: speaking)
     }
 
     /// Под `lock`: куда вести луч; nil — оставить, где есть.
