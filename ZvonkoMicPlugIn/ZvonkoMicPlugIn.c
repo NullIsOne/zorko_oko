@@ -12,6 +12,7 @@
 
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <mach/mach_time.h>
+#include <math.h>
 #include <os/lock.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -47,7 +48,15 @@ enum {
     kObjectMicStream = 3,
     kObjectFeed = 4,
     kObjectFeedStream = 5,
+    /// Регулятор громкости и mute входа «Zvonko Microphone»: без них Zoom держит ползунок «Input volume» серым.
+    kObjectMicVolume = 6,
+    kObjectMicMute = 7,
 };
+
+/// Громкость входа: шкала Zoom и «Звука» в Системных настройках — скаляр 0…1, в dB — от −60 до 0.
+/// Кривая: усиление = скаляр², то есть dB = 40·log10(скаляр). Скаляр 1 — 0 dB, сигнал без изменений.
+static const Float32 kVolumeMinDB = -60.0f;
+static const Float32 kVolumeMaxDB = 0.0f;
 
 static const Float64 kSampleRate = 48000.0;
 static const UInt32 kChannels = 2;
@@ -68,6 +77,10 @@ static atomic_uint gRefCount = 1;
 static os_unfair_lock gStateLock = OS_UNFAIR_LOCK_INIT;
 static UInt32 gIOCount[2] = { 0, 0 }; // [0] — микрофон, [1] — Feed
 static Boolean gStreamActive[2] = { true, true };
+
+/// Громкость (скаляр 0…1) и mute входа; читаются на потоке звука, поэтому атомарные.
+static _Atomic Float32 gVolumeScalar = 1.0f;
+static _Atomic UInt32 gMute = 0;
 
 /// Общие часы обоих устройств: момент нулевого сэмпла и тики хоста на кадр.
 static _Atomic UInt64 gAnchorHostTime = 0;
@@ -306,6 +319,33 @@ static Boolean IsDevice(AudioObjectID objectID) {
     return objectID == kObjectMic || objectID == kObjectFeed;
 }
 
+static Boolean IsControl(AudioObjectID objectID) {
+    return objectID == kObjectMicVolume || objectID == kObjectMicMute;
+}
+
+static Float32 ClampScalar(Float32 scalar) {
+    return scalar < 0 ? 0 : (scalar > 1 ? 1 : scalar);
+}
+
+static Float32 ScalarToDecibels(Float32 scalar) {
+    scalar = ClampScalar(scalar);
+    if (scalar <= 0) {
+        return kVolumeMinDB;
+    }
+    Float32 db = 40.0f * log10f(scalar);
+    return db < kVolumeMinDB ? kVolumeMinDB : db;
+}
+
+static Float32 DecibelsToScalar(Float32 db) {
+    if (db <= kVolumeMinDB) {
+        return 0;
+    }
+    if (db >= kVolumeMaxDB) {
+        return 1;
+    }
+    return powf(10.0f, db / 40.0f);
+}
+
 static Boolean IsStream(AudioObjectID objectID) {
     return objectID == kObjectMicStream || objectID == kObjectFeedStream;
 }
@@ -383,11 +423,18 @@ static OSStatus DeviceProperty(AudioObjectID deviceID, const AudioObjectProperty
         ZVONKO_VALUE(CFStringRef, isMic ? CFSTR(ZVONKO_DEVICE_UID) : CFSTR(ZVONKO_FEED_UID));
     case kAudioDevicePropertyModelUID:
         ZVONKO_VALUE(CFStringRef, CFSTR(ZVONKO_MODEL_UID));
-    case kAudioObjectPropertyOwnedObjects:
+    case kAudioObjectPropertyOwnedObjects: {
+        // Микрофону принадлежат поток и регуляторы входа, Feed — только поток.
+        const AudioObjectID owned[] = { stream, kObjectMicVolume, kObjectMicMute };
+        UInt32 count = scopeHasStream ? (isMic ? 3 : 1) : 0;
+        return CopyObjectList(owned, count, inDataSize, outDataSize, outData);
+    }
     case kAudioDevicePropertyStreams:
         return CopyObjectList(&stream, scopeHasStream ? 1 : 0, inDataSize, outDataSize, outData);
-    case kAudioObjectPropertyControlList:
-        return CopyObjectList(NULL, 0, inDataSize, outDataSize, outData);
+    case kAudioObjectPropertyControlList: {
+        const AudioObjectID controls[] = { kObjectMicVolume, kObjectMicMute };
+        return CopyObjectList(controls, isMic ? 2 : 0, inDataSize, outDataSize, outData);
+    }
     case kAudioDevicePropertyTransportType:
         ZVONKO_VALUE(UInt32, kAudioDeviceTransportTypeVirtual);
     case kAudioDevicePropertyRelatedDevices:
@@ -500,6 +547,52 @@ static OSStatus StreamProperty(AudioObjectID streamID, const AudioObjectProperty
     }
 }
 
+// MARK: - Свойства: регуляторы входа
+
+static OSStatus ControlProperty(AudioObjectID controlID, const AudioObjectPropertyAddress* inAddress, UInt32 inDataSize,
+                                UInt32* outDataSize, void* outData) {
+    const Boolean isVolume = controlID == kObjectMicVolume;
+    switch (inAddress->mSelector) {
+    case kAudioObjectPropertyBaseClass:
+        ZVONKO_VALUE(AudioClassID, isVolume ? kAudioLevelControlClassID : kAudioBooleanControlClassID);
+    case kAudioObjectPropertyClass:
+        ZVONKO_VALUE(AudioClassID, isVolume ? kAudioVolumeControlClassID : kAudioMuteControlClassID);
+    case kAudioObjectPropertyOwner:
+        ZVONKO_VALUE(AudioObjectID, kObjectMic);
+    case kAudioObjectPropertyOwnedObjects:
+        return CopyObjectList(NULL, 0, inDataSize, outDataSize, outData);
+    case kAudioControlPropertyScope:
+        ZVONKO_VALUE(AudioObjectPropertyScope, kAudioObjectPropertyScopeInput);
+    case kAudioControlPropertyElement:
+        ZVONKO_VALUE(AudioObjectPropertyElement, kAudioObjectPropertyElementMain);
+    default:
+        break;
+    }
+    if (isVolume) {
+        switch (inAddress->mSelector) {
+        case kAudioLevelControlPropertyScalarValue:
+            ZVONKO_VALUE(Float32, atomic_load(&gVolumeScalar));
+        case kAudioLevelControlPropertyDecibelValue:
+            ZVONKO_VALUE(Float32, ScalarToDecibels(atomic_load(&gVolumeScalar)));
+        case kAudioLevelControlPropertyDecibelRange: {
+            AudioValueRange range = { kVolumeMinDB, kVolumeMaxDB };
+            ZVONKO_VALUE(AudioValueRange, range);
+        }
+        case kAudioLevelControlPropertyConvertScalarToDecibels:
+            // Значение на входе лежит в том же буфере, что и ответ.
+            ZVONKO_VALUE(Float32, ScalarToDecibels(*(Float32*)outData));
+        case kAudioLevelControlPropertyConvertDecibelsToScalar:
+            ZVONKO_VALUE(Float32, DecibelsToScalar(*(Float32*)outData));
+        default:
+            return kAudioHardwareUnknownPropertyError;
+        }
+    }
+    if (inAddress->mSelector == kAudioBooleanControlPropertyValue) {
+        ZVONKO_VALUE(UInt32, atomic_load(&gMute) ? 1 : 0);
+    }
+    return kAudioHardwareUnknownPropertyError;
+}
+
 static OSStatus GetProperty(AudioObjectID inObjectID, const AudioObjectPropertyAddress* inAddress,
                             UInt32 inQualifierDataSize, const void* inQualifierData, UInt32 inDataSize,
                             UInt32* outDataSize, void* outData) {
@@ -514,6 +607,9 @@ static OSStatus GetProperty(AudioObjectID inObjectID, const AudioObjectPropertyA
     }
     if (IsStream(inObjectID)) {
         return StreamProperty(inObjectID, inAddress, inDataSize, outDataSize, outData);
+    }
+    if (IsControl(inObjectID)) {
+        return ControlProperty(inObjectID, inAddress, inDataSize, outDataSize, outData);
     }
     return kAudioHardwareBadObjectError;
 }
@@ -548,6 +644,13 @@ static OSStatus ZvonkoIsPropertySettable(AudioServerPlugInDriverRef inDriver, Au
     case kAudioStreamPropertyVirtualFormat:
     case kAudioStreamPropertyPhysicalFormat:
         *outIsSettable = IsStream(inObjectID);
+        break;
+    case kAudioLevelControlPropertyScalarValue:
+    case kAudioLevelControlPropertyDecibelValue:
+        *outIsSettable = inObjectID == kObjectMicVolume;
+        break;
+    case kAudioBooleanControlPropertyValue:
+        *outIsSettable = inObjectID == kObjectMicMute;
         break;
     default:
         *outIsSettable = false;
@@ -619,6 +722,37 @@ static OSStatus ZvonkoSetPropertyData(AudioServerPlugInDriverRef inDriver, Audio
         default:
             break;
         }
+    }
+    if (inObjectID == kObjectMicVolume && (inAddress->mSelector == kAudioLevelControlPropertyScalarValue
+                                           || inAddress->mSelector == kAudioLevelControlPropertyDecibelValue)) {
+        if (inDataSize < sizeof(Float32)) {
+            return kAudioHardwareBadPropertySizeError;
+        }
+        Float32 value = *(const Float32*)inData;
+        Float32 scalar = inAddress->mSelector == kAudioLevelControlPropertyScalarValue ? ClampScalar(value)
+                                                                                       : DecibelsToScalar(value);
+        atomic_store(&gVolumeScalar, scalar);
+        AudioObjectPropertyAddress changed[2] = {
+            { kAudioLevelControlPropertyScalarValue, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+            { kAudioLevelControlPropertyDecibelValue, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain },
+        };
+        if (gHost != NULL) {
+            gHost->PropertiesChanged(gHost, kObjectMicVolume, 2, changed);
+        }
+        return kAudioHardwareNoError;
+    }
+    if (inObjectID == kObjectMicMute && inAddress->mSelector == kAudioBooleanControlPropertyValue) {
+        if (inDataSize < sizeof(UInt32)) {
+            return kAudioHardwareBadPropertySizeError;
+        }
+        atomic_store(&gMute, *(const UInt32*)inData != 0 ? 1u : 0u);
+        AudioObjectPropertyAddress changed = {
+            kAudioBooleanControlPropertyValue, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+        };
+        if (gHost != NULL) {
+            gHost->PropertiesChanged(gHost, kObjectMicMute, 1, &changed);
+        }
+        return kAudioHardwareNoError;
     }
     return kAudioHardwareUnknownPropertyError;
 }
@@ -752,6 +886,23 @@ static void FeedWrite(Float64 sampleTime, const Float32* buffer, UInt32 frames) 
     os_unfair_lock_unlock(&gRingLock);
 }
 
+/// Громкость и mute входа, которые выставил звонок (Zoom «Input volume») или Системные настройки.
+static void ApplyInputVolume(Float32* buffer, UInt32 frames) {
+    const Float32 scalar = atomic_load(&gVolumeScalar);
+    const size_t count = (size_t)frames * kChannels;
+    if (atomic_load(&gMute) || scalar <= 0) {
+        memset(buffer, 0, count * sizeof(Float32));
+        return;
+    }
+    if (scalar >= 1) {
+        return;
+    }
+    const Float32 gain = scalar * scalar;
+    for (size_t index = 0; index < count; index++) {
+        buffer[index] *= gain;
+    }
+}
+
 /// Микрофон: кадры с времени `sampleTime`. Чего приложение не записало (ещё не дошло или слишком старое) —
 /// тишина.
 static void MicRead(Float64 sampleTime, Float32* buffer, UInt32 frames) {
@@ -771,6 +922,7 @@ static void MicRead(Float64 sampleTime, Float32* buffer, UInt32 frames) {
         }
     }
     os_unfair_lock_unlock(&gRingLock);
+    ApplyInputVolume(buffer, frames);
 }
 
 static OSStatus ZvonkoDoIOOperation(AudioServerPlugInDriverRef inDriver, AudioObjectID inDeviceObjectID,
