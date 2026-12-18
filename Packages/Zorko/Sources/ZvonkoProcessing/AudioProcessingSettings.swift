@@ -13,6 +13,10 @@ public struct AudioProcessingSettings: Codable, Equatable, Sendable {
     public var autoGain = true
     /// Куда автоусиление ведёт речь, dBFS (RMS).
     public var targetLevelDB = -20.0
+    /// Луч массива микрофонов (Kinect): прямо, на звук, за мной или выключен.
+    public var beamMode = BeamMode.straight
+    /// Ширина луча 0…1: 0 — узкий, 1 — как без луча.
+    public var beamWidth = 0.0
     /// Шумовой порог: тише порога — тишина.
     public var noiseGate = false
     public var gateThresholdDB = -50.0
@@ -23,6 +27,7 @@ public struct AudioProcessingSettings: Codable, Equatable, Sendable {
     public static var off: AudioProcessingSettings {
         var settings = AudioProcessingSettings()
         settings.echoCancellation = false
+        settings.beamMode = .off
         settings.noiseSuppression = false
         settings.autoGain = false
         settings.noiseGate = false
@@ -41,6 +46,8 @@ public struct AudioProcessingSettings: Codable, Equatable, Sendable {
             ?? defaults.suppressionStrength
         autoGain = try container.decodeIfPresent(Bool.self, forKey: .autoGain) ?? defaults.autoGain
         targetLevelDB = try container.decodeIfPresent(Double.self, forKey: .targetLevelDB) ?? defaults.targetLevelDB
+        beamMode = try container.decodeIfPresent(BeamMode.self, forKey: .beamMode) ?? defaults.beamMode
+        beamWidth = try container.decodeIfPresent(Double.self, forKey: .beamWidth) ?? defaults.beamWidth
         noiseGate = try container.decodeIfPresent(Bool.self, forKey: .noiseGate) ?? defaults.noiseGate
         gateThresholdDB = try container.decodeIfPresent(Double.self, forKey: .gateThresholdDB) ?? defaults.gateThresholdDB
     }

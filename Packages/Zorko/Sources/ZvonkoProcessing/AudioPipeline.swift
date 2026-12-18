@@ -7,18 +7,25 @@ import ZorkoCore
 public struct AudioLevels: Sendable, Equatable {
     public var input: AudioLevel
     public var output: AudioLevel
+    /// Откуда звук (только у массива микрофонов, Kinect).
+    public var direction: SoundDirection?
+    /// Куда сейчас смотрит луч, °; nil — луча нет.
+    public var beam: Double?
 
-    public init(input: AudioLevel, output: AudioLevel) {
+    public init(input: AudioLevel, output: AudioLevel, direction: SoundDirection? = nil, beam: Double? = nil) {
         self.input = input
         self.output = output
+        self.direction = direction
+        self.beam = beam
     }
 
     public static let silence = AudioLevels(input: .silence, output: .silence)
 }
 
-/// Звуковой конвейер: кусок от источника → громкость → моно → 48 кГц → эхоподавление (если есть опора)
+/// Звуковой конвейер: кусок от источника → громкость → моно (у Kinect — луч по 4 микрофонам и направление
+/// GCC-PHAT) → 48 кГц → эхоподавление (если есть опора)
 /// → шумоподавление RNNoise → автоусиление с ограничителем → шумовой порог → громкость после обработки → вывод
-/// (`AudioSink`). Дальше (шаги 6–8 этапа 0.3) сюда встают луч и смена голоса.
+/// (`AudioSink`). Дальше (шаг 8 этапа 0.3) сюда встаёт смена голоса.
 ///
 /// Вызывается на рабочем потоке источника (не на потоке реального времени). Замок держится только на время
 /// обработки куска, на главный поток ничего не ждёт. Каждая обработка работает, только когда включена.
@@ -36,6 +43,15 @@ public final class AudioPipeline: @unchecked Sendable {
     private var lockedSink: (any AudioSink)?
     private var lockedSettings: AudioProcessingSettings
     private var lockedOutputLevel = AudioLevel.silence
+    private var estimator: DirectionEstimator?
+    private var beamformer: Beamformer?
+    private var lastDirection: SoundDirection?
+    private var lockedHeadDirection: (any HeadDirectionProvider)?
+
+    /// Луч на звук поворачивается только по уверенной оценке во время речи.
+    public static let directionConfidence = 0.25
+    /// Как быстро луч догоняет цель, с.
+    public static let steeringTime: TimeInterval = 0.3
 
     public init(settings: AudioProcessingSettings = AudioProcessingSettings()) {
         lockedSettings = settings
@@ -92,6 +108,12 @@ public final class AudioPipeline: @unchecked Sendable {
         lock.withLock { lockedSettings.echoCancellation && hasFreshReference }
     }
 
+    /// Положение головы для луча «за мной» (задаёт приложение с картинкой).
+    public var headDirection: (any HeadDirectionProvider)? {
+        get { lock.withLock { lockedHeadDirection } }
+        set { lock.withLock { lockedHeadDirection = newValue } }
+    }
+
     /// Громкость после обработки (последний кусок).
     public var outputLevel: AudioLevel { lock.withLock { lockedOutputLevel } }
 
@@ -106,7 +128,8 @@ public final class AudioPipeline: @unchecked Sendable {
     public func processLevels(_ chunk: AudioChunk) -> AudioLevels {
         lock.withLock {
             let input = meter.process(chunk)
-            var samples = resample(AudioMix.mono(chunk), rate: chunk.sampleRate)
+            let (mixed, beam) = combine(chunk, speaking: input.isSpeaking)
+            var samples = resample(mixed, rate: chunk.sampleRate)
             samples = clean(samples)
             let output = outputMeter.process(AudioChunk(samples: samples, channelCount: 1,
                                                         sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
@@ -114,7 +137,7 @@ public final class AudioPipeline: @unchecked Sendable {
             if let sink = lockedSink {
                 samples.withUnsafeBufferPointer { sink.write($0) }
             }
-            return AudioLevels(input: input, output: output)
+            return AudioLevels(input: input, output: output, direction: lastDirection, beam: beam)
         }
     }
 
@@ -126,6 +149,9 @@ public final class AudioPipeline: @unchecked Sendable {
             resampler = nil
             suppressor = nil
             echo?.reset()
+            estimator = nil
+            beamformer = nil
+            lastDirection = nil
             autoGain.reset()
             gate.reset()
             lockedOutputLevel = .silence
@@ -136,6 +162,49 @@ public final class AudioPipeline: @unchecked Sendable {
 // MARK: - Private
 
 private extension AudioPipeline {
+    /// Под `lock`: каналы → моно. Массив Kinect (4 канала) — направление звука и луч; остальное — среднее.
+    func combine(_ chunk: AudioChunk, speaking: Bool) -> ([Float], Double?) {
+        let geometry = MicArrayGeometry.kinect
+        guard chunk.channelCount == geometry.positions.count else {
+            return (AudioMix.mono(chunk), nil)
+        }
+        if estimator?.sampleRate != chunk.sampleRate {
+            estimator = DirectionEstimator(geometry: geometry, sampleRate: chunk.sampleRate)
+        }
+        if let direction = estimator?.process(chunk) {
+            lastDirection = direction
+        }
+        let mode = lockedSettings.beamMode
+        guard mode != .off else {
+            beamformer = nil
+            return (AudioMix.mono(chunk), nil)
+        }
+        let beamformer = (self.beamformer?.sampleRate == chunk.sampleRate ? self.beamformer : nil)
+            ?? Beamformer(geometry: geometry, sampleRate: chunk.sampleRate)
+        self.beamformer = beamformer
+        beamformer.width = Float(min(max(lockedSettings.beamWidth, 0), 1))
+        if let target = beamTarget(mode: mode, current: beamformer.steering, speaking: speaking) {
+            let k = 1 - exp(-chunk.duration / Self.steeringTime)
+            beamformer.steer(to: beamformer.steering + (target - beamformer.steering) * k)
+        }
+        return (beamformer.process(chunk), beamformer.steering)
+    }
+
+    /// Под `lock`: куда вести луч; nil — оставить, где есть.
+    func beamTarget(mode: BeamMode, current _: Double, speaking: Bool) -> Double? {
+        switch mode {
+        case .off, .straight:
+            return 0
+        case .followSound:
+            guard speaking, let direction = lastDirection, direction.confidence >= Self.directionConfidence else {
+                return nil
+            }
+            return direction.degrees
+        case .followMe:
+            return lockedHeadDirection?.headDegrees
+        }
+    }
+
     /// Под `lock`.
     var hasFreshReference: Bool {
         ProcessInfo.processInfo.systemUptime - lastReferenceAt < Self.referenceTimeout
