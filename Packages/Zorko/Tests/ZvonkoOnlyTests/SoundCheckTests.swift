@@ -83,6 +83,48 @@ final class FakeSoundCheckPlayer: SoundCheckPlaying, @unchecked Sendable {
         #expect(check.isBusy)
     }
 
+    /// Проверка для разбора: дольше, без проигрывания, сохраняет сырой вход Kinect (4 канала 16 кГц), то, что ушло
+    /// в звонок, и след обработки.
+    @Test func analysisSavesRawCallAndTrace() async throws {
+        let pipeline = AudioPipeline(settings: AudioProcessingSettings())
+        let player = FakeSoundCheckPlayer()
+        let check = SoundCheck(pipeline: pipeline, player: player)
+        check.start(forAnalysis: true)
+        #expect(check.maxDuration == SoundCheck.analysisDuration)
+        for index in 0 ..< 100 { // 1 с кусками по 10 мс
+            pipeline.process(SyntheticAudio.sine(amplitude: 0.01, duration: 0.01, sampleRate: 16000, channels: 4,
+                                                 startFrame: index * 160))
+        }
+        check.stop()
+        #expect(check.state == .finished)
+        #expect(player.played.isEmpty)
+        #expect(check.canSaveForAnalysis)
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let folder = try check.saveForAnalysis(in: directory)
+        let raw = try Data(contentsOf: folder.appendingPathComponent("raw-input.wav"))
+        #expect(String(decoding: raw.prefix(4), as: UTF8.self) == "RIFF")
+        let rawBytes: Int = 44 + 16000 * 4 * 4
+        #expect(raw.count == rawBytes)
+        let call = try Data(contentsOf: folder.appendingPathComponent("call.wav"))
+        let callMinimum: Int = 44 + 40000 * 4
+        #expect(call.count > callMinimum)
+        let trace = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("trace.json")))
+            as? [String: Any]
+        #expect((trace?["rawChannels"] as? Int) == 4)
+        let entries = try #require(trace?["trace"] as? [[String: Any]])
+        #expect(entries.count == 100)
+        let last = try #require(entries.last)
+        #expect(last["farField"] as? Bool == true)
+        #expect(last["voiceProbability"] != nil)
+
+        // Обычная проверка после неё — сохранять для разбора нечего.
+        check.start()
+        check.stop()
+        #expect(!check.canSaveForAnalysis)
+    }
+
     /// Звука не было — так и говорим, проигрывать нечего.
     @Test func noSound() {
         let player = FakeSoundCheckPlayer()

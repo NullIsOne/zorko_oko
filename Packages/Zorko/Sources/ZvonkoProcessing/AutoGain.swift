@@ -44,6 +44,9 @@ public final class AutoGain {
     /// Текущее усиление, dB.
     public private(set) var gainDB: Float = 0
     private var meter = AudioLevelMeter()
+
+    /// Оценка шумового пола, по которой подстраивается усиление (для разбора), dBFS.
+    public var noiseFloorDB: Float { meter.noiseFloorDB }
     /// Огибающая ограничителя (множитель ≤ 1).
     private var limiterGain: Float = 1
 

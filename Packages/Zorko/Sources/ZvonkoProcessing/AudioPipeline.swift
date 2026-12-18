@@ -171,6 +171,9 @@ public final class AudioPipeline: @unchecked Sendable {
             voice.isEnabled = lockedSettings.voiceEnabled
             voice.parameters = lockedSettings.voice
             samples = voice.process(samples)
+            if let recorder = lockedRecorder, recorder.isDebugging {
+                recorder.appendDebug(raw: chunk, trace: trace(input: input, output: output, recorder: recorder))
+            }
             samples.withUnsafeBufferPointer { buffer in
                 lockedSink?.write(buffer)
                 lockedRecorder?.append(buffer)
@@ -235,6 +238,16 @@ private extension AudioPipeline {
             beamformer.steer(to: beamformer.steering + (target - beamformer.steering) * k)
         }
         return (beamformer.process(chunk), beamformer.steering)
+    }
+
+    /// Под `lock`: строка следа обработки для записи разбора.
+    func trace(input: AudioLevel, output: AudioLevel, recorder: SoundCheckRecorder) -> SoundCheckRecorder.TraceEntry {
+        SoundCheckRecorder.TraceEntry(
+            time: recorder.duration, inputDB: input.envelopeDB, inputPeakDB: input.peakDB, outputDB: output.envelopeDB,
+            farField: lockedFarField, normalizerGainDB: lockedFarField && lockedSettings.noiseSuppression ? normalizer.gainDB : 0,
+            agcGainDB: lockedSettings.autoGain ? autoGain.gainDB : 0, agcNoiseFloorDB: autoGain.noiseFloorDB,
+            voiceProbability: lockedSettings.noiseSuppression ? suppressor?.voiceProbability : nil
+        )
     }
 
     /// Под `lock`: куда вести луч; nil — оставить, где есть.
