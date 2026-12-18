@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import SwiftUI
+import ZorkoApp
 import ZvonkoKit
 import ZvonkoOutput
 
@@ -46,7 +47,10 @@ struct OnboardingView: View {
         }
         .padding(24)
         .frame(width: 520)
-        .onReceive(refresh) { _ in model.permissions.refresh() }
+        .onReceive(refresh) { _ in
+            model.permissions.refresh()
+            Task { await model.container.obs.refresh() }
+        }
     }
 }
 
@@ -73,17 +77,17 @@ private extension OnboardingView {
                 action: extensionAction
             )
         } else {
+            let obs = model.container.obs
             PermissionRow(
                 title: "Виртуальная камера OBS",
                 reason: "Пока Zorko Oko выводит картинку через камеру OBS: в звонке выберите «OBS Virtual Camera». "
-                    + "Нужен установленный OBS Studio и одобренное расширение камеры OBS; сам OBS запускать не нужно.",
-                status: model.cameraConnected
-                    ? "Найдена, кадры уходят"
-                    : "Не найдена: установите OBS и одобрите его расширение камеры",
-                granted: model.cameraConnected,
-                actionTitle: "Открыть настройки",
-                action: { NSWorkspace.shared.open(ExtensionInstaller.settingsURL) }
+                    + "Один раз нужно поставить OBS Studio и включить его камеру; потом сам OBS запускать не нужно.",
+                status: obs.stepText,
+                granted: obs.step == .done,
+                actionTitle: obs.actionTitle ?? "",
+                action: { obs.performAction() }
             )
+            .disabled(obs.isBusy)
         }
     }
 

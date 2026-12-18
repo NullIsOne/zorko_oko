@@ -23,6 +23,8 @@ public final class AppContainer {
     public let output: OutputController
     public let effects: EffectsController
     public let audio: AudioContainer
+    /// Установка OBS и пошаговое включение OBS Virtual Camera (мост картинки).
+    public let obs: ObsInstaller
 
     private let pipeline: FramePipeline
 
@@ -34,14 +36,19 @@ public final class AppContainer {
                 listCameras: @escaping () -> [CameraInfo],
                 audio: AudioContainer,
                 analyzer: FrameAnalyzer? = FaceLandmarksAnalyzer(next: HeadTracker(next: PersonMaskAnalyzer())),
-                backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
+                backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
+                obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
         // Маска глубины считается на своей очереди: кадр её не ждёт.
         let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
         self.settings = settings
         self.permissions = permissions
         self.audio = audio
         self.pipeline = pipeline
-        self.output = OutputController(pipeline: pipeline, settings: settings)
+        let output = OutputController(pipeline: pipeline, settings: settings)
+        self.output = output
+        self.obs = ObsInstaller(readFacts: obsFacts ?? ObsInstaller.liveFacts(cameraFound: {
+            await MainActor.run { output.cameraConnected }
+        }))
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
         self.sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
                                      makeCamera: makeCamera, listCameras: listCameras)
