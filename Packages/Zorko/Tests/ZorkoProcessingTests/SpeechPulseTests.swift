@@ -11,6 +11,17 @@ import ZorkoTestSupport
         AudioLevel(envelopeDB: envelope, peakDB: peak ?? envelope + 3, isSpeaking: speaking)
     }
 
+    /// «Яркость» речи доходит до голограммы: шипящие — тон выше.
+    @Test func toneFollowsBrightness() {
+        var drive = SpeechDrive()
+        var bright = level(-20)
+        bright.brightness = 0.9
+        for step in 0 ..< 10 {
+            drive.update(bright, now: Double(step) * 0.03)
+        }
+        #expect(drive.current(now: 0.3).tone > 0.8)
+    }
+
     @Test func silenceGivesNoPulse() {
         var drive = SpeechDrive()
         drive.update(level(-20, speaking: false), now: 0)

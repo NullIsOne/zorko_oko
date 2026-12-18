@@ -55,8 +55,32 @@ public struct AudioLevelMeter: Sendable {
             noiseFloorDB = rmsDB
         }
         level.peakDB = peakDB
+        let brightness = Self.brightness(chunk)
+        level.brightness = Self.smooth(level.brightness, toward: brightness, dt: dt, tau: Self.brightnessTime)
         updateSpeech(dt: dt)
         return level
+    }
+
+    /// Сглаживание «яркости», с.
+    static let brightnessTime: TimeInterval = 0.08
+
+    /// «Яркость» куска по первому каналу: частота переходов через ноль 250…3500 Гц → 0…1.
+    public static func brightness(_ chunk: AudioChunk) -> Float {
+        let frames = chunk.frameCount
+        guard frames > 1 else {
+            return 0
+        }
+        var lastIndex: vDSP_Length = 0
+        var crossings: vDSP_Length = 0
+        chunk.samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else {
+                return
+            }
+            vDSP_nzcros(base, vDSP_Stride(chunk.channelCount), vDSP_Length(frames), &lastIndex, &crossings,
+                        vDSP_Length(frames))
+        }
+        let hertz = Float(crossings) / 2 / Float(chunk.duration)
+        return min(max((hertz - 250) / (3500 - 250), 0), 1)
     }
 
     public mutating func reset() {

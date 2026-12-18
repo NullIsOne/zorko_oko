@@ -354,11 +354,23 @@ private extension EffectProcessor {
         return outline.outputImage?.cropped(to: extent) ?? composed
     }
 
+    /// Центр точек (рта) в долях кадра; точек нет — nil.
+    static func center(of points: [CGPoint]) -> CGPoint? {
+        guard !points.isEmpty else {
+            return nil
+        }
+        let sum = points.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
+        return CGPoint(x: sum.x / CGFloat(points.count), y: sum.y / CGFloat(points.count))
+    }
+
     /// Голограмма вместо кадра: шейдер по глубине плюс свечение. Глубины ещё нет — чёрный кадр.
     func hologramImage(_ frame: VideoFrame, configuration: EffectsConfiguration, extent: CGRect) -> CIImage {
+        // Волны в такт речи идут от рта, если ориентиры лица есть («глаза и рот»), иначе от центра головы.
+        let mouth = frame.face.flatMap { Self.center(of: $0.lips) }
         let rendered = frame.depth.flatMap { depth in
             hologram?.render(depth: depth, farMillimeters: Float(configuration.settings.depthThreshold * 10),
-                             style: configuration.settings.hologramStyle)
+                             style: configuration.settings.hologramStyle, speech: configuration.activeSpeech,
+                             mouth: mouth)
         }
         var output = CIImage(color: .black).cropped(to: extent)
         if let rendered {

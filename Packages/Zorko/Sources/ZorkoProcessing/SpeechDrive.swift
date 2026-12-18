@@ -6,10 +6,13 @@ import ZorkoCore
 public struct SpeechPulse: Sendable, Equatable {
     public var pulse: Double
     public var flash: Double
+    /// «Яркость» речи 0…1 (шипящие — ближе к 1): голограмма делает волну короче и чаще.
+    public var tone: Double
 
-    public init(pulse: Double = 0, flash: Double = 0) {
+    public init(pulse: Double = 0, flash: Double = 0, tone: Double = 0) {
         self.pulse = pulse
         self.flash = flash
+        self.tone = tone
     }
 
     public static let silent = SpeechPulse()
@@ -29,6 +32,7 @@ public struct SpeechDrive: Sendable {
 
     private var pulse = 0.0
     private var flash = 0.0
+    private var tone = 0.0
     private var updatedAt: TimeInterval?
 
     public init() {}
@@ -43,6 +47,7 @@ public struct SpeechDrive: Sendable {
         let target = Double(min(max((level.envelopeDB - Self.quietDB) / range, 0), 1))
         // Рост сразу, спад — плавно (`decay`).
         pulse = max(pulse, target)
+        tone += (Double(level.brightness) - tone) * 0.5
         if level.peakDB > level.envelopeDB + Self.flashMarginDB {
             flash = 1
         }
@@ -51,7 +56,7 @@ public struct SpeechDrive: Sendable {
     /// Значения для кадра в момент `now`.
     public mutating func current(now: TimeInterval) -> SpeechPulse {
         decay(to: now)
-        return SpeechPulse(pulse: pulse, flash: flash)
+        return SpeechPulse(pulse: pulse, flash: flash, tone: tone)
     }
 
     mutating func decay(to now: TimeInterval) {

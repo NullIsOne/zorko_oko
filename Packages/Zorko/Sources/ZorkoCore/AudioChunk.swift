@@ -39,11 +39,15 @@ public struct AudioLevel: Sendable, Equatable {
     public var peakDB: Float
     /// Похоже на речь: огибающая держится выше порога (с гистерезисом).
     public var isSpeaking: Bool
+    /// «Яркость» звука 0…1: много высоких (шипящие, «с», «ш») — ближе к 1, гласные и гул — к 0.
+    /// По частоте переходов через ноль, сглажено. Для голограммы в такт речи.
+    public var brightness: Float
 
-    public init(envelopeDB: Float, peakDB: Float, isSpeaking: Bool) {
+    public init(envelopeDB: Float, peakDB: Float, isSpeaking: Bool, brightness: Float = 0) {
         self.envelopeDB = envelopeDB
         self.peakDB = peakDB
         self.isSpeaking = isSpeaking
+        self.brightness = brightness
     }
 
     /// Нижняя граница индикатора: тише −60 dBFS полоска пустая.
