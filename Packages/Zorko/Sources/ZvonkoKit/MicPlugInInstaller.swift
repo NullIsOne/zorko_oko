@@ -125,7 +125,7 @@ public final class MicPlugInInstaller {
     nonisolated public static func appleScript(_ shell: String) -> String {
         let escaped = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         return "do shell script \"\(escaped)\" with administrator privileges "
-            + "with prompt \"Zorko Oko настраивает виртуальный микрофон «\(ZvonkoIdentity.microphoneName)».\""
+            + "with prompt \"Zorko Oko устанавливает звуковые компоненты (\(ZvonkoIdentity.microphoneName)).\""
     }
 
     /// Запуск через osascript: один запрос пароля на всю команду.
