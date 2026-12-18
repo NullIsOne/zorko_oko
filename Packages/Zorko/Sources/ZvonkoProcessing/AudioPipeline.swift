@@ -25,7 +25,8 @@ public struct AudioLevels: Sendable, Equatable {
 /// Звуковой конвейер: кусок от источника → громкость → моно (у Kinect — луч по 4 микрофонам и направление
 /// GCC-PHAT) → 48 кГц → эхоподавление (если есть опора)
 /// → шумоподавление RNNoise → автоусиление с ограничителем → шумовой порог → громкость после обработки → вывод
-/// (`AudioSink`). Дальше (шаг 8 этапа 0.3) сюда встаёт смена голоса.
+/// → смена голоса → вывод (`AudioSink`). Громкость «после обработки» (её берут эффекты картинки) считается
+/// до смены голоса.
 ///
 /// Вызывается на рабочем потоке источника (не на потоке реального времени). Замок держится только на время
 /// обработки куска, на главный поток ничего не ждёт. Каждая обработка работает, только когда включена.
@@ -40,6 +41,7 @@ public final class AudioPipeline: @unchecked Sendable {
     private var lastReferenceAt: TimeInterval = -.infinity
     private let autoGain = AutoGain()
     private let gate = NoiseGate()
+    private let voice = VoiceChanger()
     private var lockedSink: (any AudioSink)?
     private var lockedSettings: AudioProcessingSettings
     private var lockedOutputLevel = AudioLevel.silence
@@ -134,6 +136,9 @@ public final class AudioPipeline: @unchecked Sendable {
             let output = outputMeter.process(AudioChunk(samples: samples, channelCount: 1,
                                                         sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
             lockedOutputLevel = output
+            voice.effect = lockedSettings.voiceEffect
+            voice.semitones = lockedSettings.pitchSemitones
+            samples = voice.process(samples)
             if let sink = lockedSink {
                 samples.withUnsafeBufferPointer { sink.write($0) }
             }
@@ -154,6 +159,7 @@ public final class AudioPipeline: @unchecked Sendable {
             lastDirection = nil
             autoGain.reset()
             gate.reset()
+            voice.reset()
             lockedOutputLevel = .silence
         }
     }

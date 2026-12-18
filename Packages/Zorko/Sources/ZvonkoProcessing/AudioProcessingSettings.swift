@@ -17,6 +17,9 @@ public struct AudioProcessingSettings: Codable, Equatable, Sendable {
     public var beamMode = BeamMode.straight
     /// Ширина луча 0…1: 0 — узкий, 1 — как без луча.
     public var beamWidth = 0.0
+    /// Смена голоса и сдвиг для режима «Выше / ниже», полутонов.
+    public var voiceEffect = VoiceEffect.off
+    public var pitchSemitones = 0.0
     /// Шумовой порог: тише порога — тишина.
     public var noiseGate = false
     public var gateThresholdDB = -50.0
@@ -48,6 +51,8 @@ public struct AudioProcessingSettings: Codable, Equatable, Sendable {
         targetLevelDB = try container.decodeIfPresent(Double.self, forKey: .targetLevelDB) ?? defaults.targetLevelDB
         beamMode = try container.decodeIfPresent(BeamMode.self, forKey: .beamMode) ?? defaults.beamMode
         beamWidth = try container.decodeIfPresent(Double.self, forKey: .beamWidth) ?? defaults.beamWidth
+        voiceEffect = try container.decodeIfPresent(VoiceEffect.self, forKey: .voiceEffect) ?? defaults.voiceEffect
+        pitchSemitones = try container.decodeIfPresent(Double.self, forKey: .pitchSemitones) ?? defaults.pitchSemitones
         noiseGate = try container.decodeIfPresent(Bool.self, forKey: .noiseGate) ?? defaults.noiseGate
         gateThresholdDB = try container.decodeIfPresent(Double.self, forKey: .gateThresholdDB) ?? defaults.gateThresholdDB
     }

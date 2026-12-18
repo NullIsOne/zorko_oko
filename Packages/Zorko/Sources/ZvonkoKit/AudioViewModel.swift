@@ -160,6 +160,28 @@ public final class AudioViewModel {
         return String(format: "%.0f dB", outputLevel.envelopeDB)
     }
 
+    // MARK: - Смена голоса
+
+    public var voiceEffect: VoiceEffect {
+        get { audio.controller.processing.voiceEffect }
+        set { audio.controller.processing.voiceEffect = newValue }
+    }
+
+    public var voiceEffects: [VoiceEffect] { VoiceEffect.allCases }
+
+    /// Сдвиг для «Выше / ниже», полутонов.
+    public var pitchSemitones: Double {
+        get { audio.controller.processing.pitchSemitones }
+        set { audio.controller.processing.pitchSemitones = newValue.rounded() }
+    }
+
+    public var semitoneRange: ClosedRange<Double> { VoiceChanger.semitoneRange }
+
+    public var pitchText: String {
+        let value = Int(pitchSemitones)
+        return value == 0 ? "0" : (value > 0 ? "+\(value)" : "\(value)")
+    }
+
     // MARK: - Луч массива микрофонов (Kinect)
 
     /// Источник — массив микрофонов (4 канала): есть направление и луч.
