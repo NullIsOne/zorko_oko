@@ -2,10 +2,14 @@
 import PackageDescription
 
 // Модули Zorko Oko (ROADMAP, «Архитектура модулей»). Три уровня:
-//   ZorkoApp — сервисы и сборка конвейера (UI живёт в таргете приложения);
-//   ZorkoInput (+ ZorkoInputKinect), ZorkoOutput, ZorkoVision, ZorkoProcessing — друг от друга не зависят;
+//   ZorkoApp — сервисы и сборка конвейера (UI живёт в таргете приложения), связывает звук и картинку;
+//   ZvonkoKit — сборка звуковой части, её же подключит приложение Zvonko только со звуком;
+//   ZorkoInput (+ ZorkoInputKinect), ZorkoOutput, ZorkoVision, ZorkoProcessing — картинка,
+//   ZvonkoInput, ZvonkoProcessing, ZvonkoOutput — звук; модули одного уровня друг от друга не зависят,
+//   звук не зависит от картинки и наоборот;
 //   ZorkoCore — общие типы, его же подключает расширение камеры.
 // SPM не даёт импортировать модуль, от которого таргет не зависит, поэтому правило проверяется при сборке.
+// Отделяемость звука дополнительно проверяет ZvonkoOnlyTests (ModuleBoundaryTests).
 
 /// libfreenect из Homebrew. Xcode из GUI не всегда находит pkg-config, поэтому путь задан явно.
 /// В рантайме дилибы берутся из ZorkoOko.app/Contents/Frameworks (scripts/embed-libfreenect.sh).
@@ -22,6 +26,10 @@ let package = Package(
         .library(name: "ZorkoVision", targets: ["ZorkoVision"]),
         .library(name: "ZorkoProcessing", targets: ["ZorkoProcessing"]),
         .library(name: "ZorkoApp", targets: ["ZorkoApp"]),
+        .library(name: "ZvonkoInput", targets: ["ZvonkoInput"]),
+        .library(name: "ZvonkoProcessing", targets: ["ZvonkoProcessing"]),
+        .library(name: "ZvonkoOutput", targets: ["ZvonkoOutput"]),
+        .library(name: "ZvonkoKit", targets: ["ZvonkoKit"]),
     ],
     targets: [
         .systemLibrary(
@@ -44,14 +52,24 @@ let package = Package(
         .target(name: "ZorkoVision", dependencies: ["ZorkoCore"]),
         .target(name: "ZorkoProcessing", dependencies: ["ZorkoCore"]),
 
+        // Уровень 2, звук: без видео, Vision и Core Image.
+        .target(name: "ZvonkoInput", dependencies: ["ZorkoCore"]),
+        .target(name: "ZvonkoProcessing", dependencies: ["ZorkoCore"]),
+        .target(name: "ZvonkoOutput", dependencies: ["ZorkoCore"]),
+
+        // Общие сервисы звука: сборка звуковой части для Zorko Oko и будущего Zvonko.
+        .target(name: "ZvonkoKit", dependencies: ["ZorkoCore", "ZvonkoInput", "ZvonkoProcessing", "ZvonkoOutput"]),
+
         // Уровень 1: сервисы приложения и сборка конвейера.
         .target(
             name: "ZorkoApp",
-            dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing"]
+            dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing",
+                           "ZvonkoKit"]
         ),
 
-        // Фейки и синтетические кадры для тестов.
+        // Фейки и синтетические кадры и звук для тестов.
         .target(name: "ZorkoTestSupport", dependencies: ["ZorkoCore", "ZorkoInput"], path: "Tests/Support"),
+        .target(name: "ZvonkoTestSupport", dependencies: ["ZorkoCore", "ZvonkoInput"], path: "Tests/ZvonkoSupport"),
 
         .testTarget(name: "ZorkoCoreTests", dependencies: ["ZorkoCore", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoInputTests", dependencies: ["ZorkoInput", "ZorkoTestSupport"]),
@@ -59,6 +77,13 @@ let package = Package(
         .testTarget(name: "ZorkoOutputTests", dependencies: ["ZorkoOutput", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoVisionTests", dependencies: ["ZorkoVision", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoProcessingTests", dependencies: ["ZorkoProcessing", "ZorkoTestSupport"]),
-        .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoTestSupport"]),
+        .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoTestSupport", "ZvonkoTestSupport"]),
+        .testTarget(name: "ZvonkoInputTests", dependencies: ["ZvonkoInput", "ZvonkoTestSupport"]),
+        .testTarget(name: "ZvonkoProcessingTests", dependencies: ["ZvonkoProcessing", "ZvonkoTestSupport"]),
+        // Звуковая часть целиком без картинки: если в звук протащат видео, Vision или Core Image, упадёт здесь.
+        .testTarget(
+            name: "ZvonkoOnlyTests",
+            dependencies: ["ZvonkoKit", "ZvonkoInput", "ZvonkoProcessing", "ZvonkoOutput", "ZvonkoTestSupport"]
+        ),
     ]
 )

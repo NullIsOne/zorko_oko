@@ -26,6 +26,11 @@ struct ZorkoOkoApp: App {
             EffectsView(viewModel: model.effects)
         }
         .windowResizability(.contentSize)
+
+        Window("Звук", id: AudioView.windowID) {
+            AudioView(viewModel: model.audio)
+        }
+        .windowResizability(.contentSize)
     }
 }
 

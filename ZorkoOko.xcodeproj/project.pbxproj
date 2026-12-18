@@ -12,6 +12,7 @@
 		A10000000000000000000104 /* ZorkoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000303 /* ZorkoCore */; };
 		A10000000000000000000105 /* ZorkoInput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000304 /* ZorkoInput */; };
 		A10000000000000000000106 /* ZorkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000305 /* ZorkoProcessing */; };
+		A10000000000000000000107 /* ZvonkoKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000306 /* ZvonkoKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -59,6 +60,7 @@
 				A10000000000000000000103 /* ZorkoApp in Frameworks */,
 				A10000000000000000000105 /* ZorkoInput in Frameworks */,
 				A10000000000000000000106 /* ZorkoProcessing in Frameworks */,
+				A10000000000000000000107 /* ZvonkoKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -147,6 +149,7 @@
 				A10000000000000000000302 /* ZorkoApp */,
 				A10000000000000000000304 /* ZorkoInput */,
 				A10000000000000000000305 /* ZorkoProcessing */,
+				A10000000000000000000306 /* ZvonkoKit */,
 			);
 			productName = ZorkoOko;
 			productReference = A10000000000000000000020 /* ZorkoOko.app */;
@@ -378,6 +381,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Zorko Oko uses your cameras (webcam, built-in camera, iPhone) as a source for the Zorko Camera virtual camera.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -406,6 +410,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Zorko Oko uses your cameras (webcam, built-in camera, iPhone) as a source for the Zorko Camera virtual camera.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -531,6 +536,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
 			productName = ZorkoProcessing;
+		};
+		A10000000000000000000306 /* ZvonkoKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZvonkoKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

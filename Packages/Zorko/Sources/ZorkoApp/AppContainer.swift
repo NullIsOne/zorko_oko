@@ -6,9 +6,11 @@ import ZorkoInputKinect
 import ZorkoOutput
 import ZorkoProcessing
 import ZorkoVision
+import ZvonkoKit
 
 /// Собирает модули и сервисы и связывает конвейер: источник → обработка → виртуальная камера.
-/// Зависимости приходят через `init`, поэтому в тестах вместо Kinect, вебки и камеры — фейки.
+/// Звуковая часть собрана отдельно (`AudioContainer` из ZvonkoKit), здесь её только связывают с картинкой.
+/// Зависимости приходят через `init`, поэтому в тестах вместо Kinect, вебки, камеры и микрофонов — фейки.
 @MainActor
 public final class AppContainer {
     public let settings: SettingsStore
@@ -17,6 +19,7 @@ public final class AppContainer {
     public let kinect: KinectControls
     public let output: OutputController
     public let effects: EffectsController
+    public let audio: AudioContainer
 
     private let pipeline: FramePipeline
 
@@ -26,12 +29,14 @@ public final class AppContainer {
                 kinectDevice: any KinectDevice,
                 makeCamera: @escaping (String) -> any VideoSource,
                 listCameras: @escaping () -> [CameraInfo],
+                audio: AudioContainer,
                 analyzer: FrameAnalyzer? = PersonMaskAnalyzer(),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
         // Маска глубины считается на своей очереди: кадр её не ждёт.
         let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
         self.settings = settings
         self.permissions = permissions
+        self.audio = audio
         self.pipeline = pipeline
         self.output = OutputController(pipeline: pipeline, settings: settings)
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
@@ -46,12 +51,14 @@ public final class AppContainer {
     public static func live(usesOwnExtension: Bool) -> AppContainer {
         let settings = SettingsStore(defaults: settingsDefaults())
         let sink: any FrameSink = usesOwnExtension ? ZorkoCameraSink() : ObsVirtualCameraSink()
+        let permissions = PermissionsService()
         return AppContainer(settings: settings,
-                            permissions: PermissionsService(),
+                            permissions: permissions,
                             sink: sink,
                             kinectDevice: KinectSource(mode: settings.kinectMode),
                             makeCamera: { SystemCameraSource(cameraID: $0) },
-                            listCameras: CameraList.available)
+                            listCameras: CameraList.available,
+                            audio: .live(settings: settings.audio, permission: permissions.microphone))
     }
 
     /// Аргумент запуска для замеров и проверок: свой набор настроек вместо настроек пользователя.
@@ -74,11 +81,13 @@ public final class AppContainer {
         Self.log.notice("camera permission at start: \(self.permissions.cameraStatus.rawValue)")
         output.start()
         sources.start()
+        audio.start()
         effects.startNightMonitor()
     }
 
     public func shutdown() {
         effects.stopNightMonitor()
+        audio.shutdown()
         sources.shutdown()
         output.shutdown()
     }
@@ -96,6 +105,8 @@ private extension AppContainer {
         sources.onStateChange = { [weak self] state, selection in
             self?.kinect.kinectRunningChanged(selection == .kinect && state == .running)
             self?.updateEffectsSource()
+            // Микрофон «как камера»: камера Kinect — микрофоны Kinect.
+            self?.audio.sources.cameraIsKinect = selection == .kinect
         }
         kinect.onModeChange = { [weak self] mode in
             self?.kinectModeChanged(mode)
@@ -109,6 +120,7 @@ private extension AppContainer {
         if effects.settings.nightMode, kinect.mode != .infrared {
             kinect.mode = .infrared
         }
+        audio.sources.cameraIsKinect = sources.selection == .kinect
         updateEffectsSource()
     }
 

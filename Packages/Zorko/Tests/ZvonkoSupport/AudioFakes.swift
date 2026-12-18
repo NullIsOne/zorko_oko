@@ -1,0 +1,107 @@
+import Foundation
+import ZorkoCore
+import ZvonkoInput
+
+/// Источник звука для тестов: запоминает вызовы и отдаёт звук, формат и состояния по команде.
+public final class FakeAudioSource: AudioSource, @unchecked Sendable {
+    public enum Call: Equatable {
+        case start
+        case stop
+    }
+
+    /// Какой микрофон просили открыть (nil — по умолчанию); для Kinect — «kinect».
+    public let label: String?
+
+    private let lock = NSLock()
+    private var lockedCalls: [Call] = []
+    private var lockedHandler: AudioCaptureHandler?
+
+    public init(label: String?) {
+        self.label = label
+    }
+
+    public var calls: [Call] { lock.withLock { lockedCalls } }
+    public var isStarted: Bool { lock.withLock { lockedCalls.last == .start } }
+
+    public func start(handler: AudioCaptureHandler) {
+        lock.withLock {
+            lockedHandler = handler
+            lockedCalls.append(.start)
+        }
+    }
+
+    public func stop() {
+        lock.withLock { lockedCalls.append(.stop) }
+    }
+
+    /// Состояние так, как его прислал бы источник со своего потока.
+    public func emit(_ state: CaptureState) {
+        let handler = lock.withLock { lockedHandler }
+        handler?.state(state)
+    }
+
+    public func emit(_ chunk: AudioChunk) {
+        let handler = lock.withLock { lockedHandler }
+        handler?.chunk(chunk)
+    }
+
+    public func emit(_ format: AudioInputFormat) {
+        let handler = lock.withLock { lockedHandler }
+        handler?.format(format)
+    }
+}
+
+/// Список микрофонов для тестов: меняется командой, подписчики узнают об этом как от Core Audio.
+public final class FakeAudioDevices: AudioDeviceProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var lockedDevices: [AudioDeviceInfo]
+    private var lockedDefault: String?
+    private var observers: [@MainActor @Sendable () -> Void] = []
+
+    public init(_ devices: [AudioDeviceInfo] = [], defaultUID: String? = nil) {
+        lockedDevices = devices
+        lockedDefault = defaultUID
+    }
+
+    public func available() -> [AudioDeviceInfo] {
+        AudioDeviceFilter.filtered(lock.withLock { lockedDevices })
+    }
+
+    public func defaultInputUID() -> String? { lock.withLock { lockedDefault } }
+
+    public func observeChanges(_ onChange: @escaping @MainActor @Sendable () -> Void) -> AnyObject {
+        lock.withLock { observers.append(onChange) }
+        return NSObject()
+    }
+
+    /// Подключили или отключили устройства.
+    @MainActor
+    public func set(_ devices: [AudioDeviceInfo]) {
+        let observers = lock.withLock {
+            lockedDevices = devices
+            return self.observers
+        }
+        observers.forEach { $0() }
+    }
+}
+
+/// Свой UserDefaults на каждый тест, чтобы тесты не трогали настройки приложения и друг друга.
+public func makeAudioTestDefaults() -> UserDefaults {
+    let name = "zvonko.tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name) ?? .standard
+    defaults.removePersistentDomain(forName: name)
+    return defaults
+}
+
+/// Ждёт, пока условие станет истинным (колбэки источников переходят на главный поток через `Task`).
+@MainActor
+public func eventuallyAudio(timeout: TimeInterval = 2, _ condition: @MainActor () -> Bool) async -> Bool {
+    let deadline = Date(timeIntervalSinceNow: timeout)
+    while !condition() {
+        guard Date() < deadline else {
+            return false
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return true
+}

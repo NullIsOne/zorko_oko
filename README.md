@@ -3,7 +3,7 @@
 Умная виртуальная камера и микрофон для macOS. Источник — Kinect для Xbox 360 или любая камера
 и микрофон, которые видит macOS (USB-вебка, встроенная камера, iPhone через Continuity Camera).
 Zoom, Телемост, FaceTime и другие приложения видят Zorko Oko как обычные устройства
-«Zorko Camera» и «Zorko Microphone».
+«Zorko Camera» и «Zvonko Microphone».
 
 > **Статус:** идёт этап 0.1 (виртуальная камера): приложение в строке меню выводит Kinect или вебку
 > в камеру «OBS Virtual Camera» — временный мост, пока своё расширение «Zorko Camera» не подписать

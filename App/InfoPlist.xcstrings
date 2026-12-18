@@ -53,6 +53,23 @@
           }
         }
       }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zorko Oko берёт звук с ваших микрофонов (микрофон Mac, гарнитура, вебка) для виртуального микрофона «Zvonko Microphone»."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

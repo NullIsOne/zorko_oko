@@ -2,7 +2,7 @@ import AVFoundation
 import Combine
 import SwiftUI
 
-/// Мастер первого запуска: разрешение «Камера» и одобрение системного расширения.
+/// Мастер первого запуска: разрешения «Камера» и «Микрофон», одобрение системного расширения.
 /// Статус обновляется сам раз в секунду, перезапуск не нужен.
 struct OnboardingView: View {
     static let windowID = "onboarding"
@@ -13,6 +13,7 @@ struct OnboardingView: View {
 
     static func shouldShow(_ model: AppModel) -> Bool {
         model.permissions.cameraStatus == .notDetermined
+            || model.permissions.microphone.status == .notDetermined
             || (AppModel.usesOwnExtension && !model.installer.isInApplications)
             || UserDefaults.standard.object(forKey: doneKey) == nil
     }
@@ -20,7 +21,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Zorko Oko").font(.largeTitle.bold())
-            Text("Чтобы Zoom, Телемост и FaceTime увидели «\(model.cameraName)», нужны два разрешения.")
+            Text("Чтобы Zoom и Телемост увидели «\(model.cameraName)» и слышали вас, нужны разрешения.")
                 .foregroundStyle(.secondary)
 
             if AppModel.usesOwnExtension, !model.installer.isInApplications {
@@ -28,6 +29,7 @@ struct OnboardingView: View {
             }
             outputRow
             cameraRow
+            microphoneRow
 
             HStack {
                 Spacer()
@@ -90,6 +92,18 @@ private extension OnboardingView {
             granted: model.permissions.isCameraGranted,
             actionTitle: model.permissions.cameraStatus == .notDetermined ? "Разрешить" : "Открыть настройки",
             action: { model.permissions.requestCamera() }
+        )
+    }
+
+    var microphoneRow: some View {
+        let microphone = model.permissions.microphone
+        return PermissionRow(
+            title: "Микрофон",
+            reason: "Чтобы брать звук с микрофона Mac, гарнитуры и вебки. Для Kinect не требуется.",
+            status: microphone.statusText,
+            granted: microphone.isGranted,
+            actionTitle: microphone.status == .notDetermined ? "Разрешить" : "Открыть настройки",
+            action: { microphone.request() }
         )
     }
 

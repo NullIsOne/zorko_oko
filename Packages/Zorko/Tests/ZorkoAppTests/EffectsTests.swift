@@ -128,7 +128,7 @@ final class EffectsFixture {
         let container = AppContainer(settings: SettingsStore(defaults: makeTestDefaults()),
                                      permissions: PermissionsService(readCameraStatus: { .authorized }),
                                      sink: FakeFrameSink(), kinectDevice: kinect,
-                                     makeCamera: { _ in FakeVideoSource() }, listCameras: { [] }, analyzer: nil)
+                                     makeCamera: { _ in FakeVideoSource() }, listCameras: { [] }, audio: makeTestAudio(), analyzer: nil)
         container.start()
         defer { container.shutdown() }
         container.effects.settings.background = .blur

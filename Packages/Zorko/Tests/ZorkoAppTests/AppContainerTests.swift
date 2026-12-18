@@ -5,6 +5,7 @@ import Testing
 import ZorkoCore
 import ZorkoInput
 import ZorkoTestSupport
+import ZvonkoKit
 @testable import ZorkoApp
 @testable import ZorkoProcessing
 
@@ -17,6 +18,7 @@ import ZorkoTestSupport
                      kinectDevice: kinect,
                      makeCamera: { _ in FakeVideoSource() },
                      listCameras: { [] },
+                     audio: makeTestAudio(),
                      analyzer: nil)
     }
 
@@ -45,6 +47,29 @@ import ZorkoTestSupport
 
         container.sources.selection = .camera(id: "cam")
         #expect(await eventually { kinect.indicator == .idle })
+    }
+
+    /// Микрофон «как камера»: Kinect в панели → микрофоны Kinect, вебка → системный микрофон.
+    @Test func audioFollowsCamera() {
+        let container = makeContainer(kinect: FakeKinect(), sink: FakeFrameSink())
+        container.start()
+        defer { container.shutdown() }
+        #expect(container.audio.sources.resolved == .kinect)
+
+        container.sources.selection = .camera(id: "cam")
+        #expect(container.audio.sources.resolved == .system(deviceID: nil))
+
+        // Выбранный вручную микрофон камеру не слушает.
+        container.audio.sources.selection = .device(id: "builtin")
+        container.sources.selection = .kinect
+        #expect(container.audio.sources.resolved == .system(deviceID: "builtin"))
+    }
+
+    /// Выбор микрофона хранится вместе с остальными настройками приложения.
+    @Test func audioSettingsShareDefaults() {
+        let defaults = makeTestDefaults()
+        SettingsStore(defaults: defaults).audio.source = .systemDefault
+        #expect(SettingsStore(defaults: defaults).audio.source == .systemDefault)
     }
 
     @Test func permissionStatusFromInjectedReader() {
