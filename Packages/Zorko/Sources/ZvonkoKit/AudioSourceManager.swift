@@ -63,6 +63,8 @@ public final class AudioSourceManager {
 
     /// Смена состояния текущего источника (уже на главном потоке).
     @ObservationIgnored public var onStateChange: ((CaptureState, ResolvedAudioSource) -> Void)?
+    /// Открылось другое устройство (или закрылось — nil); на главном потоке.
+    @ObservationIgnored public var onInputFormatChange: ((AudioInputFormat?) -> Void)?
 
     @ObservationIgnored private let settings: AudioSettingsStore
     @ObservationIgnored private let output: any AudioSourceOutput
@@ -232,6 +234,7 @@ private extension AudioSourceManager {
         source?.stop()
         state = .stopped
         inputFormat = nil
+        onInputFormatChange?(nil)
         output.sourceChanged()
         let newSource: any AudioSource = switch resolved {
         case .kinect:
@@ -278,5 +281,6 @@ private extension AudioSourceManager {
             return
         }
         inputFormat = format
+        onInputFormatChange?(format)
     }
 }

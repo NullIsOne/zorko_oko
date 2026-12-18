@@ -23,5 +23,6 @@ func makeTestAudio(settings: AudioSettingsStore = AudioSettingsStore(defaults: m
                    makeSink: { FakeAudioSink() },
                    deviceExists: { _ in false },
                    installer: MicPlugInInstaller(bundledURL: nil, installDirectory: URL(fileURLWithPath: "/nonexistent-zorko-tests"),
-                                                 deviceExists: { false }, runPrivileged: { _ in }))
+                                                 deviceExists: { false }, runPrivileged: { _ in }),
+                   inputVolume: FakeInputVolume())
 }

@@ -159,3 +159,45 @@ public final class FakeAudioSink: AudioSink, @unchecked Sendable {
         }
     }
 }
+
+/// Системная громкость входа для тестов: значение по UID, изменения «из другого приложения» по команде.
+public final class FakeInputVolume: InputVolumeProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var volumes: [String: Float]
+    private var settable: Bool
+    private var observers: [String: [@MainActor @Sendable () -> Void]] = [:]
+    private var lockedSets: [Float] = []
+
+    public init(_ volumes: [String: Float] = [:], settable: Bool = true) {
+        self.volumes = volumes
+        self.settable = settable
+    }
+
+    /// Сколько раз громкость меняли через провайдер (наше приложение).
+    public var sets: [Float] { lock.withLock { lockedSets } }
+
+    public func inputVolume(deviceUID: String) -> Float? { lock.withLock { volumes[deviceUID] } }
+    public func canSetInputVolume(deviceUID: String) -> Bool { lock.withLock { settable && volumes[deviceUID] != nil } }
+
+    public func setInputVolume(_ volume: Float, deviceUID: String) {
+        lock.withLock {
+            volumes[deviceUID] = volume
+            lockedSets.append(volume)
+        }
+    }
+
+    public func observeInputVolume(deviceUID: String, _ onChange: @escaping @MainActor @Sendable () -> Void) -> AnyObject? {
+        lock.withLock { observers[deviceUID, default: []].append(onChange) }
+        return NSObject()
+    }
+
+    /// Громкость поменяло другое приложение (Zoom).
+    @MainActor
+    public func externalChange(_ volume: Float, deviceUID: String) {
+        let callbacks = lock.withLock {
+            volumes[deviceUID] = volume
+            return observers[deviceUID] ?? []
+        }
+        callbacks.forEach { $0() }
+    }
+}

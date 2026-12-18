@@ -27,6 +27,9 @@ struct AudioView: View {
                     Text(note).font(.caption).foregroundStyle(.orange)
                 }
                 LabeledContent("Формат", value: viewModel.inputDescription)
+                if viewModel.hasSystemVolume {
+                    systemVolumeRow
+                }
                 LabeledContent("Состояние", value: viewModel.statusText)
                 if viewModel.permissionBlocksSource {
                     permissionHint
@@ -59,6 +62,26 @@ struct AudioView: View {
 // MARK: - Private
 
 private extension AudioView {
+    /// Системная громкость микрофона: составная с «Zvonko Microphone», её меняют и другие приложения.
+    var systemVolumeRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("Громкость в macOS") {
+                HStack {
+                    Slider(value: $viewModel.systemVolume, in: 0 ... 1)
+                        .disabled(!viewModel.canChangeSystemVolume)
+                    Text(viewModel.systemVolumeText)
+                        .monospacedDigit()
+                        .frame(width: 40, alignment: .trailing)
+                }
+            }
+            if let hint = viewModel.systemVolumeHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
     var outputSection: some View {
         Section("Вывод в звонок") {
             LabeledContent("Состояние", value: viewModel.outputStatusText)

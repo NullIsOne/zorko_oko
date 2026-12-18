@@ -90,6 +90,21 @@ public final class AudioViewModel {
         return String(format: "%.0f dB", level.envelopeDB)
     }
 
+    // MARK: - Системная громкость микрофона
+
+    /// Есть ли у открытого микрофона громкость в macOS (у вебок и Kinect её может не быть).
+    public var hasSystemVolume: Bool { audio.microphoneVolume.volume != nil }
+    public var canChangeSystemVolume: Bool { audio.microphoneVolume.isSettable }
+
+    /// Ползунок «Громкость в macOS»: меняет системную громкость только по действию пользователя.
+    public var systemVolume: Double {
+        get { Double(audio.microphoneVolume.volume ?? 1) }
+        set { audio.microphoneVolume.setVolume(Float(newValue)) }
+    }
+
+    public var systemVolumeText: String { "\(Int((systemVolume * 100).rounded()))%" }
+    public var systemVolumeHint: String? { audio.microphoneVolume.hint }
+
     /// Слушаем микрофон Mac, а разрешения нет: показываем, где включить.
     public var permissionBlocksSource: Bool {
         guard case .system = audio.sources.resolved else {
@@ -109,6 +124,7 @@ public final class AudioViewModel {
         audio.sources.refreshDevices()
         audio.permission.refresh()
         audio.installer.refresh()
+        audio.microphoneVolume.refresh()
     }
 
     // MARK: - Вывод в звонок

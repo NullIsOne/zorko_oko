@@ -39,8 +39,11 @@ final class AudioFixture {
             return sink
         },
         deviceExists: { [unowned self] uid in presentDevices.contains(uid) },
-        installer: installer
+        installer: installer,
+        inputVolume: inputVolume
     )
+
+    let inputVolume = FakeInputVolume(["usb-headset": 0.33])
 
     lazy var installer = MicPlugInInstaller(
         bundledURL: nil, installDirectory: URL(fileURLWithPath: "/nonexistent-zvonko-tests"),

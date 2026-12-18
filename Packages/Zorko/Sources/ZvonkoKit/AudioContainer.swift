@@ -14,6 +14,8 @@ public final class AudioContainer {
     public let controller: AudioController
     public let output: AudioOutputController
     public let installer: MicPlugInInstaller
+    /// Системная громкость открытого микрофона (ползунок и подсказка в окне «Звук»).
+    public let microphoneVolume: MicrophoneVolumeController
 
     /// `makeSink`, `deviceExists` и `installer` подменяются в тестах: без них идёт настоящий Core Audio.
     public init(settings: AudioSettingsStore,
@@ -23,7 +25,8 @@ public final class AudioContainer {
                 makeKinectSource: (() -> any AudioSource)? = nil,
                 makeSink: @escaping () -> any AudioSink = { DeviceAudioSink.zvonkoMicrophone() },
                 deviceExists: @escaping (String) -> Bool = { AudioHAL.deviceID(forUID: $0) != nil },
-                installer: MicPlugInInstaller? = nil) {
+                installer: MicPlugInInstaller? = nil,
+                inputVolume: any InputVolumeProviding = SystemInputVolume()) {
         let controller = AudioController()
         self.settings = settings
         self.permission = permission
@@ -35,6 +38,11 @@ public final class AudioContainer {
         self.installer = installer ?? MicPlugInInstaller(
             deviceExists: { deviceExists(ZvonkoIdentity.microphoneUID) }
         )
+        let microphoneVolume = MicrophoneVolumeController(provider: inputVolume)
+        self.microphoneVolume = microphoneVolume
+        sources.onInputFormatChange = { format in
+            microphoneVolume.track(deviceUID: format?.deviceUID)
+        }
     }
 
     /// Настоящие микрофоны macOS.

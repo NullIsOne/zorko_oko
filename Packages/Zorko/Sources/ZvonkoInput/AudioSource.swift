@@ -28,11 +28,14 @@ public struct AudioCaptureHandler: Sendable {
 /// Устройство и формат, с которыми источник запустился.
 public struct AudioInputFormat: Sendable, Equatable {
     public let deviceName: String
+    /// UID устройства Core Audio (для системной громкости микрофона); nil — не устройство macOS (Kinect).
+    public let deviceUID: String?
     public let channelCount: Int
     public let sampleRate: Double
 
-    public init(deviceName: String, channelCount: Int, sampleRate: Double) {
+    public init(deviceName: String, deviceUID: String? = nil, channelCount: Int, sampleRate: Double) {
         self.deviceName = deviceName
+        self.deviceUID = deviceUID
         self.channelCount = channelCount
         self.sampleRate = sampleRate
     }

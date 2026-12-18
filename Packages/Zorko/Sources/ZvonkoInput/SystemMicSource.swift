@@ -151,7 +151,7 @@ private extension SystemMicSource {
             failAttempt(device: device, error: error)
             return
         }
-        sink?.format(AudioInputFormat(deviceName: device.name, channelCount: engine.channelCount,
+        sink?.format(AudioInputFormat(deviceName: device.name, deviceUID: device.id, channelCount: engine.channelCount,
                                       sampleRate: engine.sampleRate))
         let format = "\(engine.channelCount) ch, \(engine.sampleRate) Hz"
         Self.log.notice("mic \(device.name, privacy: .private): \(format, privacy: .public), attempt \(self.attempt)")

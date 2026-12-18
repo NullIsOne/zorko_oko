@@ -101,13 +101,64 @@ public enum AudioHAL {
         return (composition[kAudioAggregateDeviceIsPrivateKey] as? NSNumber)?.boolValue ?? false
     }
 
+    // MARK: - Системная громкость входа
+
+    /// Громкость входа устройства 0…1 (как ползунок «Входной уровень» в Системных настройках); nil — устройство
+    /// её не даёт. Общая громкость (элемент 0), иначе громкость первого канала.
+    public static func inputVolume(_ deviceID: AudioObjectID) -> Float? {
+        guard let element = inputVolumeElements(deviceID).first else {
+            return nil
+        }
+        var address = address(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeInput, element: element)
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &value) == noErr else {
+            return nil
+        }
+        return value
+    }
+
+    public static func canSetInputVolume(_ deviceID: AudioObjectID) -> Bool {
+        inputVolumeElements(deviceID).contains { element in
+            var address = address(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeInput, element: element)
+            var settable: DarwinBoolean = false
+            return AudioObjectIsPropertySettable(deviceID, &address, &settable) == noErr && settable.boolValue
+        }
+    }
+
+    /// Выставить громкость входа (общую или всех каналов).
+    public static func setInputVolume(_ deviceID: AudioObjectID, _ volume: Float) {
+        var value = Float32(min(max(volume, 0), 1))
+        for element in inputVolumeElements(deviceID) {
+            var address = address(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeInput, element: element)
+            AudioObjectSetPropertyData(deviceID, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
+        }
+    }
+
+    /// Элементы, у которых есть громкость входа: общий (0) или каналы 1…N.
+    public static func inputVolumeElements(_ deviceID: AudioObjectID) -> [AudioObjectPropertyElement] {
+        var main = address(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeInput)
+        if AudioObjectHasProperty(deviceID, &main) {
+            return [kAudioObjectPropertyElementMain]
+        }
+        let channels = channels(deviceID, scope: kAudioObjectPropertyScopeInput)
+        guard channels > 0 else {
+            return []
+        }
+        return (1 ... UInt32(channels)).filter { element in
+            var address = address(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeInput, element: element)
+            return AudioObjectHasProperty(deviceID, &address)
+        }
+    }
+
     /// Слушает ли устройство кто-нибудь, кроме нас (для микрофона — приложение звонка).
     public static func isRunningSomewhere(_ deviceID: AudioObjectID) -> Bool? {
         uint32(deviceID, kAudioDevicePropertyDeviceIsRunningSomewhere).map { $0 != 0 }
     }
 
     public static func address(_ selector: AudioObjectPropertySelector,
-                               scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+                               scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+                               element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
     }
 }
