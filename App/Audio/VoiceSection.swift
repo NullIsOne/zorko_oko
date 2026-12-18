@@ -8,6 +8,7 @@ struct VoiceSection: View {
     @Bindable var viewModel: AudioViewModel
     @State private var naming: Naming?
     @State private var name = ""
+    @State private var showsMore = false
 
     var body: some View {
         Section {
@@ -62,20 +63,23 @@ private extension VoiceSection {
         }
     }
 
+    /// На виду — высота и тембр; остальное под «Ещё настройки» (полный дизайн — этап 0.9).
     @ViewBuilder
     var sliders: some View {
         slider("Высота", \.pitch, VoiceParameters.pitchRange, step: 1) { AudioViewModel.semitoneText($0) }
-        slider("Форманта", \.formant, VoiceParameters.formantRange, step: 1) { AudioViewModel.semitoneText($0) }
-        slider("Искажение", \.distortion, 0 ... 1) { percent($0) }
-        slider("Робот: частота", \.ringFrequency, VoiceParameters.ringFrequencyRange) { "\(Int($0)) Гц" }
-        slider("Робот: доля", \.ringMix, 0 ... 1) { percent($0) }
-        slider("Эхо: задержка", \.echoDelay, VoiceParameters.echoDelayRange) { "\(Int($0 * 1000)) мс" }
-        slider("Эхо: затухание", \.echoFeedback, VoiceParameters.echoFeedbackRange) { percent($0) }
-        slider("Эхо: доля", \.echoMix, 0 ... 1) { percent($0) }
-        slider("Зал: размер", \.hallSize, 0 ... 1) { percent($0) }
-        slider("Зал: доля", \.hallMix, 0 ... 1) { percent($0) }
-        slider("Срез низов", \.lowCut, VoiceParameters.lowCutRange) { $0 <= 21 ? "выкл" : "\(Int($0)) Гц" }
-        slider("Срез верхов", \.highCut, VoiceParameters.highCutRange) { $0 >= 19_999 ? "выкл" : "\(Int($0)) Гц" }
+        slider("Тембр", \.formant, VoiceParameters.formantRange, step: 1) { AudioViewModel.semitoneText($0) }
+        DisclosureGroup("Ещё настройки", isExpanded: $showsMore) {
+            slider("Искажение", \.distortion, 0 ... 1) { percent($0) }
+            slider("Робот: частота", \.ringFrequency, VoiceParameters.ringFrequencyRange) { "\(Int($0)) Гц" }
+            slider("Робот: доля", \.ringMix, 0 ... 1) { percent($0) }
+            slider("Эхо: задержка", \.echoDelay, VoiceParameters.echoDelayRange) { "\(Int($0 * 1000)) мс" }
+            slider("Эхо: затухание", \.echoFeedback, VoiceParameters.echoFeedbackRange) { percent($0) }
+            slider("Эхо: доля", \.echoMix, 0 ... 1) { percent($0) }
+            slider("Зал: размер", \.hallSize, 0 ... 1) { percent($0) }
+            slider("Зал: доля", \.hallMix, 0 ... 1) { percent($0) }
+            slider("Срез низов", \.lowCut, VoiceParameters.lowCutRange) { $0 <= 21 ? "выкл" : "\(Int($0)) Гц" }
+            slider("Срез верхов", \.highCut, VoiceParameters.highCutRange) { $0 >= 19_999 ? "выкл" : "\(Int($0)) Гц" }
+        }
     }
 
     func slider(_ title: String, _ keyPath: WritableKeyPath<VoiceParameters, Double>, _ range: ClosedRange<Double>,
