@@ -36,25 +36,27 @@ struct AudioView: View {
                 }
             }
             Section("Уровень") {
-                HStack(spacing: 10) {
-                    AudioLevelMeterView(value: viewModel.meterValue,
-                                        peak: viewModel.isRunning ? viewModel.level.peakMeterValue : 0,
-                                        speaking: viewModel.isSpeaking)
-                    Text(viewModel.levelText)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 56, alignment: .trailing)
+                LabeledContent("До обработки") {
+                    meterRow(value: viewModel.meterValue,
+                             peak: viewModel.isRunning ? viewModel.level.peakMeterValue : 0,
+                             text: viewModel.levelText)
+                }
+                LabeledContent("В звонок") {
+                    meterRow(value: viewModel.outputMeterValue,
+                             peak: viewModel.isRunning ? viewModel.outputLevel.peakMeterValue : 0,
+                             text: viewModel.outputLevelText)
                 }
                 Text((viewModel.isSpeaking ? "Говорят" : "Тишина") + " · шкала −60…0 dBFS, RMS")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            cleanupSection
             outputSection
             plugInSection
         }
         .formStyle(.grouped)
         .frame(width: 420)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 560, idealHeight: 760)
         .onAppear { viewModel.refresh() }
     }
 }
@@ -62,6 +64,48 @@ struct AudioView: View {
 // MARK: - Private
 
 private extension AudioView {
+    func meterRow(value: Double, peak: Double, text: String) -> some View {
+        HStack(spacing: 10) {
+            AudioLevelMeterView(value: value, peak: peak, speaking: viewModel.isSpeaking)
+            Text(text)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .trailing)
+        }
+    }
+
+    /// Шумоподавление RNNoise, автоусиление с ограничителем, шумовой порог.
+    var cleanupSection: some View {
+        Section("Чистка звука") {
+            Toggle("Шумоподавление", isOn: $viewModel.noiseSuppression)
+            if viewModel.noiseSuppression {
+                LabeledContent("Сила") {
+                    Slider(value: $viewModel.suppressionStrength, in: 0 ... 1)
+                }
+            }
+            Toggle("Автоусиление", isOn: $viewModel.autoGain)
+                .help("Тихий микрофон (Kinect, далёкая вебка) поднимается до нормы речи, громкий — без перегруза")
+            if viewModel.autoGain {
+                LabeledContent("Уровень речи") {
+                    HStack {
+                        Slider(value: $viewModel.targetLevelDB, in: viewModel.targetLevelRange)
+                        Text("\(Int(viewModel.targetLevelDB)) dB").monospacedDigit().frame(width: 56, alignment: .trailing)
+                    }
+                }
+            }
+            Toggle("Шумовой порог", isOn: $viewModel.noiseGate)
+                .help("Тише порога — тишина")
+            if viewModel.noiseGate {
+                LabeledContent("Порог") {
+                    HStack {
+                        Slider(value: $viewModel.gateThresholdDB, in: viewModel.gateThresholdRange)
+                        Text("\(Int(viewModel.gateThresholdDB)) dB").monospacedDigit().frame(width: 56, alignment: .trailing)
+                    }
+                }
+            }
+        }
+    }
+
     /// Системная громкость микрофона: составная с «Zvonko Microphone», её меняют и другие приложения.
     var systemVolumeRow: some View {
         VStack(alignment: .leading, spacing: 4) {

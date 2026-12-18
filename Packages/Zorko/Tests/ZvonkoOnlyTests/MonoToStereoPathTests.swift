@@ -30,7 +30,7 @@ import ZvonkoTestSupport
     }
 
     @Test func webcamMono16kReachesStereo48kWithoutLoss() {
-        let pipeline = AudioPipeline()
+        let pipeline = AudioPipeline(settings: .off)
         let sink = DeviceAudioSink(deviceName: "Test", deviceUID: "zvonko.tests.stereo", listenedDeviceUID: nil)
         pipeline.sink = sink
         let amplitude = SyntheticAudio.sineAmplitude(rmsDB: -20)
@@ -58,7 +58,7 @@ import ZvonkoTestSupport
 
     /// Стерео-источник с одинаковыми каналами сводится в моно без потери уровня.
     @Test func stereoSourceKeepsLevel() {
-        let pipeline = AudioPipeline()
+        let pipeline = AudioPipeline(settings: .off)
         let sink = FakeAudioSink()
         pipeline.sink = sink
         for index in 0 ..< 25 {

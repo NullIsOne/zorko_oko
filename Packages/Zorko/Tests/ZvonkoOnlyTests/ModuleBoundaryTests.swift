@@ -12,6 +12,8 @@ import Testing
     static let videoModules = ["ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing"]
     /// Общие для звука и картинки. `ZorkoKinectDevice` добавится в шаге 5.
     static let sharedModules = ["ZorkoCore", "ZorkoKinectDevice", "CLibFreenect"]
+    /// Сторонние C-библиотеки звука.
+    static let audioLibraries = ["CRNNoise", "CSpeexDSP"]
     static let videoFrameworks = ["Vision", "CoreImage", "Metal", "MetalKit", "CoreMediaIO", "VideoToolbox"]
 
     /// Зависимости таргета из Package.swift: `.target(name: "X", dependencies: [...])`.
@@ -55,7 +57,7 @@ import Testing
 
     @Test func audioDoesNotDependOnVideo() throws {
         for module in Self.audioModules {
-            let allowed = Set(Self.audioModules + Self.sharedModules)
+            let allowed = Set(Self.audioModules + Self.sharedModules + Self.audioLibraries)
             let deps = try Self.dependencies(of: module)
             #expect(deps.allSatisfy(allowed.contains), "\(module): \(deps)")
             let imports = try Self.imports(of: module)
@@ -75,7 +77,7 @@ import Testing
     @Test func videoDoesNotDependOnAudio() throws {
         for module in Self.videoModules {
             let deps = try Self.dependencies(of: module)
-            #expect(Set(deps).isDisjoint(with: Self.audioModules), "\(module): \(deps)")
+            #expect(Set(deps).isDisjoint(with: Self.audioModules + Self.audioLibraries), "\(module): \(deps)")
             let imports = try Self.imports(of: module)
             #expect(imports.isDisjoint(with: Self.audioModules), "\(module): \(imports)")
         }

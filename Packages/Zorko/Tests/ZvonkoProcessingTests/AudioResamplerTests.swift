@@ -38,7 +38,7 @@ import ZvonkoTestSupport
 
     /// Конвейер отдаёт выводу моно 48 кГц из стерео 44,1 кГц, а громкость считает по исходному звуку.
     @Test func pipelineFeedsSink() {
-        let pipeline = AudioPipeline()
+        let pipeline = AudioPipeline(settings: .off)
         let sink = FakeAudioSink()
         pipeline.sink = sink
         var level = AudioLevel.silence

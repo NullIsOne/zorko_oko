@@ -2,6 +2,7 @@ import Foundation
 import ZorkoCore
 import ZvonkoInput
 import ZvonkoOutput
+import ZvonkoProcessing
 
 /// Сборка звуковой части: источник → конвейер → виртуальный микрофон «Zvonko Microphone». Без видео, Vision
 /// и Core Image, поэтому её подключают и Zorko Oko, и будущее приложение Zvonko только со звуком.
@@ -27,7 +28,7 @@ public final class AudioContainer {
                 deviceExists: @escaping (String) -> Bool = { AudioHAL.deviceID(forUID: $0) != nil },
                 installer: MicPlugInInstaller? = nil,
                 inputVolume: any InputVolumeProviding = SystemInputVolume()) {
-        let controller = AudioController()
+        let controller = AudioController(processor: AudioProcessor(pipeline: AudioPipeline(settings: settings.processing)))
         self.settings = settings
         self.permission = permission
         self.controller = controller
@@ -38,6 +39,7 @@ public final class AudioContainer {
         self.installer = installer ?? MicPlugInInstaller(
             deviceExists: { deviceExists(ZvonkoIdentity.microphoneUID) }
         )
+        controller.onProcessingChange = { settings.processing = $0 }
         let microphoneVolume = MicrophoneVolumeController(provider: inputVolume)
         self.microphoneVolume = microphoneVolume
         sources.onInputFormatChange = { format in

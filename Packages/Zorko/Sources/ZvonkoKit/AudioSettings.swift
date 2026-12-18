@@ -1,5 +1,6 @@
 import Foundation
 import ZvonkoOutput
+import ZvonkoProcessing
 
 /// Какой микрофон выбран в панели. Звук к камере не привязан: камера — ракурс, а микрофон должен быть рядом
 /// с говорящим (гарнитура, вебка, Kinect выбираются явно).
@@ -33,6 +34,12 @@ public final class AudioSettingsStore {
         set { defaults.set(newValue, forKey: Keys.sourceDeviceName) }
     }
 
+    /// Чистка звука: шумоподавление, автоусиление, порог.
+    public var processing: AudioProcessingSettings {
+        get { load(AudioProcessingSettings.self, forKey: Keys.processing) ?? AudioProcessingSettings() }
+        set { save(newValue, forKey: Keys.processing) }
+    }
+
     /// Показывать в списке микрофонов виртуальные устройства других приложений. По умолчанию нет.
     public var showVirtualDevices: Bool {
         get { defaults.bool(forKey: Keys.showVirtualDevices) }
@@ -47,6 +54,7 @@ private extension AudioSettingsStore {
         static let source = "audio.source"
         static let showVirtualDevices = "audio.showVirtualDevices"
         static let sourceDeviceName = "audio.sourceDeviceName"
+        static let processing = "audio.processing"
     }
 
     func save(_ value: some Encodable, forKey key: String) {

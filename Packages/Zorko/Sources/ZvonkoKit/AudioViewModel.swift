@@ -3,6 +3,7 @@ import Observation
 import ZorkoCore
 import ZvonkoInput
 import ZvonkoOutput
+import ZvonkoProcessing
 
 /// Пункт выбора микрофона.
 public struct AudioSourceOption: Hashable, Identifiable, Sendable {
@@ -88,6 +89,54 @@ public final class AudioViewModel {
             return "—"
         }
         return String(format: "%.0f dB", level.envelopeDB)
+    }
+
+    // MARK: - Чистка звука
+
+    public var noiseSuppression: Bool {
+        get { audio.controller.processing.noiseSuppression }
+        set { audio.controller.processing.noiseSuppression = newValue }
+    }
+
+    /// Сила шумоподавления 0…1.
+    public var suppressionStrength: Double {
+        get { audio.controller.processing.suppressionStrength }
+        set { audio.controller.processing.suppressionStrength = newValue }
+    }
+
+    public var autoGain: Bool {
+        get { audio.controller.processing.autoGain }
+        set { audio.controller.processing.autoGain = newValue }
+    }
+
+    public var targetLevelDB: Double {
+        get { audio.controller.processing.targetLevelDB }
+        set { audio.controller.processing.targetLevelDB = newValue.rounded() }
+    }
+
+    public var targetLevelRange: ClosedRange<Double> { AudioProcessingSettings.targetLevelRange }
+
+    public var noiseGate: Bool {
+        get { audio.controller.processing.noiseGate }
+        set { audio.controller.processing.noiseGate = newValue }
+    }
+
+    public var gateThresholdDB: Double {
+        get { audio.controller.processing.gateThresholdDB }
+        set { audio.controller.processing.gateThresholdDB = newValue.rounded() }
+    }
+
+    public var gateThresholdRange: ClosedRange<Double> { AudioProcessingSettings.gateThresholdRange }
+
+    /// Громкость после обработки — что слышит звонок.
+    public var outputLevel: AudioLevel { audio.controller.outputLevel }
+    public var outputMeterValue: Double { isRunning ? outputLevel.meterValue : 0 }
+
+    public var outputLevelText: String {
+        guard isRunning, outputLevel.envelopeDB > AudioLevel.floorDB else {
+            return "—"
+        }
+        return String(format: "%.0f dB", outputLevel.envelopeDB)
     }
 
     // MARK: - Системная громкость микрофона

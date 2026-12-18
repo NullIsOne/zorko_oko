@@ -52,9 +52,16 @@ let package = Package(
         .target(name: "ZorkoVision", dependencies: ["ZorkoCore"]),
         .target(name: "ZorkoProcessing", dependencies: ["ZorkoCore"]),
 
+        // Сторонний C-код звука (BSD): шумоподавление RNNoise. Предупреждения чужого кода не показываем.
+        .target(
+            name: "CRNNoise",
+            exclude: ["COPYING", "README.md"],
+            cSettings: [.unsafeFlags(["-w"])]
+        ),
+
         // Уровень 2, звук: без видео, Vision и Core Image.
         .target(name: "ZvonkoInput", dependencies: ["ZorkoCore"]),
-        .target(name: "ZvonkoProcessing", dependencies: ["ZorkoCore"]),
+        .target(name: "ZvonkoProcessing", dependencies: ["ZorkoCore", "CRNNoise"]),
         .target(name: "ZvonkoOutput", dependencies: ["ZorkoCore"]),
 
         // Общие сервисы звука: сборка звуковой части для Zorko Oko и будущего Zvonko.

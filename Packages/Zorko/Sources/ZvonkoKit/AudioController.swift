@@ -12,33 +12,33 @@ public final class AudioProcessor: AudioSourceOutput, @unchecked Sendable {
 
     private let lock = NSLock()
     private var lastLevelAt: TimeInterval = -.infinity
-    private var lockedOnLevel: (@Sendable (AudioLevel) -> Void)?
+    private var lockedOnLevel: (@Sendable (AudioLevels) -> Void)?
 
     public init(pipeline: AudioPipeline = AudioPipeline()) {
         self.pipeline = pipeline
     }
 
-    /// Громкость; вызывается на потоке источника.
-    public var onLevel: (@Sendable (AudioLevel) -> Void)? {
+    /// Громкость до и после обработки; вызывается на потоке источника.
+    public var onLevel: (@Sendable (AudioLevels) -> Void)? {
         get { lock.withLock { lockedOnLevel } }
         set { lock.withLock { lockedOnLevel = newValue } }
     }
 
     public func push(_ chunk: AudioChunk) {
-        let level = pipeline.process(chunk)
-        let callback = lock.withLock { () -> (@Sendable (AudioLevel) -> Void)? in
+        let levels = pipeline.processLevels(chunk)
+        let callback = lock.withLock { () -> (@Sendable (AudioLevels) -> Void)? in
             guard chunk.time - lastLevelAt >= Self.levelInterval || chunk.time < lastLevelAt else {
                 return nil
             }
             lastLevelAt = chunk.time
             return lockedOnLevel
         }
-        callback?(level)
+        callback?(levels)
     }
 
     public func sourceChanged() {
         pipeline.reset()
-        let callback = lock.withLock { () -> (@Sendable (AudioLevel) -> Void)? in
+        let callback = lock.withLock { () -> (@Sendable (AudioLevels) -> Void)? in
             lastLevelAt = -.infinity
             return lockedOnLevel
         }
@@ -49,30 +49,50 @@ public final class AudioProcessor: AudioSourceOutput, @unchecked Sendable {
 /// Громкость для панели, окна «Звук» и (через приложение) для эффектов картинки. На главном потоке.
 @MainActor @Observable
 public final class AudioController {
+    /// Громкость источника, до обработки.
     public private(set) var level = AudioLevel.silence
+    /// Громкость после чистки звука — то, что слышит звонок.
+    public private(set) var outputLevel = AudioLevel.silence
 
-    /// Громкость для связки с картинкой (шаг 7); на главном потоке.
+    /// Громкость источника для связки с картинкой (шаг 7); на главном потоке.
     @ObservationIgnored public var onLevel: ((AudioLevel) -> Void)?
 
     @ObservationIgnored public let processor: AudioProcessor
 
     public init(processor: AudioProcessor = AudioProcessor()) {
         self.processor = processor
-        processor.onLevel = { [weak self] level in
+        self.processing = processor.pipeline.settings
+        processor.onLevel = { [weak self] levels in
             Task { @MainActor in
-                self?.levelChanged(level)
+                self?.levelsChanged(levels)
             }
         }
     }
+
+    /// Настройки чистки звука (окно «Звук»): сразу уходят в конвейер.
+    public var processing: AudioProcessingSettings {
+        didSet {
+            if processing != oldValue {
+                processor.pipeline.settings = processing
+                onProcessingChange?(processing)
+            }
+        }
+    }
+
+    /// Настройки поменялись — сохранить.
+    @ObservationIgnored public var onProcessingChange: ((AudioProcessingSettings) -> Void)?
 }
 
 // MARK: - Private
 
 private extension AudioController {
-    func levelChanged(_ newLevel: AudioLevel) {
-        if newLevel != level {
-            level = newLevel
+    func levelsChanged(_ levels: AudioLevels) {
+        if levels.input != level {
+            level = levels.input
         }
-        onLevel?(newLevel)
+        if levels.output != outputLevel {
+            outputLevel = levels.output
+        }
+        onLevel?(levels.input)
     }
 }

@@ -3,9 +3,12 @@ Copyright 2026 Nikita Korobeinikov
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-Planned third-party components (not yet included in this repository):
-- libfreenect (OpenKinect project), used under the Apache License, Version 2.0.
-- RNNoise, used under the BSD 3-Clause License.
+Third-party components included in this repository:
+- RNNoise (https://github.com/xiph/rnnoise, tag v0.1.1), noise suppression.
+  Copyright (c) 2017, Mozilla; (c) 2007-2017, Jean-Marc Valin; (c) 2005-2017, Xiph.Org Foundation;
+  (c) 2003-2004, Mark Borgerding. BSD 3-Clause License, full text in
+  Packages/Zorko/Sources/CRNNoise/COPYING.
 
-When these components are added, their copyright and license notices will be
-listed here and in THIRD_PARTY_LICENSES.
+Third-party components used but not included:
+- libfreenect (OpenKinect project), used under the Apache License, Version 2.0
+  (installed with Homebrew).

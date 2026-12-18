@@ -3,18 +3,40 @@ import Foundation
 import os
 import ZorkoCore
 
-/// Звуковой конвейер: кусок от источника → громкость → моно → 48 кГц → вывод (`AudioSink`). Дальше
-/// (шаги 3–8 этапа 0.3) сюда встают луч, шумо- и эхоподавление, автоусиление и смена голоса.
+/// Громкость до и после обработки: «до» — для эффектов картинки и индикатора источника, «после» — что слышит звонок.
+public struct AudioLevels: Sendable, Equatable {
+    public var input: AudioLevel
+    public var output: AudioLevel
+
+    public init(input: AudioLevel, output: AudioLevel) {
+        self.input = input
+        self.output = output
+    }
+
+    public static let silence = AudioLevels(input: .silence, output: .silence)
+}
+
+/// Звуковой конвейер: кусок от источника → громкость → моно → 48 кГц → шумоподавление RNNoise → автоусиление
+/// с ограничителем → шумовой порог → громкость после обработки → вывод (`AudioSink`). Дальше (шаги 4–8 этапа 0.3)
+/// сюда встают эхоподавление, луч и смена голоса.
 ///
 /// Вызывается на рабочем потоке источника (не на потоке реального времени). Замок держится только на время
-/// обработки куска, на главный поток ничего не ждёт.
+/// обработки куска, на главный поток ничего не ждёт. Каждая обработка работает, только когда включена.
 public final class AudioPipeline: @unchecked Sendable {
     private let lock = NSLock()
     private var meter = AudioLevelMeter()
+    private var outputMeter = AudioLevelMeter()
     private var resampler: AudioResampler?
+    private var suppressor: NoiseSuppressor?
+    private let autoGain = AutoGain()
+    private let gate = NoiseGate()
     private var lockedSink: (any AudioSink)?
+    private var lockedSettings: AudioProcessingSettings
+    private var lockedOutputLevel = AudioLevel.silence
 
-    public init() {}
+    public init(settings: AudioProcessingSettings = AudioProcessingSettings()) {
+        lockedSettings = settings
+    }
 
     /// Куда уходит звук; nil — только громкость (вывод не выбран или ещё не готов).
     public var sink: (any AudioSink)? {
@@ -22,25 +44,57 @@ public final class AudioPipeline: @unchecked Sendable {
         set { lock.withLock { lockedSink = newValue } }
     }
 
-    /// Обработать кусок и вернуть громкость до обработки (её же берут эффекты картинки).
-    @discardableResult
-    public func process(_ chunk: AudioChunk) -> AudioLevel {
-        lock.withLock {
-            let level = meter.process(chunk)
-            guard let sink = lockedSink else {
-                return level
+    public var settings: AudioProcessingSettings {
+        get { lock.withLock { lockedSettings } }
+        set {
+            lock.withLock {
+                if !newValue.noiseSuppression {
+                    suppressor = nil
+                }
+                if newValue.autoGain != lockedSettings.autoGain {
+                    autoGain.reset()
+                }
+                lockedSettings = newValue
             }
-            let output = resample(AudioMix.mono(chunk), rate: chunk.sampleRate)
-            output.withUnsafeBufferPointer { sink.write($0) }
-            return level
         }
     }
 
-    /// Источник сменился: громкость, шумовой пол и ресемплер — заново.
+    /// Громкость после обработки (последний кусок).
+    public var outputLevel: AudioLevel { lock.withLock { lockedOutputLevel } }
+
+    /// Обработать кусок и вернуть громкость до обработки (её же берут эффекты картинки).
+    @discardableResult
+    public func process(_ chunk: AudioChunk) -> AudioLevel {
+        processLevels(chunk).input
+    }
+
+    /// Обработать кусок и вернуть громкость до и после обработки.
+    @discardableResult
+    public func processLevels(_ chunk: AudioChunk) -> AudioLevels {
+        lock.withLock {
+            let input = meter.process(chunk)
+            var samples = resample(AudioMix.mono(chunk), rate: chunk.sampleRate)
+            samples = clean(samples)
+            let output = outputMeter.process(AudioChunk(samples: samples, channelCount: 1,
+                                                        sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
+            lockedOutputLevel = output
+            if let sink = lockedSink {
+                samples.withUnsafeBufferPointer { sink.write($0) }
+            }
+            return AudioLevels(input: input, output: output)
+        }
+    }
+
+    /// Источник сменился: громкость, шумовой пол, ресемплер и обработки — заново.
     public func reset() {
         lock.withLock {
             meter.reset()
+            outputMeter.reset()
             resampler = nil
+            suppressor = nil
+            autoGain.reset()
+            gate.reset()
+            lockedOutputLevel = .silence
         }
     }
 }
@@ -54,6 +108,27 @@ private extension AudioPipeline {
             resampler = AudioResampler(inputRate: rate)
         }
         return resampler?.process(mono) ?? mono
+    }
+
+    /// Под `lock`: шумоподавление → автоусиление → порог, по настройкам.
+    func clean(_ input: [Float]) -> [Float] {
+        let settings = lockedSettings
+        var samples = input
+        if settings.noiseSuppression {
+            let suppressor = self.suppressor ?? NoiseSuppressor()
+            self.suppressor = suppressor
+            suppressor.strength = Float(settings.suppressionStrength)
+            samples = suppressor.process(samples)
+        }
+        if settings.autoGain {
+            autoGain.targetDB = Float(settings.targetLevelDB)
+            samples = autoGain.process(samples)
+        }
+        if settings.noiseGate {
+            gate.thresholdDB = Float(settings.gateThresholdDB)
+            samples = gate.process(samples)
+        }
+        return samples
     }
 }
 
