@@ -93,6 +93,27 @@ public final class AudioViewModel {
 
     // MARK: - Чистка звука
 
+    /// Эхоподавление: из микрофона вычитается звук из динамиков Mac (нужна запись системного звука).
+    public var echoCancellation: Bool {
+        get { audio.controller.processing.echoCancellation }
+        set { audio.controller.processing.echoCancellation = newValue }
+    }
+
+    public var echoAvailable: Bool { audio.echoReference.state != .unavailable }
+    public var echoStatusText: String { audio.echoReference.statusText }
+
+    /// Опора не идёт (нет звука или нет разрешения) — показать кнопку настроек.
+    public var echoNeedsAttention: Bool {
+        switch audio.echoReference.state {
+        case .running(signal: false), .failed: true
+        case .running(signal: true), .off, .unavailable: false
+        }
+    }
+
+    public func openEchoSettings() {
+        audio.echoReference.openSettings()
+    }
+
     public var noiseSuppression: Bool {
         get { audio.controller.processing.noiseSuppression }
         set { audio.controller.processing.noiseSuppression = newValue }

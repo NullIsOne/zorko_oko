@@ -201,3 +201,40 @@ public final class FakeInputVolume: InputVolumeProviding, @unchecked Sendable {
         callbacks.forEach { $0() }
     }
 }
+
+/// Опора эхоподавления для тестов: звук «из динамиков» по команде.
+public final class FakeEchoReference: EchoReferenceSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var onChunk: (@Sendable (AudioChunk) -> Void)?
+    private var lockedStarts = 0
+    private var lockedStops = 0
+    public var failure: Error?
+
+    public init() {}
+
+    public var starts: Int { lock.withLock { lockedStarts } }
+    public var stops: Int { lock.withLock { lockedStops } }
+    public var isRunning: Bool { lock.withLock { onChunk != nil } }
+
+    public func start(onChunk: @escaping @Sendable (AudioChunk) -> Void) throws {
+        if let failure {
+            throw failure
+        }
+        lock.withLock {
+            self.onChunk = onChunk
+            lockedStarts += 1
+        }
+    }
+
+    public func stop() {
+        lock.withLock {
+            onChunk = nil
+            lockedStops += 1
+        }
+    }
+
+    public func emit(_ chunk: AudioChunk) {
+        let callback = lock.withLock { onChunk }
+        callback?(chunk)
+    }
+}

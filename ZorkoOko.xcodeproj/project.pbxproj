@@ -13,8 +13,8 @@
 		A10000000000000000000105 /* ZorkoInput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000304 /* ZorkoInput */; };
 		A10000000000000000000106 /* ZorkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000305 /* ZorkoProcessing */; };
 		A10000000000000000000107 /* ZvonkoKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000306 /* ZvonkoKit */; };
-		A10000000000000000000109 /* ZvonkoOutput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000307 /* ZvonkoOutput */; };
 		A10000000000000000000108 /* ZvonkoMicPlugIn.driver in Embed Zvonko Microphone */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* ZvonkoMicPlugIn.driver */; };
+		A10000000000000000000109 /* ZvonkoOutput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000307 /* ZvonkoOutput */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -42,6 +42,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		01B2CEA330D5190600041911 /* ZorkoOko-Info.plist */ = {isa = PBXFileReference; path = "ZorkoOko-Info.plist"; sourceTree = "<group>"; };
 		A10000000000000000000020 /* ZorkoOko.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZorkoOko.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = io.github.nullisone.zorkooko.camera.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000022 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
@@ -128,6 +129,7 @@
 		A10000000000000000000010 = {
 			isa = PBXGroup;
 			children = (
+				01B2CEA330D5190600041911 /* ZorkoOko-Info.plist */,
 				A10000000000000000000801 /* App */,
 				A10000000000000000000802 /* CameraExtension */,
 				A10000000000000000000803 /* ZvonkoMicPlugIn */,
@@ -478,12 +480,13 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "ZorkoOko-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Zorko Oko";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Zorko Oko uses your cameras (webcam, built-in camera, iPhone) as a source for the Zorko Camera virtual camera.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -507,12 +510,13 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "ZorkoOko-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Zorko Oko";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Zorko Oko uses your cameras (webcam, built-in camera, iPhone) as a source for the Zorko Camera virtual camera.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -581,7 +585,7 @@
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZvonkoMicPlugIn/Info.plist;
-				INSTALL_PATH = /Library/Audio/Plug-Ins/HAL;
+				INSTALL_PATH = "/Library/Audio/Plug-Ins/HAL";
 				MARKETING_VERSION = 0.3;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.nullisone.zvonko.micplugin;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -598,7 +602,7 @@
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ZvonkoMicPlugIn/Info.plist;
-				INSTALL_PATH = /Library/Audio/Plug-Ins/HAL;
+				INSTALL_PATH = "/Library/Audio/Plug-Ins/HAL";
 				MARKETING_VERSION = 0.3;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.nullisone.zvonko.micplugin;
 				PRODUCT_NAME = "$(TARGET_NAME)";

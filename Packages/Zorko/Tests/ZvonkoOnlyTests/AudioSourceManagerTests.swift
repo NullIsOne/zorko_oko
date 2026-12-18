@@ -40,8 +40,11 @@ final class AudioFixture {
         },
         deviceExists: { [unowned self] uid in presentDevices.contains(uid) },
         installer: installer,
-        inputVolume: inputVolume
+        inputVolume: inputVolume,
+        makeEchoReference: { [unowned self] in echoSource }
     )
+
+    let echoSource = FakeEchoReference()
 
     let inputVolume = FakeInputVolume(["usb-headset": 0.33])
 

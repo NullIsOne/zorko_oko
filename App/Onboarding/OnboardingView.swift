@@ -32,6 +32,7 @@ struct OnboardingView: View {
             outputRow
             cameraRow
             microphoneRow
+            systemAudioRow
             virtualMicrophoneRow
 
             HStack {
@@ -107,6 +108,27 @@ private extension OnboardingView {
             granted: microphone.isGranted,
             actionTitle: microphone.status == .notDetermined ? "Разрешить" : "Открыть настройки",
             action: { microphone.request() }
+        )
+    }
+
+    /// «Запись системного звука» — опора эхоподавления (macOS 14.2+). Отдельного запроса у macOS нет:
+    /// разрешение спрашивается при первом запуске записи, поэтому «Разрешить» включает эхоподавление.
+    var systemAudioRow: some View {
+        let audio = model.audio
+        return PermissionRow(
+            title: "Запись системного звука",
+            reason: "Чтобы убрать эхо: Zorko Oko слышит, что играет из динамиков Mac, и вычитает это из микрофона. "
+                + "Ничего не записывается и не сохраняется.",
+            status: audio.echoStatusText,
+            granted: audio.echoCancellation && audio.echoAvailable && !audio.echoNeedsAttention,
+            actionTitle: audio.echoCancellation ? "Открыть настройки" : "Разрешить",
+            action: {
+                if audio.echoCancellation {
+                    audio.openEchoSettings()
+                } else {
+                    audio.echoCancellation = true
+                }
+            }
         )
     }
 

@@ -17,6 +17,8 @@ public final class AudioContainer {
     public let installer: MicPlugInInstaller
     /// Системная громкость открытого микрофона (ползунок и подсказка в окне «Звук»).
     public let microphoneVolume: MicrophoneVolumeController
+    /// Опора эхоподавления: запись системного звука.
+    public let echoReference: EchoReferenceController
 
     /// `makeSink`, `deviceExists` и `installer` подменяются в тестах: без них идёт настоящий Core Audio.
     public init(settings: AudioSettingsStore,
@@ -27,7 +29,8 @@ public final class AudioContainer {
                 makeSink: @escaping () -> any AudioSink = { DeviceAudioSink.zvonkoMicrophone() },
                 deviceExists: @escaping (String) -> Bool = { AudioHAL.deviceID(forUID: $0) != nil },
                 installer: MicPlugInInstaller? = nil,
-                inputVolume: any InputVolumeProviding = SystemInputVolume()) {
+                inputVolume: any InputVolumeProviding = SystemInputVolume(),
+                makeEchoReference: (() -> any EchoReferenceSource)? = EchoReferenceController.liveSourceFactory) {
         let controller = AudioController(processor: AudioProcessor(pipeline: AudioPipeline(settings: settings.processing)))
         self.settings = settings
         self.permission = permission
@@ -39,7 +42,12 @@ public final class AudioContainer {
         self.installer = installer ?? MicPlugInInstaller(
             deviceExists: { deviceExists(ZvonkoIdentity.microphoneUID) }
         )
-        controller.onProcessingChange = { settings.processing = $0 }
+        let echoReference = EchoReferenceController(pipeline: controller.processor.pipeline, makeSource: makeEchoReference)
+        self.echoReference = echoReference
+        controller.onProcessingChange = { processing in
+            settings.processing = processing
+            echoReference.setEnabled(processing.echoCancellation)
+        }
         let microphoneVolume = MicrophoneVolumeController(provider: inputVolume)
         self.microphoneVolume = microphoneVolume
         sources.onInputFormatChange = { format in
@@ -57,9 +65,11 @@ public final class AudioContainer {
     public func start() {
         output.start()
         sources.start()
+        echoReference.setEnabled(controller.processing.echoCancellation)
     }
 
     public func shutdown() {
+        echoReference.stop()
         sources.shutdown()
         output.shutdown()
     }

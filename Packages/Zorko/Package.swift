@@ -58,10 +58,16 @@ let package = Package(
             exclude: ["COPYING", "README.md"],
             cSettings: [.unsafeFlags(["-w"])]
         ),
+        // Сторонний C-код звука (BSD): эхоподавление SpeexDSP (MDF и препроцессор остаточного эха).
+        .target(
+            name: "CSpeexDSP",
+            exclude: ["COPYING", "README.md"],
+            cSettings: [.define("FLOATING_POINT"), .define("USE_SMALLFT"), .define("EXPORT", to: ""), .unsafeFlags(["-w"])]
+        ),
 
         // Уровень 2, звук: без видео, Vision и Core Image.
         .target(name: "ZvonkoInput", dependencies: ["ZorkoCore"]),
-        .target(name: "ZvonkoProcessing", dependencies: ["ZorkoCore", "CRNNoise"]),
+        .target(name: "ZvonkoProcessing", dependencies: ["ZorkoCore", "CRNNoise", "CSpeexDSP"]),
         .target(name: "ZvonkoOutput", dependencies: ["ZorkoCore"]),
 
         // Общие сервисы звука: сборка звуковой части для Zorko Oko и будущего Zvonko.

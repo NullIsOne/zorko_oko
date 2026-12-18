@@ -74,9 +74,23 @@ private extension AudioView {
         }
     }
 
-    /// Шумоподавление RNNoise, автоусиление с ограничителем, шумовой порог.
+    /// Эхоподавление, шумоподавление RNNoise, автоусиление с ограничителем, шумовой порог.
     var cleanupSection: some View {
         Section("Чистка звука") {
+            Toggle("Эхоподавление", isOn: $viewModel.echoCancellation)
+                .disabled(!viewModel.echoAvailable)
+                .help("Собеседник не слышит себя из ваших динамиков")
+            if viewModel.echoCancellation || !viewModel.echoAvailable {
+                HStack {
+                    Text(viewModel.echoStatusText)
+                        .font(.caption)
+                        .foregroundStyle(viewModel.echoNeedsAttention ? .orange : .secondary)
+                    Spacer()
+                    if viewModel.echoNeedsAttention {
+                        Button("Открыть настройки") { viewModel.openEchoSettings() }
+                    }
+                }
+            }
             Toggle("Шумоподавление", isOn: $viewModel.noiseSuppression)
             if viewModel.noiseSuppression {
                 LabeledContent("Сила") {

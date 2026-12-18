@@ -25,6 +25,23 @@
         }
       }
     },
+    "NSAudioCaptureUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zorko Oko listens to what your Mac plays through the speakers to remove echo from the Zvonko Microphone. Nothing is recorded or saved."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zorko Oko слышит, что играет из динамиков Mac, чтобы убрать эхо из «Zvonko Microphone». Ничего не записывается и не сохраняется."
+          }
+        }
+      }
+    },
     "NSCameraUsageDescription" : {
       "extractionState" : "manual",
       "localizations" : {

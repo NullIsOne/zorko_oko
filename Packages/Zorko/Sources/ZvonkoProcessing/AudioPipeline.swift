@@ -16,9 +16,9 @@ public struct AudioLevels: Sendable, Equatable {
     public static let silence = AudioLevels(input: .silence, output: .silence)
 }
 
-/// Звуковой конвейер: кусок от источника → громкость → моно → 48 кГц → шумоподавление RNNoise → автоусиление
-/// с ограничителем → шумовой порог → громкость после обработки → вывод (`AudioSink`). Дальше (шаги 4–8 этапа 0.3)
-/// сюда встают эхоподавление, луч и смена голоса.
+/// Звуковой конвейер: кусок от источника → громкость → моно → 48 кГц → эхоподавление (если есть опора)
+/// → шумоподавление RNNoise → автоусиление с ограничителем → шумовой порог → громкость после обработки → вывод
+/// (`AudioSink`). Дальше (шаги 6–8 этапа 0.3) сюда встают луч и смена голоса.
 ///
 /// Вызывается на рабочем потоке источника (не на потоке реального времени). Замок держится только на время
 /// обработки куска, на главный поток ничего не ждёт. Каждая обработка работает, только когда включена.
@@ -28,6 +28,9 @@ public final class AudioPipeline: @unchecked Sendable {
     private var outputMeter = AudioLevelMeter()
     private var resampler: AudioResampler?
     private var suppressor: NoiseSuppressor?
+    private var echo: EchoCanceller?
+    private var referenceResampler: AudioResampler?
+    private var lastReferenceAt: TimeInterval = -.infinity
     private let autoGain = AutoGain()
     private let gate = NoiseGate()
     private var lockedSink: (any AudioSink)?
@@ -51,12 +54,42 @@ public final class AudioPipeline: @unchecked Sendable {
                 if !newValue.noiseSuppression {
                     suppressor = nil
                 }
+                if !newValue.echoCancellation {
+                    echo = nil
+                }
                 if newValue.autoGain != lockedSettings.autoGain {
                     autoGain.reset()
                 }
                 lockedSettings = newValue
             }
         }
+    }
+
+    /// Опора без звука дольше этого — эхоподавление не работает (нечего вычитать).
+    public static let referenceTimeout: TimeInterval = 1
+
+    /// Опора для эхоподавления: что играет из динамиков (запись системного звука). Любая частота и каналы.
+    /// Зовётся с потока опоры.
+    public func pushReference(_ chunk: AudioChunk) {
+        lock.withLock {
+            guard lockedSettings.echoCancellation else {
+                return
+            }
+            if referenceResampler?.inputRate != chunk.sampleRate {
+                referenceResampler = AudioResampler(inputRate: chunk.sampleRate)
+            }
+            let mono = AudioMix.mono(chunk)
+            let samples = referenceResampler?.process(mono) ?? mono
+            let canceller = echo ?? EchoCanceller()
+            echo = canceller
+            canceller.pushReference(samples)
+            lastReferenceAt = ProcessInfo.processInfo.systemUptime
+        }
+    }
+
+    /// Эхоподавление сейчас работает: включено и опора идёт.
+    public var isEchoCancelling: Bool {
+        lock.withLock { lockedSettings.echoCancellation && hasFreshReference }
     }
 
     /// Громкость после обработки (последний кусок).
@@ -92,6 +125,7 @@ public final class AudioPipeline: @unchecked Sendable {
             outputMeter.reset()
             resampler = nil
             suppressor = nil
+            echo?.reset()
             autoGain.reset()
             gate.reset()
             lockedOutputLevel = .silence
@@ -102,6 +136,11 @@ public final class AudioPipeline: @unchecked Sendable {
 // MARK: - Private
 
 private extension AudioPipeline {
+    /// Под `lock`.
+    var hasFreshReference: Bool {
+        ProcessInfo.processInfo.systemUptime - lastReferenceAt < Self.referenceTimeout
+    }
+
     /// Под `lock`.
     func resample(_ mono: [Float], rate: Double) -> [Float] {
         if resampler?.inputRate != rate {
@@ -114,6 +153,9 @@ private extension AudioPipeline {
     func clean(_ input: [Float]) -> [Float] {
         let settings = lockedSettings
         var samples = input
+        if settings.echoCancellation, hasFreshReference, let echo {
+            samples = echo.process(samples)
+        }
         if settings.noiseSuppression {
             let suppressor = self.suppressor ?? NoiseSuppressor()
             self.suppressor = suppressor
