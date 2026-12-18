@@ -33,7 +33,7 @@ public final class AppContainer {
                 makeCamera: @escaping (String) -> any VideoSource,
                 listCameras: @escaping () -> [CameraInfo],
                 audio: AudioContainer,
-                analyzer: FrameAnalyzer? = HeadTracker(next: PersonMaskAnalyzer()),
+                analyzer: FrameAnalyzer? = FaceLandmarksAnalyzer(next: HeadTracker(next: PersonMaskAnalyzer())),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
         // Маска глубины считается на своей очереди: кадр её не ждёт.
         let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
@@ -47,7 +47,8 @@ public final class AppContainer {
                                      makeCamera: makeCamera, listCameras: listCameras)
         self.effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                          backgroundsDirectory: backgroundsDirectory)
-        if let tracker = analyzer as? HeadTracker {
+        // Цепочка: глаза и рот → положение головы → маска людей.
+        if let tracker = (analyzer as? HeadTracker) ?? ((analyzer as? FaceLandmarksAnalyzer)?.next as? HeadTracker) {
             Self.connectHeadTracker(tracker, to: audio)
         }
         bind()

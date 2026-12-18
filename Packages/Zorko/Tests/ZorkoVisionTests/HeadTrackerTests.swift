@@ -25,3 +25,22 @@ import ZorkoCore
         #expect(tracker.headDegrees == nil)
     }
 }
+
+@Suite struct FaceLandmarksTests {
+    /// Точки Vision даны в долях рамки лица — переводим в доли кадра.
+    @Test func pointsToImage() {
+        let box = CGRect(x: 0.4, y: 0.5, width: 0.2, height: 0.3)
+        let points = FaceLandmarksAnalyzer.imagePoints([CGPoint(x: 0, y: 0), CGPoint(x: 0.5, y: 1)], faceBox: box)
+        #expect(abs(points[0].x - 0.4) < 1e-9 && abs(points[0].y - 0.5) < 1e-9)
+        #expect(abs(points[1].x - 0.5) < 1e-9 && abs(points[1].y - 0.8) < 1e-9)
+    }
+
+    /// Без требования ориентиров кадр уходит дальше без лица.
+    @Test func noLandmarksWithoutRequirement() throws {
+        let analyzer = FaceLandmarksAnalyzer(next: nil)
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 64, 48, kCVPixelFormatType_32BGRA, nil, &buffer)
+        let out = analyzer.analyze(VideoFrame(pixelBuffer: try #require(buffer)), requirements: [])
+        #expect(out.face == nil)
+    }
+}

@@ -180,6 +180,12 @@ public final class EffectsViewModel {
         set { effects.settings.speechReactive = newValue }
     }
 
+    /// Мягкая приватность: глаза и рот видны поверх силуэта, стилизации и голограммы.
+    public var showFaceFeatures: Bool {
+        get { effects.settings.showFaceFeatures }
+        set { effects.settings.showFaceFeatures = newValue }
+    }
+
     /// Голограмма заменяет весь кадр, поэтому фон и стена при ней не действуют.
     public var backgroundOverridden: Bool { privacy == .hologram && hologramAvailable }
 }

@@ -311,7 +311,8 @@ private extension EffectProcessor {
             return image
         }
         if configuration.isHologramActive {
-            return hologramImage(frame, configuration: configuration, extent: image.extent)
+            let hologram = hologramImage(frame, configuration: configuration, extent: image.extent)
+            return withFaceFeatures(hologram, original: image, frame: frame, configuration: configuration)
         }
         var output = image
         if configuration.isNightActive {
@@ -325,7 +326,32 @@ private extension EffectProcessor {
             : nil
         var effect = PersonEffect(settings: configuration.settings, images: images)
         effect.speech = configuration.activeSpeech
-        return effect.apply(to: output, mask: mask)
+        let applied = effect.apply(to: output, mask: mask)
+        return withFaceFeatures(applied, original: output, frame: frame, configuration: configuration)
+    }
+
+    /// Мягкая приватность: глаза и рот из настоящего кадра поверх эффекта, со светлым тонким контуром.
+    /// Рот открывается по громкости речи. Ориентиров нет (лицо не найдено) — эффект как есть.
+    func withFaceFeatures(_ effected: CIImage, original: CIImage, frame: VideoFrame,
+                          configuration: EffectsConfiguration) -> CIImage {
+        guard configuration.showsFaceFeatures, let face = frame.face,
+              let mask = FaceFeatureMask.image(face, size: effected.extent.size, mouthOpen: configuration.speech.pulse)
+        else {
+            return effected
+        }
+        let extent = effected.extent
+        let blend = CIFilter.blendWithRedMask()
+        blend.inputImage = original
+        blend.backgroundImage = effected
+        blend.maskImage = mask
+        let composed = blend.outputImage?.cropped(to: extent) ?? effected
+        // Контур: край маски чуть светлее, чтобы глаза и рот читались на любом фоне.
+        let edge = mask.applyingFilter("CIMorphologyGradient", parameters: [kCIInputRadiusKey: 1.5]).cropped(to: extent)
+        let outline = CIFilter.blendWithRedMask()
+        outline.inputImage = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.6)).cropped(to: extent)
+        outline.backgroundImage = composed
+        outline.maskImage = edge
+        return outline.outputImage?.cropped(to: extent) ?? composed
     }
 
     /// Голограмма вместо кадра: шейдер по глубине плюс свечение. Глубины ещё нет — чёрный кадр.

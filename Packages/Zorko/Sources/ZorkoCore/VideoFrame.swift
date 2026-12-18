@@ -11,13 +11,16 @@ public struct VideoFrame: @unchecked Sendable {
     public var depth: DepthFrame?
     /// Маска людей, которых оставляем в кадре: OneComponent8, 255 — человек. Размер может отличаться от кадра.
     public var personMask: CVPixelBuffer?
+    /// Глаза и рот самого крупного лица (Vision), если их просили эффекты.
+    public var face: FaceFeatures?
 
     public init(pixelBuffer: CVPixelBuffer, time: CMTime = CMClockGetTime(CMClockGetHostTimeClock()),
-                depth: DepthFrame? = nil, personMask: CVPixelBuffer? = nil) {
+                depth: DepthFrame? = nil, personMask: CVPixelBuffer? = nil, face: FaceFeatures? = nil) {
         self.pixelBuffer = pixelBuffer
         self.time = time
         self.depth = depth
         self.personMask = personMask
+        self.face = face
     }
 
     public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }

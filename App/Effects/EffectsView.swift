@@ -144,6 +144,8 @@ private extension EffectsView {
             if viewModel.privacy != .off {
                 Toggle("В такт речи", isOn: $viewModel.speechReactive)
                     .help("Силуэт пульсирует, голограмма светится, контур стилизации вспыхивает, когда вы говорите")
+                Toggle("Показывать глаза и рот", isOn: $viewModel.showFaceFeatures)
+                    .help("Собеседнику видны глаза и рот, остальное скрыто; рот открывается, когда вы говорите")
             }
         } header: {
             Text("Приватность")

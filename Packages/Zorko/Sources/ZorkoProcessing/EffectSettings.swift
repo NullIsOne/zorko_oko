@@ -116,6 +116,8 @@ public struct EffectSettings: Codable, Equatable, Sendable {
     public var hologramStyle: HologramStyle = .lines
     /// Приватность в такт речи: силуэт пульсирует контуром, голограмма светится, контур стилизации вспыхивает.
     public var speechReactive = true
+    /// Мягкая приватность: глаза и рот остаются видны поверх силуэта, стилизации и голограммы.
+    public var showFaceFeatures = false
 
     public init() {}
 
@@ -136,6 +138,7 @@ public struct EffectSettings: Codable, Equatable, Sendable {
         silhouetteColor = try container.decodeIfPresent(RGB.self, forKey: .silhouetteColor) ?? defaults.silhouetteColor
         hologramStyle = try container.decodeIfPresent(HologramStyle.self, forKey: .hologramStyle) ?? defaults.hologramStyle
         speechReactive = try container.decodeIfPresent(Bool.self, forKey: .speechReactive) ?? defaults.speechReactive
+        showFaceFeatures = try container.decodeIfPresent(Bool.self, forKey: .showFaceFeatures) ?? defaults.showFaceFeatures
     }
 
     /// Радиус размытия в пикселях кадра 640×480.
@@ -184,6 +187,15 @@ public struct EffectsConfiguration: Equatable, Sendable {
     /// Kinect: маска по порогу глубины с краями от Vision (в цвете). Вебка: маска Vision,
     /// со стеной — только самый крупный человек. Голограмме нужна только глубина. Без эффектов — ничего.
     public var requirements: FrameRequirements {
+        baseRequirements.union(showsFaceFeatures ? .faceLandmarks : [])
+    }
+
+    /// Мягкая приватность работает поверх силуэта, стилизации и голограммы.
+    public var showsFaceFeatures: Bool {
+        settings.showFaceFeatures && (settings.privacyNeedsMask || isHologramActive)
+    }
+
+    var baseRequirements: FrameRequirements {
         if isHologramActive {
             return [.depth]
         }
