@@ -22,6 +22,7 @@ let package = Package(
         .library(name: "ZorkoCore", targets: ["ZorkoCore"]),
         .library(name: "ZorkoInput", targets: ["ZorkoInput"]),
         .library(name: "ZorkoInputKinect", targets: ["ZorkoInputKinect"]),
+        .library(name: "ZorkoKinectDevice", targets: ["ZorkoKinectDevice"]),
         .library(name: "ZorkoOutput", targets: ["ZorkoOutput"]),
         .library(name: "ZorkoVision", targets: ["ZorkoVision"]),
         .library(name: "ZorkoProcessing", targets: ["ZorkoProcessing"]),
@@ -41,11 +42,19 @@ let package = Package(
         // Уровень 3: общие типы.
         .target(name: "ZorkoCore"),
 
+        // Общее устройство Kinect для картинки и звука: одно открытое устройство libfreenect с повторами,
+        // мотором и светодиодом. Им пользуются ZorkoInputKinect (видео) и ZvonkoInputKinect (микрофоны).
+        .target(
+            name: "ZorkoKinectDevice",
+            dependencies: ["ZorkoCore", "CLibFreenect"],
+            linkerSettings: homebrewLib
+        ),
+
         // Уровень 2: модули одного уровня, зависят только от ZorkoCore.
         .target(name: "ZorkoInput", dependencies: ["ZorkoCore"]),
         .target(
             name: "ZorkoInputKinect",
-            dependencies: ["ZorkoInput", "ZorkoCore", "CLibFreenect"],
+            dependencies: ["ZorkoInput", "ZorkoCore", "ZorkoKinectDevice", "CLibFreenect"],
             linkerSettings: homebrewLib
         ),
         .target(name: "ZorkoOutput", dependencies: ["ZorkoCore"]),

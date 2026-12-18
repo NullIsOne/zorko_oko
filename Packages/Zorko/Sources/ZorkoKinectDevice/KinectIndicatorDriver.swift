@@ -1,8 +1,7 @@
 import CLibFreenect
 import Foundation
-import ZorkoInput
 
-/// Ведёт индикатор записи (`IndicatorState`) на светодиоде Kinect.
+/// Ведёт индикатор записи на светодиоде Kinect: `recording` — мигает красным, иначе ровный зелёный.
 ///
 /// На 1473 libfreenect управляет светодиодом через аудиочасть, и у прошивки только четыре состояния:
 /// выключен, зелёный, красный, мигает зелёным (`fnusb_set_led_alt` в libfreenect 0.7.5). Жёлтый там
@@ -14,28 +13,27 @@ import ZorkoInput
 struct KinectIndicatorDriver {
     static let blinkInterval: TimeInterval = 0.5
 
-    private var target: IndicatorState?
+    private var target: Bool?
     private var lastToggleAt: TimeInterval = 0
     private var redIsOn = false
 
-    mutating func set(_ indicator: IndicatorState, device: OpaquePointer, now: TimeInterval) {
-        guard indicator != target else {
+    mutating func set(recording: Bool, device: OpaquePointer, now: TimeInterval) {
+        guard recording != target else {
             return
         }
-        target = indicator
-        switch indicator {
-        case .idle:
-            send(LED_GREEN, device: device)
-        case .recording:
+        target = recording
+        if recording {
             redIsOn = true
             lastToggleAt = now
             send(LED_RED, device: device)
+        } else {
+            send(LED_GREEN, device: device)
         }
     }
 
     /// Вызывать в каждом проходе цикла событий.
     mutating func tick(device: OpaquePointer, now: TimeInterval) {
-        guard target == .recording, now - lastToggleAt >= Self.blinkInterval else {
+        guard target == true, now - lastToggleAt >= Self.blinkInterval else {
             return
         }
         lastToggleAt = now
