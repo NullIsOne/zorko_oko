@@ -28,7 +28,7 @@ public enum PreviewImage {
                                 rowBytes: CVPixelBufferGetBytesPerRow(buffer))
         var dst = vImage_Buffer(data: destination, height: vImagePixelCount(height),
                                 width: vImagePixelCount(width), rowBytes: context.bytesPerRow)
-        guard vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError else {
+        guard vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageDoNotTile)) == kvImageNoError else {
             return nil
         }
         return context.makeImage()

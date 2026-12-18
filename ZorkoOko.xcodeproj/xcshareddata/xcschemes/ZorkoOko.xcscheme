@@ -98,6 +98,56 @@
                ReferencedContainer = "container:Packages/Zorko">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ZvonkoInputTests"
+               BuildableName = "ZvonkoInputTests"
+               BlueprintName = "ZvonkoInputTests"
+               ReferencedContainer = "container:Packages/Zorko">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ZvonkoInputKinectTests"
+               BuildableName = "ZvonkoInputKinectTests"
+               BlueprintName = "ZvonkoInputKinectTests"
+               ReferencedContainer = "container:Packages/Zorko">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ZvonkoProcessingTests"
+               BuildableName = "ZvonkoProcessingTests"
+               BlueprintName = "ZvonkoProcessingTests"
+               ReferencedContainer = "container:Packages/Zorko">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ZvonkoOutputTests"
+               BuildableName = "ZvonkoOutputTests"
+               BlueprintName = "ZvonkoOutputTests"
+               ReferencedContainer = "container:Packages/Zorko">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ZvonkoOnlyTests"
+               BuildableName = "ZvonkoOnlyTests"
+               BlueprintName = "ZvonkoOnlyTests"
+               ReferencedContainer = "container:Packages/Zorko">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

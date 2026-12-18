@@ -2,15 +2,21 @@ import Foundation
 import ZorkoCore
 import ZorkoInput
 import ZorkoProcessing
+import ZvonkoKit
 
 /// Настройки приложения поверх `UserDefaults`. Ключи те же, что в 0.1, поэтому выбор пользователя
 /// переживает обновление. В тестах — свой `UserDefaults(suiteName:)`.
 @MainActor
 public final class SettingsStore {
+    /// Настройки звука (выбор микрофона, мост) — в том же `UserDefaults`, но своим типом из ZvonkoKit,
+    /// чтобы звуковая часть собиралась без картинки.
+    public let audio: AudioSettingsStore
+
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.audio = AudioSettingsStore(defaults: defaults)
     }
 
     public var selection: SourceSelection {

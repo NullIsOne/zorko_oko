@@ -15,6 +15,8 @@ struct EffectsView: View {
         VStack(alignment: .leading, spacing: 14) {
             PreviewView(image: viewModel.preview)
                 .frame(maxWidth: .infinity)
+                .onAppear { viewModel.previewVisibilityChanged(true) }
+                .onDisappear { viewModel.previewVisibilityChanged(false) }
             Text(viewModel.maskSourceText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -140,6 +142,12 @@ private extension EffectsView {
                 .disabled(!viewModel.hologramAvailable)
             case .off, .stylized:
                 EmptyView()
+            }
+            if viewModel.privacy != .off {
+                Toggle("В такт речи", isOn: $viewModel.speechReactive)
+                    .help("Силуэт пульсирует, контур стилизации вспыхивает, у голограммы от рта бегут волны, точки разлетаются")
+                Toggle("Показывать глаза и рот", isOn: $viewModel.showFaceFeatures)
+                    .help("Собеседнику видны глаза и рот, остальное скрыто; рот открывается, когда вы говорите")
             }
         } header: {
             Text("Приватность")

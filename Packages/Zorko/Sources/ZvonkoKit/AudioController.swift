@@ -1,0 +1,114 @@
+import Foundation
+import Observation
+import ZorkoCore
+import ZvonkoProcessing
+
+/// Принимает звук от источника на его потоке и прогоняет через `AudioPipeline`. Громкость наружу —
+/// не чаще `levelInterval`, чтобы не дёргать главный поток на каждый кусок.
+public final class AudioProcessor: AudioSourceOutput, @unchecked Sendable {
+    public static let levelInterval: TimeInterval = 1.0 / 30
+
+    public let pipeline: AudioPipeline
+
+    private let lock = NSLock()
+    private var lastLevelAt: TimeInterval = -.infinity
+    private var lockedOnLevel: (@Sendable (AudioLevels) -> Void)?
+
+    public init(pipeline: AudioPipeline = AudioPipeline()) {
+        self.pipeline = pipeline
+    }
+
+    /// Громкость до и после обработки; вызывается на потоке источника.
+    public var onLevel: (@Sendable (AudioLevels) -> Void)? {
+        get { lock.withLock { lockedOnLevel } }
+        set { lock.withLock { lockedOnLevel = newValue } }
+    }
+
+    public func push(_ chunk: AudioChunk) {
+        let levels = pipeline.processLevels(chunk)
+        let callback = lock.withLock { () -> (@Sendable (AudioLevels) -> Void)? in
+            guard chunk.time - lastLevelAt >= Self.levelInterval || chunk.time < lastLevelAt else {
+                return nil
+            }
+            lastLevelAt = chunk.time
+            return lockedOnLevel
+        }
+        callback?(levels)
+    }
+
+    public func sourceChanged() {
+        pipeline.reset()
+        let callback = lock.withLock { () -> (@Sendable (AudioLevels) -> Void)? in
+            lastLevelAt = -.infinity
+            return lockedOnLevel
+        }
+        callback?(.silence)
+    }
+}
+
+/// Громкость для панели, окна «Звук» и (через приложение) для эффектов картинки. На главном потоке.
+@MainActor @Observable
+public final class AudioController {
+    /// Громкость источника, до обработки.
+    public private(set) var level = AudioLevel.silence
+    /// Громкость после чистки звука — то, что слышит звонок.
+    public private(set) var outputLevel = AudioLevel.silence
+    /// Откуда звук (массив микрофонов Kinect).
+    public private(set) var direction: SoundDirection?
+    /// Куда смотрит луч, °; nil — луча нет.
+    public private(set) var beam: Double?
+
+    /// Положение головы для луча «за мной»; задаёт приложение с картинкой (Zorko Oko).
+    public var headDirection: (any HeadDirectionProvider)? {
+        didSet { processor.pipeline.headDirection = headDirection }
+    }
+
+    /// Громкость после чистки и автоусиления — для приватности в такт речи (шаг 7): уровень речи у любого
+    /// источника одинаковый, Kinect с −58 dBFS тоже пульсирует. На главном потоке.
+    @ObservationIgnored public var onLevel: ((AudioLevel) -> Void)?
+
+    @ObservationIgnored public let processor: AudioProcessor
+
+    public init(processor: AudioProcessor = AudioProcessor()) {
+        self.processor = processor
+        self.processing = processor.pipeline.settings
+        processor.onLevel = { [weak self] levels in
+            Task { @MainActor in
+                self?.levelsChanged(levels)
+            }
+        }
+    }
+
+    /// Настройки чистки звука (окно «Звук»): сразу уходят в конвейер.
+    public var processing: AudioProcessingSettings {
+        didSet {
+            if processing != oldValue {
+                processor.pipeline.settings = processing
+                onProcessingChange?(processing)
+            }
+        }
+    }
+
+    /// Настройки поменялись — сохранить.
+    @ObservationIgnored public var onProcessingChange: ((AudioProcessingSettings) -> Void)?
+}
+
+// MARK: - Private
+
+private extension AudioController {
+    func levelsChanged(_ levels: AudioLevels) {
+        if levels.input != level {
+            level = levels.input
+        }
+        if levels.output != outputLevel {
+            outputLevel = levels.output
+        }
+        if levels.direction != direction {
+            direction = levels.direction
+        }
+        if levels.beam != beam {
+            beam = levels.beam
+        }
+        onLevel?(levels.speech)
+    }
+}

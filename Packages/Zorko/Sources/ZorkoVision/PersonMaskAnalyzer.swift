@@ -198,7 +198,7 @@ enum MaskMath {
                                    width: vImagePixelCount(CVPixelBufferGetWidth(labels)),
                                    rowBytes: CVPixelBufferGetBytesPerRow(labels))
         guard source.data != nil,
-              vImageHistogramCalculation_Planar8(&source, &histogram, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+              vImageHistogramCalculation_Planar8(&source, &histogram, vImage_Flags(kvImageDoNotTile)) == kvImageNoError
         else {
             return nil
         }
@@ -229,8 +229,8 @@ enum MaskMath {
                                            width: vImagePixelCount(labelWidth), rowBytes: labelWidth)
                 var scaled = vImage_Buffer(data: scaledBytes.baseAddress, height: vImagePixelCount(height),
                                            width: vImagePixelCount(width), rowBytes: width)
-                vImageTableLookUp_Planar8(&buffer, &buffer, table, vImage_Flags(kvImageNoFlags))
-                vImageScale_Planar8(&buffer, &scaled, nil, vImage_Flags(kvImageEdgeExtend))
+                vImageTableLookUp_Planar8(&buffer, &buffer, table, vImage_Flags(kvImageDoNotTile))
+                vImageScale_Planar8(&buffer, &scaled, nil, vImage_Flags(kvImageEdgeExtend | kvImageDoNotTile))
                 count = width * height
             }
         }

@@ -13,6 +13,8 @@ public struct FrameRequirements: OptionSet, Sendable, Hashable {
     public static let personMask = FrameRequirements(rawValue: 1 << 1)
     /// В маске только самый крупный человек («невидимая стена» без глубины).
     public static let largestPersonOnly = FrameRequirements(rawValue: 1 << 2)
+    /// Глаза и рот (`VideoFrame.face`) для мягкой приватности.
+    public static let faceLandmarks = FrameRequirements(rawValue: 1 << 3)
 }
 
 /// Шаг конвейера до обработки: добавляет к кадру то, что требуют эффекты (маску Vision).

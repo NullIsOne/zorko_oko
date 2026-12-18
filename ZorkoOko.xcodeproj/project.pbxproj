@@ -12,9 +12,38 @@
 		A10000000000000000000104 /* ZorkoCore in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000303 /* ZorkoCore */; };
 		A10000000000000000000105 /* ZorkoInput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000304 /* ZorkoInput */; };
 		A10000000000000000000106 /* ZorkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000305 /* ZorkoProcessing */; };
+		A10000000000000000000107 /* ZvonkoKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000306 /* ZvonkoKit */; };
+		A10000000000000000000108 /* ZvonkoMicPlugIn.driver in Embed Zvonko Microphone */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* ZvonkoMicPlugIn.driver */; };
+		A10000000000000000000109 /* ZvonkoOutput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000307 /* ZvonkoOutput */; };
+		A1000000000000000000010A /* ZvonkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000308 /* ZvonkoProcessing */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		A10000000000000000000451 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000503;
+			remoteInfo = ZvonkoMicPlugIn;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A10000000000000000000651 /* Embed Zvonko Microphone */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/Audio;
+			dstSubfolderSpec = 1;
+			files = (
+				A10000000000000000000108 /* ZvonkoMicPlugIn.driver in Embed Zvonko Microphone */,
+			);
+			name = "Embed Zvonko Microphone";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		01B2CEA330D5190600041911 /* ZorkoOko-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "ZorkoOko-Info.plist"; sourceTree = "<group>"; };
 		A10000000000000000000020 /* ZorkoOko.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZorkoOko.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = io.github.nullisone.zorkooko.camera.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000022 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
@@ -22,6 +51,7 @@
 		A10000000000000000000024 /* Zorko */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = Zorko; sourceTree = "<group>"; };
 		A10000000000000000000025 /* embed-libfreenect.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "embed-libfreenect.sh"; sourceTree = "<group>"; };
 		A10000000000000000000026 /* swiftlint.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = swiftlint.sh; sourceTree = "<group>"; };
+		A10000000000000000000027 /* ZvonkoMicPlugIn.driver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZvonkoMicPlugIn.driver; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -31,6 +61,13 @@
 				Info.plist,
 			);
 			target = A10000000000000000000502 /* ZorkoCamera */;
+		};
+		A10000000000000000000702 /* Exceptions for "ZvonkoMicPlugIn" folder in "ZvonkoMicPlugIn" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A10000000000000000000503 /* ZvonkoMicPlugIn */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -48,6 +85,14 @@
 			path = CameraExtension;
 			sourceTree = "<group>";
 		};
+		A10000000000000000000803 /* ZvonkoMicPlugIn */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A10000000000000000000702 /* Exceptions for "ZvonkoMicPlugIn" folder in "ZvonkoMicPlugIn" target */,
+			);
+			path = ZvonkoMicPlugIn;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -59,6 +104,9 @@
 				A10000000000000000000103 /* ZorkoApp in Frameworks */,
 				A10000000000000000000105 /* ZorkoInput in Frameworks */,
 				A10000000000000000000106 /* ZorkoProcessing in Frameworks */,
+				A10000000000000000000107 /* ZvonkoKit in Frameworks */,
+				A10000000000000000000109 /* ZvonkoOutput in Frameworks */,
+				A1000000000000000000010A /* ZvonkoProcessing in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -70,14 +118,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000613 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		A10000000000000000000010 = {
 			isa = PBXGroup;
 			children = (
+				01B2CEA330D5190600041911 /* ZorkoOko-Info.plist */,
 				A10000000000000000000801 /* App */,
 				A10000000000000000000802 /* CameraExtension */,
+				A10000000000000000000803 /* ZvonkoMicPlugIn */,
 				A10000000000000000000012 /* Packages */,
 				A10000000000000000000013 /* Config */,
 				A10000000000000000000014 /* scripts */,
@@ -90,6 +147,7 @@
 			children = (
 				A10000000000000000000020 /* ZorkoOko.app */,
 				A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */,
+				A10000000000000000000027 /* ZvonkoMicPlugIn.driver */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -133,10 +191,12 @@
 				A10000000000000000000631 /* Resources */,
 				A10000000000000000000641 /* Embed libfreenect */,
 				A10000000000000000000642 /* Embed Zorko Camera */,
+				A10000000000000000000651 /* Embed Zvonko Microphone */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A10000000000000000000401 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000801 /* App */,
@@ -147,6 +207,9 @@
 				A10000000000000000000302 /* ZorkoApp */,
 				A10000000000000000000304 /* ZorkoInput */,
 				A10000000000000000000305 /* ZorkoProcessing */,
+				A10000000000000000000306 /* ZvonkoKit */,
+				A10000000000000000000307 /* ZvonkoOutput */,
+				A10000000000000000000308 /* ZvonkoProcessing */,
 			);
 			productName = ZorkoOko;
 			productReference = A10000000000000000000020 /* ZorkoOko.app */;
@@ -175,6 +238,26 @@
 			productReference = A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */;
 			productType = "com.apple.product-type.system-extension";
 		};
+		A10000000000000000000503 /* ZvonkoMicPlugIn */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000914 /* Build configuration list for PBXNativeTarget "ZvonkoMicPlugIn" */;
+			buildPhases = (
+				A10000000000000000000623 /* Sources */,
+				A10000000000000000000613 /* Frameworks */,
+				A10000000000000000000633 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000803 /* ZvonkoMicPlugIn */,
+			);
+			name = ZvonkoMicPlugIn;
+			productName = ZvonkoMicPlugIn;
+			productReference = A10000000000000000000027 /* ZvonkoMicPlugIn.driver */;
+			productType = "com.apple.product-type.bundle";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -190,6 +273,9 @@
 					};
 					A10000000000000000000502 = {
 						CreatedOnToolsVersion = 27.2;
+					};
+					A10000000000000000000503 = {
+						CreatedOnToolsVersion = 27.3;
 					};
 				};
 			};
@@ -213,6 +299,7 @@
 			targets = (
 				A10000000000000000000501 /* ZorkoOko */,
 				A10000000000000000000502 /* ZorkoCamera */,
+				A10000000000000000000503 /* ZvonkoMicPlugIn */,
 			);
 		};
 /* End PBXProject section */
@@ -226,6 +313,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A10000000000000000000632 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000633 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -309,7 +403,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000623 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A10000000000000000000401 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000503 /* ZvonkoMicPlugIn */;
+			targetProxy = A10000000000000000000451 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A10000000000000000000921 /* Debug */ = {
@@ -374,11 +483,13 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "ZorkoOko-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Zorko Oko";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Zorko Oko uses your cameras (webcam, built-in camera, iPhone) as a source for the Zorko Camera virtual camera.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -402,11 +513,13 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "ZorkoOko-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "Zorko Oko";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Zorko Oko uses your cameras (webcam, built-in camera, iPhone) as a source for the Zorko Camera virtual camera.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Zorko Oko uses your microphones (Mac, headset, webcam) as a source for the Zvonko Microphone virtual microphone.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -467,6 +580,40 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000951 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZvonkoMicPlugIn/Info.plist;
+				INSTALL_PATH = "/Library/Audio/Plug-Ins/HAL";
+				MARKETING_VERSION = 0.3;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.nullisone.zvonko.micplugin;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				WRAPPER_EXTENSION = driver;
+			};
+			name = Debug;
+		};
+		A10000000000000000000952 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZvonkoMicPlugIn/Info.plist;
+				INSTALL_PATH = "/Library/Audio/Plug-Ins/HAL";
+				MARKETING_VERSION = 0.3;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.nullisone.zvonko.micplugin;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				WRAPPER_EXTENSION = driver;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -493,6 +640,15 @@
 			buildConfigurations = (
 				A10000000000000000000941 /* Debug */,
 				A10000000000000000000942 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000914 /* Build configuration list for PBXNativeTarget "ZvonkoMicPlugIn" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000951 /* Debug */,
+				A10000000000000000000952 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -531,6 +687,21 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
 			productName = ZorkoProcessing;
+		};
+		A10000000000000000000306 /* ZvonkoKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZvonkoKit;
+		};
+		A10000000000000000000307 /* ZvonkoOutput */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZvonkoOutput;
+		};
+		A10000000000000000000308 /* ZvonkoProcessing */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZvonkoProcessing;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

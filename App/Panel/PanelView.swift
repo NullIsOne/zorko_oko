@@ -3,8 +3,9 @@ import SwiftUI
 import ZorkoApp
 import ZorkoCore
 import ZorkoInput
+import ZvonkoKit
 
-/// Панель в строке меню: источник, режимы Kinect, выходное разрешение, превью, статус.
+/// Панель в строке меню: источник, режимы Kinect, выходное разрешение, превью, статус, микрофон и его уровень.
 struct PanelView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -12,11 +13,15 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PreviewView(image: model.preview)
+                .onAppear { model.previewVisibilityChanged(true) }
+                .onDisappear { model.previewVisibilityChanged(false) }
             statusSection
             Divider()
             sourcePicker
             sourceSettings
             resolutionRow
+            Divider()
+            MicrophoneSection(viewModel: model.audio)
             Divider()
             footer
         }
@@ -25,6 +30,7 @@ struct PanelView: View {
         .onAppear {
             model.refreshCameras()
             model.permissions.refresh()
+            model.audio.refresh()
         }
     }
 }
@@ -128,6 +134,50 @@ private struct CameraSettings: View {
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// Микрофон отдельно от камеры: выбор, уровень и окно «Звук».
+private struct MicrophoneSection: View {
+    @Bindable var viewModel: AudioViewModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            StatusRow(title: "Микрофон", text: statusText, ok: viewModel.isRunning)
+            StatusRow(title: viewModel.callDeviceName, text: viewModel.outputStatusText, ok: viewModel.isSending)
+            Picker("Слушать", selection: $viewModel.selection) {
+                ForEach(viewModel.options) { option in
+                    Text(option.title).tag(option.selection)
+                        .disabled(!option.isEnabled)
+                }
+            }
+            HStack(spacing: 10) {
+                AudioLevelMeterView(value: viewModel.meterValue,
+                                    peak: viewModel.isRunning ? viewModel.level.peakMeterValue : 0,
+                                    speaking: viewModel.isSpeaking)
+                Button("Звук…") {
+                    openWindow(id: AudioView.windowID)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
+            if let note = viewModel.substitutionNote {
+                Text(note).font(.caption).foregroundStyle(.orange).lineLimit(2)
+            }
+            if viewModel.permissionBlocksSource {
+                HStack {
+                    Text(AudioViewModel.deniedHint).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Открыть настройки") { viewModel.openPermissionSettings() }
+                }
+            }
+        }
+        .lineLimit(1)
+    }
+
+    /// Пока звук идёт — какое устройство слушаем, иначе состояние.
+    var statusText: String {
+        viewModel.isRunning ? viewModel.sourceName : viewModel.statusText
     }
 }
 

@@ -3,6 +3,7 @@ import Observation
 import ZorkoApp
 import ZorkoCore
 import ZorkoInput
+import ZvonkoKit
 
 /// Тонкий фасад для нынешних экранов (панель и мастер): всё состояние и логика — в сервисах `AppContainer`.
 /// По экранам он делится в 0.9 (дизайн приложения), новые экраны получают свои модели через `init` (как `EffectsViewModel`).
@@ -23,10 +24,13 @@ final class AppModel {
     @ObservationIgnored let container: AppContainer
     /// Модель окна «Эффекты» (новый паттерн: своя модель через `init`).
     @ObservationIgnored let effects: EffectsViewModel
+    /// Модель окна «Звук» и строки микрофона в панели.
+    @ObservationIgnored let audio: AudioViewModel
 
     init(container: AppContainer = .live(usesOwnExtension: AppModel.usesOwnExtension)) {
         self.container = container
         self.effects = EffectsViewModel(effects: container.effects, output: container.output)
+        self.audio = AudioViewModel(audio: container.audio)
     }
 
     var permissions: PermissionsService { container.permissions }
@@ -100,6 +104,11 @@ final class AppModel {
         OutputController.connectedStatusText(container.output.stats)
     }
     var preview: CGImage? { container.output.preview }
+
+    /// Панель открыли или закрыли: превью нужно, только пока его видно.
+    func previewVisibilityChanged(_ isVisible: Bool) {
+        container.output.previewVisibilityChanged(isVisible)
+    }
 
     // MARK: - Управление
 

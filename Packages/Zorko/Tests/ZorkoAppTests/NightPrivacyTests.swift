@@ -11,7 +11,7 @@ import ZorkoTestSupport
         AppContainer(settings: SettingsStore(defaults: makeTestDefaults()),
                      permissions: PermissionsService(readCameraStatus: { .authorized }),
                      sink: FakeFrameSink(), kinectDevice: kinect,
-                     makeCamera: { _ in FakeVideoSource() }, listCameras: { [] }, analyzer: nil)
+                     makeCamera: { _ in FakeVideoSource() }, listCameras: { [] }, audio: makeTestAudio(), analyzer: nil)
     }
 
     /// Ночной режим переводит Kinect в ИК, выключение — обратно в цвет; «Цвет» в панели выключает его.

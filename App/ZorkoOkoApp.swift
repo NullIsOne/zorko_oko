@@ -26,6 +26,11 @@ struct ZorkoOkoApp: App {
             EffectsView(viewModel: model.effects)
         }
         .windowResizability(.contentSize)
+
+        Window("Звук", id: AudioView.windowID) {
+            AudioView(viewModel: model.audio)
+        }
+        .windowResizability(.contentSize)
     }
 }
 
@@ -47,6 +52,11 @@ private struct MenuBarLabel: View {
                 model.start()
                 #if DEBUG
                 PanelSnapshot.scheduleIfRequested(model: model)
+                // Для замеров нагрузки: `-ZorkoMeasureWindows YES` сразу открывает окна «Эффекты» и «Звук».
+                if UserDefaults.standard.bool(forKey: "ZorkoMeasureWindows") {
+                    openWindow(id: EffectsView.windowID)
+                    openWindow(id: AudioView.windowID)
+                }
                 #endif
                 if OnboardingView.shouldShow(model) {
                     openWindow(id: OnboardingView.windowID)

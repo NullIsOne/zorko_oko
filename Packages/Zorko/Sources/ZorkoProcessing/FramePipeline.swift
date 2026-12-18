@@ -58,6 +58,12 @@ public final class FramePipeline: @unchecked Sendable {
     /// В ИК не вызывается: яркость ИК-картинки не говорит о свете в комнате.
     public var onBrightness: (@Sendable (Double) -> Void)?
 
+    /// Превью кто-то видит (панель или окно «Эффекты» открыты). Нет — превью не собираем: это ~1,4 % ядра впустую.
+    public var wantsPreview: Bool {
+        get { lock.withLock { lockedWantsPreview } }
+        set { lock.withLock { lockedWantsPreview = newValue } }
+    }
+
     /// Через сколько обработанных кадров мерить яркость.
     static let brightnessInterval = 15
 
@@ -74,10 +80,12 @@ public final class FramePipeline: @unchecked Sendable {
     private var cachedPlaceholder: CachedPlaceholder?
     private var lastFrameAt: TimeInterval = 0
     private var lastPreviewAt: TimeInterval = 0
+    private var lockedWantsPreview = true
     private var frameTimes: [TimeInterval] = []
     private var inputWidth = 0
     private var inputHeight = 0
     private var configuration = EffectsConfiguration()
+    private var speechDrive = SpeechDrive()
     private var pendingFrame: VideoFrame?
     private var processingScheduled = false
     private var outputTimes: [TimeInterval] = []
@@ -102,6 +110,12 @@ public final class FramePipeline: @unchecked Sendable {
         self.analyzer = analyzer
         self.effects = effects ?? EffectProcessor()
         self.format = sink.formats[0]
+    }
+
+    /// Громкость звука (после чистки) для приватности в такт речи; с любого потока.
+    public func setAudioLevel(_ level: AudioLevel) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.withLock { speechDrive.update(level, now: now) }
     }
 
     /// Эффекты и возможности источника; применяются со следующего кадра.
@@ -232,7 +246,9 @@ private extension FramePipeline {
     }
 
     func process(_ input: VideoFrame) {
-        let (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        let frameStarted = ProcessInfo.processInfo.systemUptime
+        var (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        configuration.speech = lock.withLock { speechDrive.current(now: frameStarted) }
         let requirements = configuration.requirements
         reportBrightnessIfDue(input, configuration: configuration)
         let started = ProcessInfo.processInfo.systemUptime
@@ -343,7 +359,7 @@ private extension FramePipeline {
 
     func emitPreviewIfDue(_ buffer: CVPixelBuffer, now: TimeInterval, interval: TimeInterval) {
         let isDue = lock.withLock { () -> Bool in
-            guard now - lastPreviewAt >= interval else {
+            guard lockedWantsPreview, now - lastPreviewAt >= interval else {
                 return false
             }
             lastPreviewAt = now
