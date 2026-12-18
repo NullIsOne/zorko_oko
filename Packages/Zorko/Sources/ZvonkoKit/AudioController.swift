@@ -53,6 +53,15 @@ public final class AudioController {
     public private(set) var level = AudioLevel.silence
     /// Громкость после чистки звука — то, что слышит звонок.
     public private(set) var outputLevel = AudioLevel.silence
+    /// Откуда звук (массив микрофонов Kinect).
+    public private(set) var direction: SoundDirection?
+    /// Куда смотрит луч, °; nil — луча нет.
+    public private(set) var beam: Double?
+
+    /// Положение головы для луча «за мной»; задаёт приложение с картинкой (Zorko Oko).
+    public var headDirection: (any HeadDirectionProvider)? {
+        didSet { processor.pipeline.headDirection = headDirection }
+    }
 
     /// Громкость источника для связки с картинкой (шаг 7); на главном потоке.
     @ObservationIgnored public var onLevel: ((AudioLevel) -> Void)?
@@ -92,6 +101,12 @@ private extension AudioController {
         }
         if levels.output != outputLevel {
             outputLevel = levels.output
+        }
+        if levels.direction != direction {
+            direction = levels.direction
+        }
+        if levels.beam != beam {
+            beam = levels.beam
         }
         onLevel?(levels.input)
     }

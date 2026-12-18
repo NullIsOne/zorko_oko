@@ -15,6 +15,7 @@
 		A10000000000000000000107 /* ZvonkoKit in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000306 /* ZvonkoKit */; };
 		A10000000000000000000108 /* ZvonkoMicPlugIn.driver in Embed Zvonko Microphone */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* ZvonkoMicPlugIn.driver */; };
 		A10000000000000000000109 /* ZvonkoOutput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000307 /* ZvonkoOutput */; };
+		A1000000000000000000010A /* ZvonkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000308 /* ZvonkoProcessing */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -42,7 +43,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		01B2CEA330D5190600041911 /* ZorkoOko-Info.plist */ = {isa = PBXFileReference; path = "ZorkoOko-Info.plist"; sourceTree = "<group>"; };
+		01B2CEA330D5190600041911 /* ZorkoOko-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "ZorkoOko-Info.plist"; sourceTree = "<group>"; };
 		A10000000000000000000020 /* ZorkoOko.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZorkoOko.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = io.github.nullisone.zorkooko.camera.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000022 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
@@ -105,6 +106,7 @@
 				A10000000000000000000106 /* ZorkoProcessing in Frameworks */,
 				A10000000000000000000107 /* ZvonkoKit in Frameworks */,
 				A10000000000000000000109 /* ZvonkoOutput in Frameworks */,
+				A1000000000000000000010A /* ZvonkoProcessing in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -207,6 +209,7 @@
 				A10000000000000000000305 /* ZorkoProcessing */,
 				A10000000000000000000306 /* ZvonkoKit */,
 				A10000000000000000000307 /* ZvonkoOutput */,
+				A10000000000000000000308 /* ZvonkoProcessing */,
 			);
 			productName = ZorkoOko;
 			productReference = A10000000000000000000020 /* ZorkoOko.app */;
@@ -694,6 +697,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
 			productName = ZvonkoOutput;
+		};
+		A10000000000000000000308 /* ZvonkoProcessing */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZvonkoProcessing;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

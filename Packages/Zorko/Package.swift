@@ -92,7 +92,7 @@ let package = Package(
         .target(
             name: "ZorkoApp",
             dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing",
-                           "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect"]
+                           "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect", "ZvonkoProcessing"]
         ),
 
         // Фейки и синтетические кадры и звук для тестов.

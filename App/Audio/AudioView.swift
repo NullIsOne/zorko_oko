@@ -1,6 +1,7 @@
 import SwiftUI
 import ZvonkoKit
 import ZvonkoOutput
+import ZvonkoProcessing
 
 /// Окно «Звук»: источник, уровень, вывод в звонок («Zvonko Microphone») и установка плагина.
 /// Открывается кнопкой в панели по образцу окна «Эффекты»; в следующих шагах сюда добавятся шумоподавление,
@@ -50,6 +51,7 @@ struct AudioView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            beamSection
             cleanupSection
             outputSection
             plugInSection
@@ -72,6 +74,30 @@ private extension AudioView {
                 .foregroundStyle(.secondary)
                 .frame(width: 56, alignment: .trailing)
         }
+    }
+
+    /// Луч массива микрофонов Kinect и индикатор направления.
+    var beamSection: some View {
+        Section("Направленный микрофон (Kinect)") {
+            Picker("Луч", selection: $viewModel.beamMode) {
+                ForEach(viewModel.beamModes, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                        .disabled(mode == .followMe && !viewModel.followMeAvailable)
+                }
+            }
+            .pickerStyle(.segmented)
+            if viewModel.beamMode != .off {
+                LabeledContent("Ширина") {
+                    Slider(value: $viewModel.beamWidth, in: 0 ... 1)
+                }
+            }
+            DirectionIndicatorView(soundDegrees: viewModel.soundDegrees, beamDegrees: viewModel.beamDegrees,
+                                   beamWidth: viewModel.beamWidth)
+            Text(viewModel.directionText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .disabled(!viewModel.isMicArray)
     }
 
     /// Эхоподавление, шумоподавление RNNoise, автоусиление с ограничителем, шумовой порог.

@@ -160,6 +160,53 @@ public final class AudioViewModel {
         return String(format: "%.0f dB", outputLevel.envelopeDB)
     }
 
+    // MARK: - Луч массива микрофонов (Kinect)
+
+    /// Источник — массив микрофонов (4 канала): есть направление и луч.
+    public var isMicArray: Bool { isRunning && audio.sources.inputFormat?.channelCount == 4 }
+
+    public var beamMode: BeamMode {
+        get { audio.controller.processing.beamMode }
+        set {
+            guard newValue != .followMe || followMeAvailable else {
+                return
+            }
+            audio.controller.processing.beamMode = newValue
+        }
+    }
+
+    public var beamModes: [BeamMode] { BeamMode.allCases }
+
+    /// «За мной» — только когда есть картинка с положением головы.
+    public var followMeAvailable: Bool { audio.controller.headDirection != nil }
+
+    public var beamWidth: Double {
+        get { audio.controller.processing.beamWidth }
+        set { audio.controller.processing.beamWidth = newValue }
+    }
+
+    /// Откуда звук, °; nil — нет массива или оценки.
+    public var soundDegrees: Double? { isMicArray ? audio.controller.direction?.degrees : nil }
+    public var beamDegrees: Double? { isMicArray ? audio.controller.beam : nil }
+
+    /// «Звук 20° вправо · луч 15° вправо».
+    public var directionText: String {
+        guard isMicArray else {
+            return "Направление есть только у микрофонов Kinect"
+        }
+        let sound = soundDegrees.map { "Звук \(Self.describe($0))" } ?? "Звук —"
+        let beam = beamDegrees.map { "луч \(Self.describe($0))" } ?? "луч выключен"
+        return "\(sound) · \(beam)"
+    }
+
+    nonisolated public static func describe(_ degrees: Double) -> String {
+        let rounded = Int(degrees.rounded())
+        if abs(rounded) < 3 {
+            return "прямо"
+        }
+        return rounded > 0 ? "\(rounded)° вправо" : "\(-rounded)° влево"
+    }
+
     // MARK: - Системная громкость микрофона
 
     /// Есть ли у открытого микрофона громкость в macOS (у вебок и Kinect её может не быть).

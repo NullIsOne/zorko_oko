@@ -9,6 +9,7 @@ import ZorkoProcessing
 import ZorkoVision
 import ZvonkoInputKinect
 import ZvonkoKit
+import ZvonkoProcessing
 
 /// Собирает модули и сервисы и связывает конвейер: источник → обработка → виртуальная камера.
 /// Звуковая часть собрана отдельно (`AudioContainer` из ZvonkoKit), здесь её только связывают с картинкой.
@@ -32,7 +33,7 @@ public final class AppContainer {
                 makeCamera: @escaping (String) -> any VideoSource,
                 listCameras: @escaping () -> [CameraInfo],
                 audio: AudioContainer,
-                analyzer: FrameAnalyzer? = PersonMaskAnalyzer(),
+                analyzer: FrameAnalyzer? = HeadTracker(next: PersonMaskAnalyzer()),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
         // Маска глубины считается на своей очереди: кадр её не ждёт.
         let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
@@ -46,6 +47,9 @@ public final class AppContainer {
                                      makeCamera: makeCamera, listCameras: listCameras)
         self.effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                          backgroundsDirectory: backgroundsDirectory)
+        if let tracker = analyzer as? HeadTracker {
+            Self.connectHeadTracker(tracker, to: audio)
+        }
         bind()
     }
 
@@ -102,6 +106,13 @@ public final class AppContainer {
 
 private extension AppContainer {
     nonisolated static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "source")
+
+    /// Луч микрофона «за мной»: голова в кадре → угол луча. Vision ищет лицо, только пока выбран этот режим.
+    static func connectHeadTracker(_ tracker: HeadTracker, to audio: AudioContainer) {
+        let audioPipeline = audio.controller.processor.pipeline
+        tracker.shouldTrack = { audioPipeline.settings.beamMode == .followMe }
+        audio.controller.headDirection = tracker
+    }
 
     func bind() {
         output.onOutputInUse = { [weak self] inUse in
