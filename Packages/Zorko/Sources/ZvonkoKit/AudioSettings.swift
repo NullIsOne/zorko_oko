@@ -40,6 +40,12 @@ public final class AudioSettingsStore {
         set { save(newValue, forKey: Keys.processing) }
     }
 
+    /// Свои пресеты голоса.
+    public var customVoicePresets: [VoicePreset] {
+        get { load([VoicePreset].self, forKey: Keys.voicePresets) ?? [] }
+        set { save(newValue, forKey: Keys.voicePresets) }
+    }
+
     /// Показывать в списке микрофонов виртуальные устройства других приложений. По умолчанию нет.
     public var showVirtualDevices: Bool {
         get { defaults.bool(forKey: Keys.showVirtualDevices) }
@@ -55,6 +61,7 @@ private extension AudioSettingsStore {
         static let showVirtualDevices = "audio.showVirtualDevices"
         static let sourceDeviceName = "audio.sourceDeviceName"
         static let processing = "audio.processing"
+        static let voicePresets = "audio.voicePresets"
     }
 
     func save(_ value: some Encodable, forKey key: String) {

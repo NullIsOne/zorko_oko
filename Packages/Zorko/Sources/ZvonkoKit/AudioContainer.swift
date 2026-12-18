@@ -15,6 +15,8 @@ public final class AudioContainer {
     public let controller: AudioController
     public let output: AudioOutputController
     public let installer: MicPlugInInstaller
+    /// Пресеты голоса: встроенные и свои.
+    public let voicePresets: VoicePresetLibrary
     /// Системная громкость открытого микрофона (ползунок и подсказка в окне «Звук»).
     public let microphoneVolume: MicrophoneVolumeController
     /// Опора эхоподавления: запись системного звука.
@@ -48,6 +50,7 @@ public final class AudioContainer {
             settings.processing = processing
             echoReference.setEnabled(processing.echoCancellation)
         }
+        self.voicePresets = VoicePresetLibrary(settings: settings)
         let microphoneVolume = MicrophoneVolumeController(provider: inputVolume)
         self.microphoneVolume = microphoneVolume
         sources.onInputFormatChange = { format in

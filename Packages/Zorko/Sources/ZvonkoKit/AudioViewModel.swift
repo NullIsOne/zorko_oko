@@ -162,24 +162,92 @@ public final class AudioViewModel {
 
     // MARK: - Смена голоса
 
-    public var voiceEffect: VoiceEffect {
-        get { audio.controller.processing.voiceEffect }
-        set { audio.controller.processing.voiceEffect = newValue }
+    /// Пункт списка «Голос»: выключено, пресет или свои ползунки без пресета.
+    public static let voiceOff = "off"
+    public static let voiceCustom = "custom"
+
+    public var voicePresets: [VoicePreset] { audio.voicePresets.all }
+
+    public var voiceSelection: String {
+        get {
+            let processing = audio.controller.processing
+            guard processing.voiceEnabled else {
+                return Self.voiceOff
+            }
+            return processing.voicePresetID.flatMap { audio.voicePresets.preset(id: $0)?.id } ?? Self.voiceCustom
+        }
+        set {
+            if newValue == Self.voiceOff {
+                audio.controller.processing.voiceEnabled = false
+            } else if let preset = audio.voicePresets.preset(id: newValue) {
+                audio.controller.processing.apply(preset)
+            } else {
+                audio.controller.processing.voiceEnabled = true
+                audio.controller.processing.voicePresetID = nil
+            }
+        }
     }
 
-    public var voiceEffects: [VoiceEffect] { VoiceEffect.allCases }
+    public var voiceEnabled: Bool { audio.controller.processing.voiceEnabled }
 
-    /// Сдвиг для «Выше / ниже», полутонов.
-    public var pitchSemitones: Double {
-        get { audio.controller.processing.pitchSemitones }
-        set { audio.controller.processing.pitchSemitones = newValue.rounded() }
+    /// Выбранный пресет (если ползунки взяты из него).
+    public var selectedVoicePreset: VoicePreset? {
+        audio.voicePresets.preset(id: audio.controller.processing.voicePresetID)
     }
 
-    public var semitoneRange: ClosedRange<Double> { VoiceChanger.semitoneRange }
+    /// Ползунки сдвинуты относительно выбранного пресета — «Изменён» и «Сохранить как…».
+    public var isVoiceModified: Bool {
+        guard voiceEnabled, let preset = selectedVoicePreset else {
+            return false
+        }
+        return preset.parameters != audio.controller.processing.voice
+    }
 
-    public var pitchText: String {
-        let value = Int(pitchSemitones)
-        return value == 0 ? "0" : (value > 0 ? "+\(value)" : "\(value)")
+    /// Свои пресеты можно переименовать, обновить и удалить; встроенные — только взять за основу.
+    public var canEditSelectedPreset: Bool { selectedVoicePreset.map { !$0.isBuiltIn } ?? false }
+
+    /// Параметры голоса для ползунков. Сдвиг ползунка включает смену голоса.
+    public var voice: VoiceParameters {
+        get { audio.controller.processing.voice }
+        set {
+            audio.controller.processing.voice = newValue
+            audio.controller.processing.voiceEnabled = true
+        }
+    }
+
+    /// «Сохранить как…»: текущие ползунки — новый свой пресет, он же становится выбранным.
+    public func saveVoicePreset(named name: String) {
+        let preset = audio.voicePresets.save(audio.controller.processing.voice, name: name)
+        audio.controller.processing.voicePresetID = preset.id
+    }
+
+    /// Переписать выбранный свой пресет текущими ползунками.
+    public func updateSelectedPreset() {
+        guard canEditSelectedPreset, let id = audio.controller.processing.voicePresetID else {
+            return
+        }
+        audio.voicePresets.update(id: id, parameters: audio.controller.processing.voice)
+    }
+
+    public func renameSelectedPreset(to name: String) {
+        guard canEditSelectedPreset, let id = audio.controller.processing.voicePresetID else {
+            return
+        }
+        audio.voicePresets.rename(id: id, to: name)
+    }
+
+    /// Удалить выбранный свой пресет; ползунки остаются как были.
+    public func deleteSelectedPreset() {
+        guard canEditSelectedPreset, let id = audio.controller.processing.voicePresetID else {
+            return
+        }
+        audio.voicePresets.delete(id: id)
+        audio.controller.processing.voicePresetID = nil
+    }
+
+    nonisolated public static func semitoneText(_ value: Double) -> String {
+        let rounded = Int(value.rounded())
+        return rounded == 0 ? "0" : (rounded > 0 ? "+\(rounded)" : "\(rounded)")
     }
 
     // MARK: - Луч массива микрофонов (Kinect)

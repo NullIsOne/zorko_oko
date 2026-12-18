@@ -53,7 +53,7 @@ struct AudioView: View {
             }
             beamSection
             cleanupSection
-            voiceSection
+            VoiceSection(viewModel: viewModel)
             outputSection
             plugInSection
         }
@@ -74,30 +74,6 @@ private extension AudioView {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 56, alignment: .trailing)
-        }
-    }
-
-    /// Смена голоса: выше или ниже, «Аноним», «Робот», «Эхо и зал».
-    var voiceSection: some View {
-        Section("Смена голоса") {
-            Picker("Голос", selection: $viewModel.voiceEffect) {
-                ForEach(viewModel.voiceEffects, id: \.self) { effect in
-                    Text(effect.title).tag(effect)
-                }
-            }
-            if viewModel.voiceEffect == .pitch {
-                LabeledContent("Полутоны") {
-                    HStack {
-                        Slider(value: $viewModel.pitchSemitones, in: viewModel.semitoneRange, step: 1)
-                        Text(viewModel.pitchText).monospacedDigit().frame(width: 32, alignment: .trailing)
-                    }
-                }
-            }
-            if viewModel.voiceEffect == .anonymous {
-                Text("Голос ниже и с другим тембром — его трудно узнать. Хорошо сочетается с приватностью в кадре.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 

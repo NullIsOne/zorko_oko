@@ -136,8 +136,8 @@ public final class AudioPipeline: @unchecked Sendable {
             let output = outputMeter.process(AudioChunk(samples: samples, channelCount: 1,
                                                         sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
             lockedOutputLevel = output
-            voice.effect = lockedSettings.voiceEffect
-            voice.semitones = lockedSettings.pitchSemitones
+            voice.isEnabled = lockedSettings.voiceEnabled
+            voice.parameters = lockedSettings.voice
             samples = voice.process(samples)
             if let sink = lockedSink {
                 samples.withUnsafeBufferPointer { sink.write($0) }
