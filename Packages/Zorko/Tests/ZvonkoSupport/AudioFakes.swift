@@ -116,6 +116,8 @@ public final class FakeAudioSink: AudioSink, @unchecked Sendable {
     private var lockedCanConnect: Bool
     private var lockedListened: Bool?
     private var lockedDisconnects = 0
+    private var lockedPulling = true
+    private var lockedDelivered = 0
 
     public init(deviceName: String = "Fake Microphone", canConnect: Bool = true) {
         self.deviceName = deviceName
@@ -136,7 +138,22 @@ public final class FakeAudioSink: AudioSink, @unchecked Sendable {
         set { lock.withLock { lockedListened = newValue } }
     }
 
-    public var stats: AudioSinkStats { AudioSinkStats(bufferedMs: 15) }
+    /// Устройство живо и забирает кадры (как колбэк AUHAL); false — «умерло» после перезапуска coreaudiod.
+    public var pulling: Bool {
+        get { lock.withLock { lockedPulling } }
+        set { lock.withLock { lockedPulling = newValue } }
+    }
+
+    /// Каждый опрос живого подключённого устройства — ещё 10 мс забранных кадров; пик — по последним записанным.
+    public var stats: AudioSinkStats {
+        lock.withLock {
+            if lockedConnected, lockedPulling {
+                lockedDelivered += 480
+            }
+            let peak = lockedSamples.suffix(4800).map(abs).max() ?? 0
+            return AudioSinkStats(bufferedMs: 15, deliveredFrames: lockedDelivered, deliveredPeak: peak)
+        }
+    }
 
     @discardableResult
     public func connectIfNeeded() -> Bool {
@@ -150,6 +167,12 @@ public final class FakeAudioSink: AudioSink, @unchecked Sendable {
 
     public func write(_ samples: UnsafeBufferPointer<Float>) {
         lock.withLock { lockedSamples += samples }
+    }
+
+    /// 0,1 с тона 440 Гц, как будто конвейер прислал звук.
+    public func writeTone() {
+        let tone = (0 ..< 4800).map { Float(0.3 * sin(2 * Double.pi * 440 * Double($0) / 48000)) }
+        tone.withUnsafeBufferPointer { write($0) }
     }
 
     public func disconnect() {

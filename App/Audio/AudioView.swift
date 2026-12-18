@@ -174,7 +174,14 @@ private extension AudioView {
 
     var outputSection: some View {
         Section("Вывод в звонок") {
-            LabeledContent("Состояние", value: viewModel.outputStatusText)
+            LabeledContent("Состояние") {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(viewModel.outputHasSignal ? Color.green : Color.secondary.opacity(0.4))
+                        .frame(width: 8, height: 8)
+                    Text(viewModel.outputStatusText)
+                }
+            }
             LabeledContent("Вывод", value: viewModel.outputStatsText)
             Text(viewModel.callDeviceHint)
                 .font(.caption)

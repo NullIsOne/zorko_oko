@@ -21,10 +21,14 @@ import ZorkoCore
         #expect(connecting.state == .connecting)
         #expect(connecting.listened == nil)
 
-        let sending = AudioOutputStatus.evaluate(deviceExists: true, connected: true, listened: false)
+        let sending = AudioOutputStatus.evaluate(deviceExists: true, connected: true, listened: false, hasSignal: true)
         #expect(sending.text == "Звук уходит в «Zvonko Microphone»")
-        let listened = AudioOutputStatus.evaluate(deviceExists: true, connected: true, listened: true)
+        let listened = AudioOutputStatus.evaluate(deviceExists: true, connected: true, listened: true, hasSignal: true)
         #expect(listened.text == "Звонок слушает «Zvonko Microphone»")
+        // Подключены, но устройство получает тишину — так и говорим.
+        let silent = AudioOutputStatus.evaluate(deviceExists: true, connected: true, listened: nil)
+        #expect(silent.isSending && !silent.hasSignal)
+        #expect(silent.text == "«Zvonko Microphone» подключён · сейчас тишина")
     }
 }
 

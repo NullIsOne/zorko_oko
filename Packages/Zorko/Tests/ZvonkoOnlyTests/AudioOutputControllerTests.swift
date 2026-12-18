@@ -21,6 +21,9 @@ import ZvonkoTestSupport
         fixture.presentDevices = [ZvonkoIdentity.feedUID]
         output.tick()
         #expect(output.status.state == .sending)
+        #expect(output.status.text == "«Zvonko Microphone» подключён · сейчас тишина")
+        fixture.sink?.writeTone()
+        output.tick()
         #expect(output.status.text == "Звук уходит в «Zvonko Microphone»")
     }
 
@@ -46,10 +49,37 @@ import ZvonkoTestSupport
         fixture.audio.start()
         defer { fixture.audio.shutdown() }
         let model = AudioViewModel(audio: fixture.audio)
+        fixture.sink?.writeTone()
         fixture.audio.output.tick()
         #expect(fixture.sink?.deviceName == ZvonkoIdentity.microphoneName)
         #expect(model.outputStatusText == "Звук уходит в «Zvonko Microphone»")
         #expect(model.callDeviceHint == "В звонке выберите микрофон «Zvonko Microphone»")
+    }
+
+    /// После перезапуска coreaudiod (его делает установщик плагина) AUHAL может умереть, а устройство остаётся:
+    /// устройство не забирает кадры два тика подряд — переподключаемся.
+    @Test func stalledDeviceReconnects() {
+        let fixture = AudioFixture()
+        fixture.presentDevices = [ZvonkoIdentity.feedUID]
+        fixture.audio.start()
+        defer { fixture.audio.shutdown() }
+        let sink = fixture.sink
+        fixture.audio.output.tick()
+        #expect(sink?.disconnects == 0)
+
+        sink?.pulling = false
+        for _ in 0 ..< AudioOutputController.stallTicks + 1 {
+            fixture.audio.output.tick()
+        }
+        #expect(sink?.disconnects == 1)
+        #expect(sink?.isConnected == true)
+
+        // Живое устройство не трогаем.
+        sink?.pulling = true
+        for _ in 0 ..< 5 {
+            fixture.audio.output.tick()
+        }
+        #expect(sink?.disconnects == 1)
     }
 
     /// Звонок начал слушать «Zvonko Microphone» — приложение узнаёт (для индикатора записи).
@@ -60,6 +90,7 @@ import ZvonkoTestSupport
         defer { fixture.audio.shutdown() }
         var reported: [Bool?] = []
         fixture.audio.output.onListenedChange = { reported.append($0) }
+        fixture.sink?.writeTone()
         fixture.sink?.isListened = false
         fixture.audio.output.tick()
         fixture.sink?.isListened = true

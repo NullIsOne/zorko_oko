@@ -20,6 +20,8 @@ public final class DeviceAudioSink: AudioSink, @unchecked Sendable {
 
     public static let targetLatency: TimeInterval = 0.015
     public static let maxLatency: TimeInterval = 0.06
+    /// Спад пика отданного звука на колбэк: примерно вдвое за секунду при колбэках по ~10 мс.
+    static let peakDecay: Float = 0.993
 
     private let ring: AudioRingBuffer
     private let targetFrames: Int
@@ -33,7 +35,7 @@ public final class DeviceAudioSink: AudioSink, @unchecked Sendable {
     // Только на потоке устройства (и в `connect` до старта).
     private var priming = true
     private let statsLock = NSLock()
-    private var lockedStats = (underruns: 0, dropped: 0)
+    private var lockedStats = (underruns: 0, dropped: 0, delivered: 0, peak: Float(0))
 
     public init(deviceName: String, deviceUID: String, listenedDeviceUID: String?) {
         self.deviceName = deviceName
@@ -104,7 +106,8 @@ public final class DeviceAudioSink: AudioSink, @unchecked Sendable {
     public var stats: AudioSinkStats {
         let counters = statsLock.withLock { lockedStats }
         return AudioSinkStats(bufferedMs: Double(ring.available) / AudioSinkFormat.sampleRate * 1000,
-                              underruns: counters.underruns, dropped: counters.dropped)
+                              underruns: counters.underruns, dropped: counters.dropped,
+                              deliveredFrames: counters.delivered, deliveredPeak: counters.peak)
     }
 
     public func disconnect() {
@@ -127,9 +130,13 @@ public final class DeviceAudioSink: AudioSink, @unchecked Sendable {
     func render(_ data: UnsafeMutablePointer<AudioBufferList>, frames: Int) {
         let buffers = UnsafeMutableAudioBufferListPointer(data)
         var offset = 0
+        var blockPeak: Float = 0
         while offset < frames {
             let count = min(frames - offset, scratchFrames)
             fill(scratch, frames: count)
+            var peak: Float = 0
+            vDSP_maxmgv(scratch, 1, &peak, vDSP_Length(count))
+            blockPeak = max(blockPeak, peak)
             for buffer in buffers {
                 guard let out = buffer.mData?.assumingMemoryBound(to: Float.self) else {
                     continue
@@ -143,6 +150,10 @@ public final class DeviceAudioSink: AudioSink, @unchecked Sendable {
                 }
             }
             offset += count
+        }
+        statsLock.withLock {
+            lockedStats.delivered += frames
+            lockedStats.peak = max(lockedStats.peak * Self.peakDecay, blockPeak)
         }
     }
 }

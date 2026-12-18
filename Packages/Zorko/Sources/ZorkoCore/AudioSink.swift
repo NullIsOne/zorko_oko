@@ -30,10 +30,20 @@ public struct AudioSinkStats: Sendable, Equatable {
     public var underruns: Int
     /// Писатель обогнал вывод, старое выброшено.
     public var dropped: Int
+    /// Сколько кадров устройство забрало с подключения (растёт, пока устройство живо и тянет звук).
+    public var deliveredFrames: Int
+    /// Пик недавно отданного устройству звука, 0…1 (спадает за пару секунд).
+    public var deliveredPeak: Float
 
-    public init(bufferedMs: Double = 0, underruns: Int = 0, dropped: Int = 0) {
+    public init(bufferedMs: Double = 0, underruns: Int = 0, dropped: Int = 0, deliveredFrames: Int = 0,
+                deliveredPeak: Float = 0) {
         self.bufferedMs = bufferedMs
         self.underruns = underruns
         self.dropped = dropped
+        self.deliveredFrames = deliveredFrames
+        self.deliveredPeak = deliveredPeak
     }
+
+    /// Отданный звук не тишина: громче −60 dBFS.
+    public var hasSignal: Bool { deliveredPeak > 0.001 }
 }

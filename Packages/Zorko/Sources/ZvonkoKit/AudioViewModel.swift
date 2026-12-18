@@ -351,6 +351,8 @@ public final class AudioViewModel {
     public var outputStatus: AudioOutputStatus { audio.output.status }
     public var outputStatusText: String { audio.output.status.text }
     public var isSending: Bool { audio.output.status.isSending }
+    /// Индикатор: «Zvonko Microphone» правда получает звук, не тишину.
+    public var outputHasSignal: Bool { audio.output.status.isSending && audio.output.status.hasSignal }
     public var outputStatsText: String { audio.output.statsText }
 
     /// Какое устройство выбрать в звонке.

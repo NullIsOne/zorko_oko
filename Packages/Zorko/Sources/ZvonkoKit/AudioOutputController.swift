@@ -21,6 +21,13 @@ public final class AudioOutputController {
     @ObservationIgnored private let tickInterval: TimeInterval
     @ObservationIgnored private var sink: (any AudioSink)?
     @ObservationIgnored private var timer: Timer?
+    /// Сколько тиков подряд устройство не забрало ни кадра. После перезапуска coreaudiod (его делает и установщик
+    /// плагина) AUHAL в нашем процессе может умереть, а устройство с тем же UID остаётся, — тогда переподключаемся.
+    @ObservationIgnored private var stalledTicks = 0
+    @ObservationIgnored private var lastDelivered: Int?
+
+    /// Столько тиков без движения — вывод мёртв.
+    public static let stallTicks = 2
 
     /// `makeSink` и `deviceExists` подменяются в тестах.
     public init(pipeline: AudioPipeline,
@@ -56,9 +63,15 @@ public final class AudioOutputController {
             return
         }
         let exists = deviceExists(ZvonkoIdentity.feedUID)
-        let connected = exists && sink.connectIfNeeded()
+        var connected = exists && sink.connectIfNeeded()
+        if connected, isStalled(sink) {
+            Self.log.error("audio sink stalled, reconnecting")
+            sink.disconnect()
+            connected = sink.connectIfNeeded()
+        }
         let newStatus = AudioOutputStatus.evaluate(deviceExists: exists, connected: connected,
-                                                   listened: connected ? sink.isListened : nil)
+                                                   listened: connected ? sink.isListened : nil,
+                                                   hasSignal: connected && sink.stats.hasSignal)
         if newStatus != status {
             if newStatus.listened != status.listened {
                 onListenedChange?(newStatus.listened)
@@ -85,7 +98,25 @@ public final class AudioOutputController {
 private extension AudioOutputController {
     nonisolated static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "audio")
 
+    /// Устройство не забирает кадры `stallTicks` тиков подряд.
+    func isStalled(_ sink: any AudioSink) -> Bool {
+        let delivered = sink.stats.deliveredFrames
+        defer { lastDelivered = delivered }
+        guard let lastDelivered, delivered == lastDelivered else {
+            stalledTicks = 0
+            return false
+        }
+        stalledTicks += 1
+        guard stalledTicks >= Self.stallTicks else {
+            return false
+        }
+        stalledTicks = 0
+        return true
+    }
+
     func replaceSink() {
+        stalledTicks = 0
+        lastDelivered = nil
         pipeline.sink = nil
         sink?.disconnect()
         let newSink = makeSink()
