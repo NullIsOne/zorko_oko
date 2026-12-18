@@ -109,6 +109,11 @@ private extension AudioView {
     /// Эхоподавление, шумоподавление RNNoise, автоусиление с ограничителем, шумовой порог.
     var cleanupSection: some View {
         Section("Чистка звука") {
+            if let hint = viewModel.farFieldHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(viewModel.beamMode == .off ? .orange : .secondary)
+            }
             Toggle("Эхоподавление", isOn: $viewModel.echoCancellation)
                 .disabled(!viewModel.echoAvailable)
                 .help("Собеседник не слышит себя из ваших динамиков")

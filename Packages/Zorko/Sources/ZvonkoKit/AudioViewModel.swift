@@ -258,6 +258,16 @@ public final class AudioViewModel {
     /// Источник — массив микрофонов (4 канала): есть направление и луч.
     public var isMicArray: Bool { isRunning && audio.sources.inputFormat?.channelCount == 4 }
 
+    /// Профиль «дальний микрофон» для Kinect: что он делает и, если луч выключен, совет включить.
+    public var farFieldHint: String? {
+        guard isMicArray else {
+            return nil
+        }
+        let profile = "Дальний микрофон: тихая речь подтягивается перед шумоподавлением, усиление медленное, "
+            + "порог не работает."
+        return beamMode == .off ? profile + " Включите луч «Прямо» или «На звук» — речь станет чище." : profile
+    }
+
     public var beamMode: BeamMode {
         get { audio.controller.processing.beamMode }
         set {

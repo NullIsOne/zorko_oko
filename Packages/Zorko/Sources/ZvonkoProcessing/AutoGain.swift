@@ -7,7 +7,35 @@ import ZorkoCore
 /// Усиление подстраивается только по громким участкам (речь над шумом), поэтому паузы не «раздуваются» шумом.
 /// Пределы: от −10 до +40 dB — хватает поднять Kinect с −55…−60 dBFS. Не потокобезопасен.
 public final class AutoGain {
+    /// Как быстро и по чему подстраиваться. Ближний микрофон — быстро; дальний (Kinect в паре метров) — медленно,
+    /// только по уверенной речи и без раздувания шума комнаты.
+    public struct Profile: Sendable, Equatable {
+        /// Постоянные времени вниз и вверх, с.
+        public var downTime: Double
+        public var upTime: Double
+        /// Подстраиваемся по блокам громче шумового пола на столько dB.
+        public var speechMarginDB: Float
+        /// Предел усиления, dB.
+        public var maxGainDB: Float
+        /// Шум комнаты после усиления не громче этого уровня (dBFS); nil — без ограничения.
+        public var noiseCeilingDB: Float?
+
+        public init(downTime: Double, upTime: Double, speechMarginDB: Float, maxGainDB: Float, noiseCeilingDB: Float?) {
+            self.downTime = downTime
+            self.upTime = upTime
+            self.speechMarginDB = speechMarginDB
+            self.maxGainDB = maxGainDB
+            self.noiseCeilingDB = noiseCeilingDB
+        }
+
+        public static let near = Profile(downTime: 0.1, upTime: 1.5, speechMarginDB: 6, maxGainDB: AutoGain.maxGainDB,
+                                         noiseCeilingDB: nil)
+        public static let far = Profile(downTime: 0.3, upTime: 2.5, speechMarginDB: 6, maxGainDB: AutoGain.maxGainDB,
+                                        noiseCeilingDB: -45)
+    }
+
     public var targetDB: Float = -20
+    public var profile = Profile.near
     public static let minGainDB: Float = -10
     public static let maxGainDB: Float = 40
     /// Потолок пиков после усиления (−1 dBFS).
@@ -28,11 +56,16 @@ public final class AutoGain {
         let chunk = AudioChunk(samples: samples, channelCount: 1, sampleRate: sampleRate)
         let level = meter.process(chunk)
         let blockDB = AudioLevelMeter.measure(samples).rmsDB
-        // Подстраиваемся по речи: громче шумового пола на 6 dB и не тишина.
-        if blockDB > max(meter.noiseFloorDB + 6, -80) || level.isSpeaking {
-            let wanted = min(max(targetDB - blockDB, Self.minGainDB), Self.maxGainDB)
-            // Вниз быстро (0,1 с), вверх медленно (1,5 с): без накачки и без перегруза.
-            let tau = wanted < gainDB ? 0.1 : 1.5
+        // Подстраиваемся по речи: громче шумового пола на `speechMarginDB` и не тишина.
+        if blockDB > max(meter.noiseFloorDB + profile.speechMarginDB, -80) || level.isSpeaking {
+            var maxGain = profile.maxGainDB
+            if let ceiling = profile.noiseCeilingDB, meter.noiseFloorDB > -100 {
+                // Шум комнаты не поднимаем выше потолка — иначе после шумоподавления речь тонет в остатках шума.
+                maxGain = min(maxGain, max(ceiling - meter.noiseFloorDB, 0))
+            }
+            let wanted = min(max(targetDB - blockDB, Self.minGainDB), maxGain)
+            // Вниз быстрее, вверх медленнее: без накачки и без перегруза.
+            let tau = wanted < gainDB ? profile.downTime : profile.upTime
             let k = Float(1 - exp(-chunk.duration / tau))
             gainDB += (wanted - gainDB) * k
         }

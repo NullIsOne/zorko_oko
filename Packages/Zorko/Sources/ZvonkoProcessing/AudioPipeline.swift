@@ -41,6 +41,9 @@ public final class AudioPipeline: @unchecked Sendable {
     private var lastReferenceAt: TimeInterval = -.infinity
     private let autoGain = AutoGain()
     private let gate = NoiseGate()
+    private let normalizer = LevelNormalizer()
+    /// Источник — массив микрофонов Kinect: профиль «дальний микрофон».
+    private var lockedFarField = false
     private let voice = VoiceChanger()
     private var lockedSink: (any AudioSink)?
     private var lockedRecorder: SoundCheckRecorder?
@@ -134,6 +137,10 @@ public final class AudioPipeline: @unchecked Sendable {
     /// Громкость после обработки (последний кусок).
     public var outputLevel: AudioLevel { lock.withLock { lockedOutputLevel } }
 
+    /// Сейчас работает профиль «дальний микрофон» (Kinect в паре метров от говорящего): уровень подготавливается
+    /// перед шумоподавлением, автоусиление медленнее и не раздувает шум, порог выключен.
+    public var isFarField: Bool { lock.withLock { lockedFarField } }
+
     /// Обработать кусок и вернуть громкость до обработки (её же берут эффекты картинки).
     @discardableResult
     public func process(_ chunk: AudioChunk) -> AudioLevel {
@@ -145,6 +152,12 @@ public final class AudioPipeline: @unchecked Sendable {
     public func processLevels(_ chunk: AudioChunk) -> AudioLevels {
         lock.withLock {
             let input = meter.process(chunk)
+            let farField = chunk.channelCount == MicArrayGeometry.kinect.positions.count
+            if farField != lockedFarField {
+                lockedFarField = farField
+                normalizer.reset()
+                autoGain.reset()
+            }
             let (mixed, beam) = combine(chunk, speaking: input.isSpeaking)
             var samples = resample(mixed, rate: chunk.sampleRate)
             samples = clean(samples)
@@ -175,6 +188,7 @@ public final class AudioPipeline: @unchecked Sendable {
             lastDirection = nil
             autoGain.reset()
             gate.reset()
+            normalizer.reset()
             voice.reset()
             lockedOutputLevel = .silence
         }
@@ -245,12 +259,18 @@ private extension AudioPipeline {
         return resampler?.process(mono) ?? mono
     }
 
-    /// Под `lock`: шумоподавление → автоусиление → порог, по настройкам.
+    /// Под `lock`: шумоподавление → автоусиление → порог, по настройкам. Дальний микрофон (Kinect): перед
+    /// шумоподавлением уровень подтягивается к обычной речи — иначе RNNoise режет тихую речь до обрывков;
+    /// автоусиление медленное, порог не работает (он рвёт тихую речь на паузах).
     func clean(_ input: [Float]) -> [Float] {
         let settings = lockedSettings
+        let farField = lockedFarField
         var samples = input
         if settings.echoCancellation, hasFreshReference, let echo {
             samples = echo.process(samples)
+        }
+        if farField, settings.noiseSuppression {
+            samples = normalizer.process(samples)
         }
         if settings.noiseSuppression {
             let suppressor = self.suppressor ?? NoiseSuppressor()
@@ -259,10 +279,11 @@ private extension AudioPipeline {
             samples = suppressor.process(samples)
         }
         if settings.autoGain {
+            autoGain.profile = farField ? .far : .near
             autoGain.targetDB = Float(settings.targetLevelDB)
             samples = autoGain.process(samples)
         }
-        if settings.noiseGate {
+        if settings.noiseGate, !farField {
             gate.thresholdDB = Float(settings.gateThresholdDB)
             samples = gate.process(samples)
         }
