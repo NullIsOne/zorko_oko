@@ -174,6 +174,12 @@ public final class EffectsViewModel {
 
     public var hologramStyles: [EffectSettings.HologramStyle] { EffectSettings.HologramStyle.allCases }
 
+    /// Силуэт, стилизация и голограмма двигаются в такт речи (громкость любого микрофона).
+    public var speechReactive: Bool {
+        get { effects.settings.speechReactive }
+        set { effects.settings.speechReactive = newValue }
+    }
+
     /// Голограмма заменяет весь кадр, поэтому фон и стена при ней не действуют.
     public var backgroundOverridden: Bool { privacy == .hologram && hologramAvailable }
 }

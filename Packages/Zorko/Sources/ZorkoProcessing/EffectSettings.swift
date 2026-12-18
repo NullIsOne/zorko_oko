@@ -114,6 +114,8 @@ public struct EffectSettings: Codable, Equatable, Sendable {
     public var privacy: Privacy = .off
     public var silhouetteColor = RGB(red: 0.25, green: 0.45, blue: 0.85)
     public var hologramStyle: HologramStyle = .lines
+    /// Приватность в такт речи: силуэт пульсирует контуром, голограмма светится, контур стилизации вспыхивает.
+    public var speechReactive = true
 
     public init() {}
 
@@ -133,6 +135,7 @@ public struct EffectSettings: Codable, Equatable, Sendable {
         privacy = try container.decodeIfPresent(Privacy.self, forKey: .privacy) ?? defaults.privacy
         silhouetteColor = try container.decodeIfPresent(RGB.self, forKey: .silhouetteColor) ?? defaults.silhouetteColor
         hologramStyle = try container.decodeIfPresent(HologramStyle.self, forKey: .hologramStyle) ?? defaults.hologramStyle
+        speechReactive = try container.decodeIfPresent(Bool.self, forKey: .speechReactive) ?? defaults.speechReactive
     }
 
     /// Радиус размытия в пикселях кадра 640×480.
@@ -156,12 +159,19 @@ public struct EffectsConfiguration: Equatable, Sendable {
     public var sourceHasDepth: Bool
     /// Kinect в режиме ИК: Vision на ИК-картинке почти не работает, края только по глубине.
     public var isInfrared: Bool
+    /// Громкость речи для приватности в такт речи (подставляет конвейер на каждый кадр).
+    public var speech: SpeechPulse
 
-    public init(settings: EffectSettings = EffectSettings(), sourceHasDepth: Bool = false, isInfrared: Bool = false) {
+    public init(settings: EffectSettings = EffectSettings(), sourceHasDepth: Bool = false, isInfrared: Bool = false,
+                speech: SpeechPulse = .silent) {
         self.settings = settings
         self.sourceHasDepth = sourceHasDepth
         self.isInfrared = isInfrared
+        self.speech = speech
     }
+
+    /// Пульс речи, если он включён в настройках.
+    public var activeSpeech: SpeechPulse { settings.speechReactive ? speech : .silent }
 
     /// Ночная обработка работает только на ИК-картинке Kinect.
     public var isNightActive: Bool { settings.nightMode && sourceHasDepth && isInfrared }

@@ -141,6 +141,10 @@ private extension EffectsView {
             case .off, .stylized:
                 EmptyView()
             }
+            if viewModel.privacy != .off {
+                Toggle("В такт речи", isOn: $viewModel.speechReactive)
+                    .help("Силуэт пульсирует, голограмма светится, контур стилизации вспыхивает, когда вы говорите")
+            }
         } header: {
             Text("Приватность")
         } footer: {

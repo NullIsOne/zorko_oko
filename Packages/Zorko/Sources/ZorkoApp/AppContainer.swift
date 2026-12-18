@@ -128,6 +128,11 @@ private extension AppContainer {
         effects.onNightModeChange = { [weak self] night in
             self?.kinect.mode = night ? .infrared : .color
         }
+        // Приватность в такт речи: громкость звука уходит в конвейер кадров.
+        let framePipeline = pipeline
+        audio.controller.onLevel = { level in
+            framePipeline.setAudioLevel(level)
+        }
         output.onBrightness = { [weak self] brightness in
             self?.effects.brightnessChanged(brightness)
         }

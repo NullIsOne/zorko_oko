@@ -63,7 +63,8 @@ public final class AudioController {
         didSet { processor.pipeline.headDirection = headDirection }
     }
 
-    /// Громкость источника для связки с картинкой (шаг 7); на главном потоке.
+    /// Громкость после чистки и автоусиления — для приватности в такт речи (шаг 7): уровень речи у любого
+    /// источника одинаковый, Kinect с −58 dBFS тоже пульсирует. На главном потоке.
     @ObservationIgnored public var onLevel: ((AudioLevel) -> Void)?
 
     @ObservationIgnored public let processor: AudioProcessor
@@ -108,6 +109,6 @@ private extension AudioController {
         if levels.beam != beam {
             beam = levels.beam
         }
-        onLevel?(levels.input)
+        onLevel?(levels.output)
     }
 }

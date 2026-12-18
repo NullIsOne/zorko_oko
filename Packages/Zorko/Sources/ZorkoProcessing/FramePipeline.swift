@@ -78,6 +78,7 @@ public final class FramePipeline: @unchecked Sendable {
     private var inputWidth = 0
     private var inputHeight = 0
     private var configuration = EffectsConfiguration()
+    private var speechDrive = SpeechDrive()
     private var pendingFrame: VideoFrame?
     private var processingScheduled = false
     private var outputTimes: [TimeInterval] = []
@@ -102,6 +103,12 @@ public final class FramePipeline: @unchecked Sendable {
         self.analyzer = analyzer
         self.effects = effects ?? EffectProcessor()
         self.format = sink.formats[0]
+    }
+
+    /// Громкость звука (после чистки) для приватности в такт речи; с любого потока.
+    public func setAudioLevel(_ level: AudioLevel) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.withLock { speechDrive.update(level, now: now) }
     }
 
     /// Эффекты и возможности источника; применяются со следующего кадра.
@@ -232,7 +239,9 @@ private extension FramePipeline {
     }
 
     func process(_ input: VideoFrame) {
-        let (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        let frameStarted = ProcessInfo.processInfo.systemUptime
+        var (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        configuration.speech = lock.withLock { speechDrive.current(now: frameStarted) }
         let requirements = configuration.requirements
         reportBrightnessIfDue(input, configuration: configuration)
         let started = ProcessInfo.processInfo.systemUptime
