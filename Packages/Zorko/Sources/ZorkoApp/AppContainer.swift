@@ -105,8 +105,6 @@ private extension AppContainer {
         sources.onStateChange = { [weak self] state, selection in
             self?.kinect.kinectRunningChanged(selection == .kinect && state == .running)
             self?.updateEffectsSource()
-            // Микрофон «как камера»: камера Kinect — микрофоны Kinect.
-            self?.audio.sources.cameraIsKinect = selection == .kinect
         }
         kinect.onModeChange = { [weak self] mode in
             self?.kinectModeChanged(mode)
@@ -120,7 +118,6 @@ private extension AppContainer {
         if effects.settings.nightMode, kinect.mode != .infrared {
             kinect.mode = .infrared
         }
-        audio.sources.cameraIsKinect = sources.selection == .kinect
         updateEffectsSource()
     }
 

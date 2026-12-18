@@ -49,20 +49,19 @@ import ZvonkoKit
         #expect(await eventually { kinect.indicator == .idle })
     }
 
-    /// Микрофон «как камера»: Kinect в панели → микрофоны Kinect, вебка → системный микрофон.
-    @Test func audioFollowsCamera() {
+    /// Звук к камере не привязан: смена камеры микрофон не меняет.
+    @Test func cameraSwitchKeepsMicrophone() {
         let container = makeContainer(kinect: FakeKinect(), sink: FakeFrameSink())
         container.start()
         defer { container.shutdown() }
-        #expect(container.audio.sources.resolved == .kinect)
-
+        #expect(container.audio.sources.resolved == .system(deviceID: nil))
         container.sources.selection = .camera(id: "cam")
         #expect(container.audio.sources.resolved == .system(deviceID: nil))
 
-        // Выбранный вручную микрофон камеру не слушает.
-        container.audio.sources.selection = .device(id: "builtin")
+        container.audio.sources.selection = .kinect
         container.sources.selection = .kinect
-        #expect(container.audio.sources.resolved == .system(deviceID: "builtin"))
+        container.sources.selection = .camera(id: "cam")
+        #expect(container.audio.sources.resolved == .kinect)
     }
 
     /// Выбор микрофона хранится вместе с остальными настройками приложения.

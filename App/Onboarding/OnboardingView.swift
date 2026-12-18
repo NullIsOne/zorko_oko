@@ -1,6 +1,8 @@
 import AVFoundation
 import Combine
 import SwiftUI
+import ZvonkoKit
+import ZvonkoOutput
 
 /// Мастер первого запуска: разрешения «Камера» и «Микрофон», одобрение системного расширения.
 /// Статус обновляется сам раз в секунду, перезапуск не нужен.
@@ -30,6 +32,7 @@ struct OnboardingView: View {
             outputRow
             cameraRow
             microphoneRow
+            virtualMicrophoneRow
 
             HStack {
                 Spacer()
@@ -104,6 +107,19 @@ private extension OnboardingView {
             granted: microphone.isGranted,
             actionTitle: microphone.status == .notDetermined ? "Разрешить" : "Открыть настройки",
             action: { microphone.request() }
+        )
+    }
+
+    /// Свой виртуальный микрофон «Zvonko Microphone»: его выбирают в звонке.
+    var virtualMicrophoneRow: some View {
+        let audio = model.audio
+        return PermissionRow(
+            title: "Виртуальный микрофон «Zvonko Microphone»",
+            reason: "Его выбирают в звонке. Ставится в /Library/Audio/Plug-Ins/HAL, нужен пароль администратора.",
+            status: audio.plugInStatusText,
+            granted: audio.isSending,
+            actionTitle: audio.plugInInstallTitle ?? "Обновить состояние",
+            action: { audio.plugInInstallTitle == nil ? audio.refresh() : audio.installPlugIn() }
         )
     }
 

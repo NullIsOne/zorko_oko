@@ -2,17 +2,21 @@ import Foundation
 import Observation
 import ZorkoCore
 import ZvonkoInput
+import ZvonkoOutput
 
 /// Пункт выбора микрофона.
 public struct AudioSourceOption: Hashable, Identifiable, Sendable {
     public let selection: AudioSourceSelection
     public let title: String
+    /// Пункт виден, но выбрать его пока нельзя (Kinect до шага 5).
+    public let isEnabled: Bool
 
     public var id: AudioSourceSelection { selection }
 
-    public init(selection: AudioSourceSelection, title: String) {
+    public init(selection: AudioSourceSelection, title: String, isEnabled: Bool = true) {
         self.selection = selection
         self.title = title
+        self.isEnabled = isEnabled
     }
 }
 
@@ -33,27 +37,38 @@ public final class AudioViewModel {
         set { audio.sources.selection = newValue }
     }
 
-    /// «Как камера», «По умолчанию в macOS», Kinect (если есть звук Kinect), микрофоны Mac и отключённый выбранный.
+    public static let kinectPendingTitle = "\(AudioSourceManager.kinectTitle) — появится в шаге 5"
+
+    /// «По умолчанию в macOS», Kinect (до шага 5 — серый), микрофоны Mac под их системными именами,
+    /// выбранный, но скрытый или отключённый.
     public var options: [AudioSourceOption] {
         let sources = audio.sources
-        var options = [AudioSourceOption(selection: .followCamera, title: "Как камера"),
-                       AudioSourceOption(selection: .systemDefault, title: "По умолчанию в macOS")]
-        if sources.kinectAvailable {
-            options.append(AudioSourceOption(selection: .kinect, title: "Kinect"))
-        }
+        var options = [AudioSourceOption(selection: .systemDefault, title: "По умолчанию в macOS")]
+        options.append(sources.kinectAvailable
+            ? AudioSourceOption(selection: .kinect, title: AudioSourceManager.kinectTitle)
+            : AudioSourceOption(selection: .kinect, title: Self.kinectPendingTitle, isEnabled: false))
         options += sources.devices.map { AudioSourceOption(selection: .device(id: $0.id), title: $0.name) }
-        if sources.selectedDeviceMissing, case .device(let id) = sources.selection {
-            options.append(AudioSourceOption(selection: .device(id: id), title: "Отключённый микрофон"))
+        if let missing = sources.missingDeviceName, case .device(let id) = sources.selection {
+            options.append(AudioSourceOption(selection: .device(id: id), title: "\(missing) — не подключён"))
         }
         return options
+    }
+
+    /// Переключатель в окне «Звук»: виртуальные устройства других приложений (ZoomAudioDevice, Teams).
+    public var showVirtualDevices: Bool {
+        get { audio.sources.showVirtualDevices }
+        set { audio.sources.showVirtualDevices = newValue }
     }
 
     public var state: CaptureState { audio.sources.state }
     public var isRunning: Bool { state == .running }
     public var statusText: String { AudioSourceManager.statusText(state) }
 
-    /// Что слушаем на самом деле: для «как камера» и «по умолчанию» — конкретное устройство.
+    /// Что слушаем на самом деле: для «по умолчанию» — конкретное устройство.
     public var sourceName: String { audio.sources.sourceName }
+
+    /// Выбранный источник недоступен, звук идёт с другого устройства: «<имя> — не подключён, сейчас: …».
+    public var substitutionNote: String? { audio.sources.substitutionNote }
 
     /// «MacBook Pro Microphone · 1 канал · 48 кГц» — что реально приходит.
     public var inputDescription: String {
@@ -89,9 +104,84 @@ public final class AudioViewModel {
         audio.permission.request()
     }
 
-    /// Панель или окно открылись: свежий список микрофонов и статус разрешения.
+    /// Панель или окно открылись: свежий список микрофонов, статус разрешения и плагина.
     public func refresh() {
         audio.sources.refreshDevices()
         audio.permission.refresh()
+        audio.installer.refresh()
+    }
+
+    // MARK: - Вывод в звонок
+
+    public var outputStatus: AudioOutputStatus { audio.output.status }
+    public var outputStatusText: String { audio.output.status.text }
+    public var isSending: Bool { audio.output.status.isSending }
+    public var outputStatsText: String { audio.output.statsText }
+
+    /// Какое устройство выбрать в звонке.
+    public var callDeviceName: String { AudioOutputStatus.callDeviceName }
+
+    /// Что выбрать в звонке.
+    public var callDeviceHint: String { "В звонке выберите микрофон «\(callDeviceName)»" }
+
+    /// Свой плагин не установлен — показываем кнопку установки.
+    public var showsInstall: Bool { outputStatus.state == .missing }
+
+    // MARK: - Плагин «Zvonko Microphone»
+
+    public var plugInState: MicPlugInInstaller.State { audio.installer.state }
+    public var plugInActivity: MicPlugInInstaller.Activity { audio.installer.activity }
+    public var isPlugInBusy: Bool {
+        if case .working = plugInActivity {
+            return true
+        }
+        return false
+    }
+
+    public var plugInStatusText: String {
+        switch plugInActivity {
+        case .working(let title):
+            return title
+        case .failed(let message):
+            return "Не получилось: \(message)"
+        case .idle:
+            break
+        }
+        switch plugInState {
+        case .notBundled:
+            return "В этой сборке плагина нет"
+        case .notInstalled:
+            return "Не установлен"
+        case .installed(let version):
+            return audio.installer.deviceLoaded
+                ? "Установлен, версия \(version)"
+                : "Установлен (\(version)), но macOS его не загрузила — перезапустите Mac"
+        case .outdated(let installed, let bundled):
+            return "Установлена версия \(installed), есть \(bundled)"
+        }
+    }
+
+    /// «Установить», «Обновить» или nil, если ставить нечего.
+    public var plugInInstallTitle: String? {
+        switch plugInState {
+        case .notInstalled: "Установить…"
+        case .outdated: "Обновить…"
+        case .notBundled, .installed: nil
+        }
+    }
+
+    public var canUninstallPlugIn: Bool {
+        switch plugInState {
+        case .installed, .outdated: true
+        case .notBundled, .notInstalled: false
+        }
+    }
+
+    public func installPlugIn() {
+        Task { await audio.installer.install() }
+    }
+
+    public func uninstallPlugIn() {
+        Task { await audio.installer.uninstall() }
     }
 }

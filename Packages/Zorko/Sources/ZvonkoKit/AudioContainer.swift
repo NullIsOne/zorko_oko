@@ -1,7 +1,9 @@
 import Foundation
+import ZorkoCore
 import ZvonkoInput
+import ZvonkoOutput
 
-/// Сборка звуковой части: источник → конвейер → (с шага 2) виртуальный микрофон. Без видео, Vision
+/// Сборка звуковой части: источник → конвейер → виртуальный микрофон «Zvonko Microphone». Без видео, Vision
 /// и Core Image, поэтому её подключают и Zorko Oko, и будущее приложение Zvonko только со звуком.
 /// Зависимости приходят через `init`, в тестах вместо микрофонов — фейки.
 @MainActor
@@ -10,18 +12,29 @@ public final class AudioContainer {
     public let permission: MicrophonePermission
     public let sources: AudioSourceManager
     public let controller: AudioController
+    public let output: AudioOutputController
+    public let installer: MicPlugInInstaller
 
+    /// `makeSink`, `deviceExists` и `installer` подменяются в тестах: без них идёт настоящий Core Audio.
     public init(settings: AudioSettingsStore,
                 permission: MicrophonePermission,
                 devices: any AudioDeviceProviding,
                 makeSystemSource: @escaping (String?) -> any AudioSource,
-                makeKinectSource: (() -> any AudioSource)? = nil) {
+                makeKinectSource: (() -> any AudioSource)? = nil,
+                makeSink: @escaping () -> any AudioSink = { DeviceAudioSink.zvonkoMicrophone() },
+                deviceExists: @escaping (String) -> Bool = { AudioHAL.deviceID(forUID: $0) != nil },
+                installer: MicPlugInInstaller? = nil) {
         let controller = AudioController()
         self.settings = settings
         self.permission = permission
         self.controller = controller
         self.sources = AudioSourceManager(settings: settings, output: controller.processor, devices: devices,
                                           makeSystemSource: makeSystemSource, makeKinectSource: makeKinectSource)
+        self.output = AudioOutputController(pipeline: controller.processor.pipeline,
+                                            makeSink: makeSink, deviceExists: deviceExists)
+        self.installer = installer ?? MicPlugInInstaller(
+            deviceExists: { deviceExists(ZvonkoIdentity.microphoneUID) }
+        )
     }
 
     /// Настоящие микрофоны macOS.
@@ -32,10 +45,12 @@ public final class AudioContainer {
     }
 
     public func start() {
+        output.start()
         sources.start()
     }
 
     public func shutdown() {
         sources.shutdown()
+        output.shutdown()
     }
 }

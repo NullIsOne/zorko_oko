@@ -1,11 +1,11 @@
 import Foundation
 import ZvonkoOutput
 
-/// Какой микрофон выбран в панели. Выбирается отдельно от камеры.
+/// Какой микрофон выбран в панели. Звук к камере не привязан: камера — ракурс, а микрофон должен быть рядом
+/// с говорящим (гарнитура, вебка, Kinect выбираются явно).
+/// Сохранённое значение прежней версии («как камера») не читается и молча становится `systemDefault`.
 public enum AudioSourceSelection: Hashable, Codable, Sendable {
-    /// Как камера: камера Kinect — микрофоны Kinect, иначе системный микрофон по умолчанию.
-    case followCamera
-    /// Системный микрофон по умолчанию (кроме наших виртуальных).
+    /// Системный микрофон по умолчанию (кроме наших виртуальных) — выбор по умолчанию.
     case systemDefault
     case kinect
     /// Конкретный микрофон по UID Core Audio.
@@ -23,8 +23,20 @@ public final class AudioSettingsStore {
     }
 
     public var source: AudioSourceSelection {
-        get { load(AudioSourceSelection.self, forKey: Keys.source) ?? .followCamera }
+        get { load(AudioSourceSelection.self, forKey: Keys.source) ?? .systemDefault }
         set { save(newValue, forKey: Keys.source) }
+    }
+
+    /// Имя выбранного микрофона: чтобы, пока он отключён, писать «<имя> — не подключён».
+    public var sourceDeviceName: String? {
+        get { defaults.string(forKey: Keys.sourceDeviceName) }
+        set { defaults.set(newValue, forKey: Keys.sourceDeviceName) }
+    }
+
+    /// Показывать в списке микрофонов виртуальные устройства других приложений. По умолчанию нет.
+    public var showVirtualDevices: Bool {
+        get { defaults.bool(forKey: Keys.showVirtualDevices) }
+        set { defaults.set(newValue, forKey: Keys.showVirtualDevices) }
     }
 }
 
@@ -33,6 +45,8 @@ public final class AudioSettingsStore {
 private extension AudioSettingsStore {
     enum Keys {
         static let source = "audio.source"
+        static let showVirtualDevices = "audio.showVirtualDevices"
+        static let sourceDeviceName = "audio.sourceDeviceName"
     }
 
     func save(_ value: some Encodable, forKey key: String) {

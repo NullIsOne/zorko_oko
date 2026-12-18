@@ -12,18 +12,32 @@ public protocol AudioSourceOutput: AnyObject, Sendable {
     func sourceChanged()
 }
 
-/// Что реально открыто после разбора выбора «как камера» и «по умолчанию».
+/// Что реально открыто после разбора выбора («по умолчанию», отключённый микрофон, Kinect до шага 5).
 public enum ResolvedAudioSource: Hashable, Sendable {
     case kinect
     /// Микрофон macOS; nil — системный по умолчанию.
     case system(deviceID: String?)
 }
 
-/// Выбор источника звука и его жизненный цикл, отдельно от камеры. По умолчанию «как камера»: Kinect → Kinect,
-/// иначе системный микрофон. Повторы и ожидание устройства делает сам источник, здесь — только состояние.
+/// Выбор источника звука и его жизненный цикл, отдельно от камеры (смена камеры микрофон не меняет).
+/// По умолчанию — системный микрофон macOS. Повторы и ожидание устройства делает сам источник, здесь — только состояние.
 @MainActor @Observable
 public final class AudioSourceManager {
+    /// Микрофоны для списка: настоящие, а виртуальные других приложений — только с `showVirtualDevices`.
     public private(set) var devices: [AudioDeviceInfo] = []
+    /// Все, что можно открыть (с виртуальными): чтобы выбранное виртуальное не считалось отключённым.
+    public private(set) var allDevices: [AudioDeviceInfo] = []
+
+    /// Показывать в списке виртуальные устройства других приложений (ZoomAudioDevice, Teams).
+    public var showVirtualDevices: Bool {
+        didSet {
+            guard showVirtualDevices != oldValue else {
+                return
+            }
+            settings.showVirtualDevices = showVirtualDevices
+            refreshDevices()
+        }
+    }
     public private(set) var state: CaptureState = .stopped
     /// Устройство и формат, с которыми запустился текущий источник.
     public private(set) var inputFormat: AudioInputFormat?
@@ -34,17 +48,16 @@ public final class AudioSourceManager {
             guard selection != oldValue else {
                 return
             }
-            settings.source = selection
-            update()
-        }
-    }
-
-    /// Камера сейчас — Kinect. Задаёт приложение (Zorko Oko); без картинки (Zvonko) всегда false.
-    public var cameraIsKinect = false {
-        didSet {
-            if cameraIsKinect != oldValue {
-                update()
+            // Kinect без звука Kinect (до шага 5) выбрать нельзя: иначе пункт «Kinect» молча писал бы гарнитуру.
+            if selection == .kinect, !kinectAvailable {
+                selection = oldValue
+                return
             }
+            settings.source = selection
+            if case .device(let id) = selection {
+                settings.sourceDeviceName = allDevices.first { $0.id == id }?.name
+            }
+            update()
         }
     }
 
@@ -60,8 +73,7 @@ public final class AudioSourceManager {
     @ObservationIgnored private var deviceObservation: AnyObject?
     @ObservationIgnored private var started = false
 
-    /// `makeKinectSource` nil — звука Kinect в этой сборке нет (он появится в шаге 5), «как камера» с Kinect
-    /// берёт системный микрофон.
+    /// `makeKinectSource` nil — звука Kinect в этой сборке нет (он появится в шаге 5), пункт Kinect недоступен.
     public init(settings: AudioSettingsStore,
                 output: any AudioSourceOutput,
                 devices: any AudioDeviceProviding,
@@ -72,31 +84,36 @@ public final class AudioSourceManager {
         self.deviceProvider = devices
         self.makeSystemSource = makeSystemSource
         self.makeKinectSource = makeKinectSource
-        let selection = settings.source
+        var selection = settings.source
+        if selection == .kinect, makeKinectSource == nil {
+            selection = .systemDefault
+            settings.source = selection
+        }
         self.selection = selection
-        self.resolved = Self.resolve(selection, cameraIsKinect: false, kinectAvailable: makeKinectSource != nil)
+        self.showVirtualDevices = settings.showVirtualDevices
+        self.resolved = Self.resolve(selection, kinectAvailable: makeKinectSource != nil)
     }
 
     public var kinectAvailable: Bool { makeKinectSource != nil }
 
-    /// Разбор выбора: «как камера» и Kinect без звука Kinect → системный микрофон по умолчанию.
-    nonisolated public static func resolve(_ selection: AudioSourceSelection, cameraIsKinect: Bool,
-                                           kinectAvailable: Bool) -> ResolvedAudioSource {
+    /// Разбор выбора: Kinect без звука Kinect → системный микрофон по умолчанию; выбранный микрофон отключён
+    /// (`devicePresent` false) → тоже системный, пока он не вернётся. От камеры выбор не зависит.
+    nonisolated public static func resolve(_ selection: AudioSourceSelection, kinectAvailable: Bool,
+                                           devicePresent: Bool = true) -> ResolvedAudioSource {
         switch selection {
-        case .followCamera:
-            cameraIsKinect && kinectAvailable ? .kinect : .system(deviceID: nil)
         case .systemDefault:
             .system(deviceID: nil)
         case .kinect:
             kinectAvailable ? .kinect : .system(deviceID: nil)
         case .device(let id):
-            .system(deviceID: id)
+            devicePresent ? .system(deviceID: id) : .system(deviceID: nil)
         }
     }
 
     public func start() {
-        started = true
         refreshDevices()
+        dropStaleSelection()
+        started = true
         deviceObservation = deviceProvider.observeChanges { [weak self] in
             self?.refreshDevices()
         }
@@ -111,10 +128,20 @@ public final class AudioSourceManager {
     }
 
     public func refreshDevices() {
-        let list = deviceProvider.available()
-        if list != devices {
-            devices = list
+        let all = AudioDeviceFilter.usable(deviceProvider.available())
+        let listed = AudioDeviceFilter.listed(all, includeVirtual: showVirtualDevices)
+        if all != allDevices {
+            allDevices = all
         }
+        if listed != devices {
+            devices = listed
+        }
+        // Выбранное виртуальное скрыли переключателем — возвращаемся к «По умолчанию в macOS».
+        if case .device(let id) = selection, all.contains(where: { $0.id == id }), !listed.contains(where: { $0.id == id }) {
+            selection = .systemDefault
+        }
+        // Выбранный микрофон отключили или вернули: подставляем системный или возвращаемся к нему.
+        update()
     }
 
     /// Выбран микрофон, которого сейчас нет в системе.
@@ -122,24 +149,44 @@ public final class AudioSourceManager {
         guard case .device(let id) = selection else {
             return false
         }
-        return !devices.contains { $0.id == id }
+        return !allDevices.contains { $0.id == id }
+    }
+
+    /// Выбранный микрофон есть, но в списке скрыт (виртуальный при выключенном переключателе).
+    /// Имя выбранного, но сейчас отключённого микрофона.
+    public var missingDeviceName: String? {
+        guard selectedDeviceMissing else {
+            return nil
+        }
+        return settings.sourceDeviceName ?? "Микрофон"
+    }
+
+    /// Выбранный источник недоступен и звук идёт с другого устройства — честно говорим, с какого.
+    public var substitutionNote: String? {
+        let actual = inputFormat?.deviceName ?? "микрофон по умолчанию"
+        if let missing = missingDeviceName {
+            return "\(missing) — не подключён, сейчас: \(actual)"
+        }
+        return nil
     }
 
     /// Имя того, что слушаем, для панели: устройство, если уже открыто, иначе по выбору.
     public var sourceName: String {
         switch resolved {
         case .kinect:
-            return "Kinect"
+            return AudioSourceManager.kinectTitle
         case .system(let id):
             if let name = inputFormat?.deviceName {
                 return name
             }
             if let id {
-                return devices.first { $0.id == id }?.name ?? "Отключённый микрофон"
+                return allDevices.first { $0.id == id }?.name ?? settings.sourceDeviceName ?? "Микрофон"
             }
             return "Микрофон по умолчанию"
         }
     }
+
+    nonisolated public static let kinectTitle = "Kinect (4 микрофона)"
 
     /// Строка статуса звука для панели.
     nonisolated public static func statusText(_ state: CaptureState) -> String {
@@ -158,9 +205,19 @@ public final class AudioSourceManager {
 private extension AudioSourceManager {
     nonisolated static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "audio")
 
+    /// Сохранённый с прошлого запуска микрофон, которого больше нет (или он теперь не показывается: служебный
+    /// агрегат, виртуальный), — молча возвращаемся к «По умолчанию в macOS».
+    func dropStaleSelection() {
+        guard case .device(let id) = selection, !devices.contains(where: { $0.id == id }) else {
+            return
+        }
+        Self.log.notice("stored audio device is gone, back to system default")
+        selection = .systemDefault
+    }
+
     /// Перезапуск только если реально меняется то, что слушаем.
     func update() {
-        let newResolved = Self.resolve(selection, cameraIsKinect: cameraIsKinect, kinectAvailable: kinectAvailable)
+        let newResolved = Self.resolve(selection, kinectAvailable: kinectAvailable, devicePresent: !selectedDeviceMissing)
         guard newResolved != resolved || source == nil else {
             return
         }

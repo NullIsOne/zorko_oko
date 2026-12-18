@@ -80,6 +80,7 @@ let package = Package(
         .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoTestSupport", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoInputTests", dependencies: ["ZvonkoInput", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoProcessingTests", dependencies: ["ZvonkoProcessing", "ZvonkoTestSupport"]),
+        .testTarget(name: "ZvonkoOutputTests", dependencies: ["ZvonkoOutput", "ZvonkoTestSupport"]),
         // Звуковая часть целиком без картинки: если в звук протащат видео, Vision или Core Image, упадёт здесь.
         .testTarget(
             name: "ZvonkoOnlyTests",

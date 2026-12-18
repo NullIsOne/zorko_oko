@@ -1,8 +1,10 @@
 import SwiftUI
 import ZvonkoKit
+import ZvonkoOutput
 
-/// Окно «Звук»: источник, уровень и состояние микрофона. Открывается кнопкой в панели по образцу окна «Эффекты»;
-/// в следующих шагах сюда добавятся вывод в «Zvonko Microphone», шумоподавление, эхо, луч и смена голоса.
+/// Окно «Звук»: источник, уровень, вывод в звонок («Zvonko Microphone») и установка плагина.
+/// Открывается кнопкой в панели по образцу окна «Эффекты»; в следующих шагах сюда добавятся шумоподавление,
+/// эхо, луч и смена голоса.
 /// Вся логика — в `AudioViewModel` (ZvonkoKit), её же возьмёт приложение Zvonko.
 struct AudioView: View {
     static let windowID = "audio"
@@ -15,9 +17,15 @@ struct AudioView: View {
                 Picker("Микрофон", selection: $viewModel.selection) {
                     ForEach(viewModel.options) { option in
                         Text(option.title).tag(option.selection)
+                        .disabled(!option.isEnabled)
                     }
                 }
+                Toggle("Показать виртуальные устройства", isOn: $viewModel.showVirtualDevices)
+                    .help("Виртуальные микрофоны других приложений: ZoomAudioDevice, Teams и т. п.")
                 LabeledContent("Слушаем", value: viewModel.sourceName)
+                if let note = viewModel.substitutionNote {
+                    Text(note).font(.caption).foregroundStyle(.orange)
+                }
                 LabeledContent("Формат", value: viewModel.inputDescription)
                 LabeledContent("Состояние", value: viewModel.statusText)
                 if viewModel.permissionBlocksSource {
@@ -34,10 +42,12 @@ struct AudioView: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 56, alignment: .trailing)
                 }
-                Text(viewModel.isSpeaking ? "Говорят" : "Тишина")
+                Text((viewModel.isSpeaking ? "Говорят" : "Тишина") + " · шкала −60…0 dBFS, RMS")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            outputSection
+            plugInSection
         }
         .formStyle(.grouped)
         .frame(width: 420)
@@ -49,6 +59,35 @@ struct AudioView: View {
 // MARK: - Private
 
 private extension AudioView {
+    var outputSection: some View {
+        Section("Вывод в звонок") {
+            LabeledContent("Состояние", value: viewModel.outputStatusText)
+            LabeledContent("Вывод", value: viewModel.outputStatsText)
+            Text(viewModel.callDeviceHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    var plugInSection: some View {
+        Section("Плагин «Zvonko Microphone»") {
+            LabeledContent("Состояние", value: viewModel.plugInStatusText)
+            HStack {
+                if let title = viewModel.plugInInstallTitle {
+                    Button(title) { viewModel.installPlugIn() }
+                }
+                if viewModel.canUninstallPlugIn {
+                    Button("Удалить…") { viewModel.uninstallPlugIn() }
+                }
+                Spacer()
+            }
+            .disabled(viewModel.isPlugInBusy)
+            Text("Нужен пароль администратора: плагин ставится в /Library/Audio/Plug-Ins/HAL, звук на секунду пропадёт.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     var permissionHint: some View {
         HStack {
             Text(AudioViewModel.deniedHint).font(.caption).foregroundStyle(.secondary)

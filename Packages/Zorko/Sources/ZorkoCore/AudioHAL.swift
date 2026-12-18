@@ -87,6 +87,20 @@ public enum AudioHAL {
         return UnsafeMutableAudioBufferListPointer(list).reduce(0) { $0 + Int($1.mNumberChannels) }
     }
 
+    /// Приватный агрегат (его видно всем, но создан он чужим процессом для себя, например AVAudioEngine).
+    public static func isPrivateAggregate(_ deviceID: AudioObjectID) -> Bool {
+        var address = address(kAudioAggregateDevicePropertyComposition)
+        var value: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFDictionary>?>.size)
+        let status = withUnsafeMutablePointer(to: &value) {
+            AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, $0)
+        }
+        guard status == noErr, let composition = value?.takeRetainedValue() as? [String: Any] else {
+            return false
+        }
+        return (composition[kAudioAggregateDeviceIsPrivateKey] as? NSNumber)?.boolValue ?? false
+    }
+
     /// Слушает ли устройство кто-нибудь, кроме нас (для микрофона — приложение звонка).
     public static func isRunningSomewhere(_ deviceID: AudioObjectID) -> Bool? {
         uint32(deviceID, kAudioDevicePropertyDeviceIsRunningSomewhere).map { $0 != 0 }

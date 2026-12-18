@@ -64,7 +64,7 @@ public final class FakeAudioDevices: AudioDeviceProviding, @unchecked Sendable {
     }
 
     public func available() -> [AudioDeviceInfo] {
-        AudioDeviceFilter.filtered(lock.withLock { lockedDevices })
+        AudioDeviceFilter.usable(lock.withLock { lockedDevices })
     }
 
     public func defaultInputUID() -> String? { lock.withLock { lockedDefault } }
@@ -104,4 +104,58 @@ public func eventuallyAudio(timeout: TimeInterval = 2, _ condition: @MainActor (
         try? await Task.sleep(for: .milliseconds(5))
     }
     return true
+}
+
+/// Вывод звука для тестов: копит записанное, подключается по команде.
+public final class FakeAudioSink: AudioSink, @unchecked Sendable {
+    public let deviceName: String
+
+    private let lock = NSLock()
+    private var lockedSamples: [Float] = []
+    private var lockedConnected = false
+    private var lockedCanConnect: Bool
+    private var lockedListened: Bool?
+    private var lockedDisconnects = 0
+
+    public init(deviceName: String = "Fake Microphone", canConnect: Bool = true) {
+        self.deviceName = deviceName
+        lockedCanConnect = canConnect
+    }
+
+    public var samples: [Float] { lock.withLock { lockedSamples } }
+    public var disconnects: Int { lock.withLock { lockedDisconnects } }
+    public var isConnected: Bool { lock.withLock { lockedConnected } }
+
+    public var canConnect: Bool {
+        get { lock.withLock { lockedCanConnect } }
+        set { lock.withLock { lockedCanConnect = newValue } }
+    }
+
+    public var isListened: Bool? {
+        get { lock.withLock { lockedListened } }
+        set { lock.withLock { lockedListened = newValue } }
+    }
+
+    public var stats: AudioSinkStats { AudioSinkStats(bufferedMs: 15) }
+
+    @discardableResult
+    public func connectIfNeeded() -> Bool {
+        lock.withLock {
+            if lockedCanConnect {
+                lockedConnected = true
+            }
+            return lockedConnected
+        }
+    }
+
+    public func write(_ samples: UnsafeBufferPointer<Float>) {
+        lock.withLock { lockedSamples += samples }
+    }
+
+    public func disconnect() {
+        lock.withLock {
+            lockedConnected = false
+            lockedDisconnects += 1
+        }
+    }
 }

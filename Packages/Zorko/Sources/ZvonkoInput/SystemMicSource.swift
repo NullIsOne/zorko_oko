@@ -1,10 +1,12 @@
-import Accelerate
 @preconcurrency import AVFoundation
 import os
 import ZorkoCore
 
-/// Любой микрофон macOS (встроенный, гарнитура, вебка) через AVAudioEngine. Отдаёт Float32 с частотой
-/// и каналами устройства, приводит к ним конвейер.
+/// Любой микрофон macOS (встроенный, гарнитура, вебка) через AUHAL (`HALInputUnit`). Отдаёт Float32 с частотой
+/// и каналами устройства (вебка — 1 канал 16 кГц), к 48 кГц приводит конвейер.
+///
+/// Колбэк устройства на потоке реального времени с его собственным буфером (tap у AVAudioEngine отдаёт куски
+/// по ~100 мс), дальше `RealtimeAudioCapture` переносит звук на рабочий поток кусками по ~10 мс.
 ///
 /// Устройство отключили или оно перестало давать звук — `waitingForDevice`; появилось снова — запуск сам.
 /// Сбой запуска — повторы по `RetryPolicy`. Наши виртуальные микрофоны не открываются никогда.
@@ -23,8 +25,7 @@ public final class SystemMicSource: AudioSource, @unchecked Sendable {
     private var lastChunkAt: TimeInterval?
 
     // Только на `queue`.
-    private var engine: AVAudioEngine?
-    private var configObserver: NSObjectProtocol?
+    private var engine: HALInputUnit?
     private var deviceObservation: AnyObject?
     private var active = false
     private var attempt = 0
@@ -136,32 +137,24 @@ private extension SystemMicSource {
         }
         attempt += 1
         handler?.state(.starting(attempt: attempt))
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
+        let sink = handler
+        let engine: HALInputUnit
         do {
-            try input.auAudioUnit.setDeviceID(deviceID)
-            let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else {
-                throw MicError.noFormat
+            engine = try HALInputUnit(deviceID: deviceID) { channels, rate in
+                RealtimeAudioCapture(channelCount: channels, sampleRate: rate, maxChunk: 0.01) { [weak self] chunk in
+                    self?.deliver(chunk, to: sink)
+                }
             }
-            let sink = handler
-            let frames = Self.tapFrames(sampleRate: format.sampleRate)
-            input.installTap(onBus: 0, bufferSize: frames, format: format) { [weak self] buffer, _ in
-                self?.deliver(buffer, to: sink)
-            }
-            engine.prepare()
             try engine.start()
-            sink?.format(AudioInputFormat(deviceName: device.name, channelCount: Int(format.channelCount),
-                                                sampleRate: format.sampleRate))
-            Self.log.notice("""
-            mic \(device.name, privacy: .private): \(format.channelCount) ch, \(format.sampleRate) Hz, attempt \(self.attempt)
-            """)
         } catch {
-            input.removeTap(onBus: 0)
             Self.log.error("mic start failed: \(error.localizedDescription, privacy: .public)")
             failAttempt(device: device, error: error)
             return
         }
+        sink?.format(AudioInputFormat(deviceName: device.name, channelCount: engine.channelCount,
+                                      sampleRate: engine.sampleRate))
+        let format = "\(engine.channelCount) ch, \(engine.sampleRate) Hz"
+        Self.log.notice("mic \(device.name, privacy: .private): \(format, privacy: .public), attempt \(self.attempt)")
         lock.withLock {
             reportedRunning = false
             lastChunkAt = nil
@@ -169,21 +162,6 @@ private extension SystemMicSource {
         startedAt = ProcessInfo.processInfo.systemUptime
         openedUID = device.id
         self.engine = engine
-        configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
-                                                                object: engine, queue: nil) { [weak self] _ in
-            // Формат или устройство поменялись под ногами: движок остановлен системой, поднимаем заново.
-            guard let self else {
-                return
-            }
-            queue.async {
-                guard self.active, self.engine === engine else {
-                    return
-                }
-                Self.log.notice("engine configuration changed, restarting")
-                self.stopEngine()
-                self.startEngine()
-            }
-        }
     }
 
     func failAttempt(device: AudioDeviceInfo, error: Error) {
@@ -203,11 +181,6 @@ private extension SystemMicSource {
     }
 
     func stopEngine() {
-        if let configObserver {
-            NotificationCenter.default.removeObserver(configObserver)
-        }
-        configObserver = nil
-        engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
         openedUID = nil
@@ -234,9 +207,9 @@ private extension SystemMicSource {
         }
     }
 
-    /// Поток звука: копия в чередующиеся Float32 и дальше. Без блокировок, кроме короткого замка флагов.
-    func deliver(_ buffer: AVAudioPCMBuffer, to sink: AudioCaptureHandler?) {
-        guard let sink, let chunk = Self.chunk(from: buffer) else {
+    /// Рабочий поток захвата: состояние «звук идёт» по первому куску, дальше — конвейеру.
+    func deliver(_ chunk: AudioChunk, to sink: AudioCaptureHandler?) {
+        guard let sink else {
             return
         }
         let firstChunk = lock.withLock { () -> Bool in
@@ -248,42 +221,5 @@ private extension SystemMicSource {
             sink.state(.running)
         }
         sink.chunk(chunk)
-    }
-
-    /// ~20 мс на кусок: индикатору и конвейеру хватает, задержка небольшая.
-    static func tapFrames(sampleRate: Double) -> AVAudioFrameCount {
-        AVAudioFrameCount(max(256, (sampleRate * 0.02).rounded()))
-    }
-
-    static func chunk(from buffer: AVAudioPCMBuffer) -> AudioChunk? {
-        let frames = Int(buffer.frameLength)
-        let channels = Int(buffer.format.channelCount)
-        guard frames > 0, channels > 0, let data = buffer.floatChannelData else {
-            return nil
-        }
-        let samples: [Float]
-        if buffer.format.isInterleaved || channels == 1 {
-            samples = Array(UnsafeBufferPointer(start: data[0], count: frames * channels))
-        } else {
-            samples = [Float](unsafeUninitializedCapacity: frames * channels) { output, count in
-                guard let base = output.baseAddress else {
-                    count = 0
-                    return
-                }
-                var zero: Float = 0
-                for channel in 0 ..< channels {
-                    // Канал раскладывается через шаг `channels`: L R L R …
-                    vDSP_vsadd(data[channel], 1, &zero, base + channel, vDSP_Stride(channels), vDSP_Length(frames))
-                }
-                count = frames * channels
-            }
-        }
-        return AudioChunk(samples: samples, channelCount: channels, sampleRate: buffer.format.sampleRate)
-    }
-
-    enum MicError: LocalizedError {
-        case noFormat
-
-        var errorDescription: String? { "устройство не сообщило формат" }
     }
 }

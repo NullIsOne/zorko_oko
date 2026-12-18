@@ -3,25 +3,57 @@ import Foundation
 import os
 import ZorkoCore
 
-/// Звуковой конвейер: кусок от источника → моно → громкость. Дальше (шаги 2–8 этапа 0.3) сюда встают
-/// ресемплинг до 48 кГц, луч, шумо- и эхоподавление, автоусиление, смена голоса и вывод в микрофон.
+/// Звуковой конвейер: кусок от источника → громкость → моно → 48 кГц → вывод (`AudioSink`). Дальше
+/// (шаги 3–8 этапа 0.3) сюда встают луч, шумо- и эхоподавление, автоусиление и смена голоса.
 ///
-/// Вызывается на потоке источника. Работа короткая и под своим замком, на главный поток ничего не ждёт.
+/// Вызывается на рабочем потоке источника (не на потоке реального времени). Замок держится только на время
+/// обработки куска, на главный поток ничего не ждёт.
 public final class AudioPipeline: @unchecked Sendable {
     private let lock = NSLock()
     private var meter = AudioLevelMeter()
+    private var resampler: AudioResampler?
+    private var lockedSink: (any AudioSink)?
 
     public init() {}
 
-    /// Обработать кусок и вернуть громкость после него.
-    @discardableResult
-    public func process(_ chunk: AudioChunk) -> AudioLevel {
-        lock.withLock { meter.process(chunk) }
+    /// Куда уходит звук; nil — только громкость (вывод не выбран или ещё не готов).
+    public var sink: (any AudioSink)? {
+        get { lock.withLock { lockedSink } }
+        set { lock.withLock { lockedSink = newValue } }
     }
 
-    /// Источник сменился: громкость и шумовой пол считаем заново.
+    /// Обработать кусок и вернуть громкость до обработки (её же берут эффекты картинки).
+    @discardableResult
+    public func process(_ chunk: AudioChunk) -> AudioLevel {
+        lock.withLock {
+            let level = meter.process(chunk)
+            guard let sink = lockedSink else {
+                return level
+            }
+            let output = resample(AudioMix.mono(chunk), rate: chunk.sampleRate)
+            output.withUnsafeBufferPointer { sink.write($0) }
+            return level
+        }
+    }
+
+    /// Источник сменился: громкость, шумовой пол и ресемплер — заново.
     public func reset() {
-        lock.withLock { meter.reset() }
+        lock.withLock {
+            meter.reset()
+            resampler = nil
+        }
+    }
+}
+
+// MARK: - Private
+
+private extension AudioPipeline {
+    /// Под `lock`.
+    func resample(_ mono: [Float], rate: Double) -> [Float] {
+        if resampler?.inputRate != rate {
+            resampler = AudioResampler(inputRate: rate)
+        }
+        return resampler?.process(mono) ?? mono
     }
 }
 

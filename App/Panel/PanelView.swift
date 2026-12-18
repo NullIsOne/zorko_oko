@@ -143,9 +143,11 @@ private struct MicrophoneSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             StatusRow(title: "Микрофон", text: statusText, ok: viewModel.isRunning)
+            StatusRow(title: viewModel.callDeviceName, text: viewModel.outputStatusText, ok: viewModel.isSending)
             Picker("Слушать", selection: $viewModel.selection) {
                 ForEach(viewModel.options) { option in
                     Text(option.title).tag(option.selection)
+                        .disabled(!option.isEnabled)
                 }
             }
             HStack(spacing: 10) {
@@ -156,6 +158,9 @@ private struct MicrophoneSection: View {
                     openWindow(id: AudioView.windowID)
                     NSApp.activate(ignoringOtherApps: true)
                 }
+            }
+            if let note = viewModel.substitutionNote {
+                Text(note).font(.caption).foregroundStyle(.orange).lineLimit(2)
             }
             if viewModel.permissionBlocksSource {
                 HStack {

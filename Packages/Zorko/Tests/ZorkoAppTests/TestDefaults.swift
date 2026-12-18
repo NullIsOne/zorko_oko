@@ -19,5 +19,9 @@ func makeTestAudio(settings: AudioSettingsStore = AudioSettingsStore(defaults: m
                    permission: MicrophonePermission { .authorized },
                    devices: FakeAudioDevices([AudioDeviceInfo(id: "builtin", name: "MacBook Pro Microphone")]),
                    makeSystemSource: { FakeAudioSource(label: $0) },
-                   makeKinectSource: { FakeAudioSource(label: "kinect") })
+                   makeKinectSource: { FakeAudioSource(label: "kinect") },
+                   makeSink: { FakeAudioSink() },
+                   deviceExists: { _ in false },
+                   installer: MicPlugInInstaller(bundledURL: nil, installDirectory: URL(fileURLWithPath: "/nonexistent-zorko-tests"),
+                                                 deviceExists: { false }, runPrivileged: { _ in }))
 }

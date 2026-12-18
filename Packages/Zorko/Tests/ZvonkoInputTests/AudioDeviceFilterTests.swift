@@ -17,12 +17,46 @@ import ZorkoCore
         for device in own {
             #expect(AudioDeviceFilter.isOwnOutput(device), "\(device.name)")
         }
-        #expect(AudioDeviceFilter.filtered(own + [builtIn, webcam]) == [builtIn, webcam])
+        #expect(AudioDeviceFilter.usable(own + [builtIn, webcam]) == [builtIn, webcam])
     }
 
     @Test func excludesDevicesWithoutInput() {
         let speakers = AudioDeviceInfo(id: "speakers", name: "MacBook Pro Speakers", inputChannels: 0)
-        #expect(AudioDeviceFilter.filtered([speakers, builtIn]) == [builtIn])
+        #expect(AudioDeviceFilter.usable([speakers, builtIn]) == [builtIn])
+    }
+
+    /// Список владельца: из него остаются только настоящие микрофоны под их системными именами.
+    @Test func ownersDeviceList() {
+        let usb = AudioDeviceInfo(id: "usb-audio", name: "USB Audio Device")
+        let aggregate = AudioDeviceInfo(id: "CADefaultDeviceAggregate-19744-1", name: "CADefaultDeviceAggregate-19744-1",
+                                        kind: .systemPrivate)
+        let zoom = AudioDeviceInfo(id: "zoom.us.zoomaudiodevice.001", name: "ZoomAudioDevice", manufacturer: "zoom.us",
+                                   kind: .virtual)
+        let teams = AudioDeviceInfo(id: "MSLoopbackDriverDevice_UID", name: "Microsoft Teams Audio", kind: .virtual)
+        let blackHole = AudioDeviceInfo(id: "BlackHole2ch_UID", name: "BlackHole 2ch", kind: .virtual)
+        let all = [usb, webcam, aggregate, zoom, teams, blackHole]
+
+        #expect(AudioDeviceFilter.listed(all) == [usb, webcam])
+        // По переключателю «Показать виртуальные устройства» — с виртуальными устройствами других приложений.
+        #expect(AudioDeviceFilter.listed(all, includeVirtual: true) == [usb, webcam, zoom, teams, blackHole])
+        #expect(AudioDeviceFilter.usable(all) == [usb, webcam, zoom, teams, blackHole])
+    }
+
+    /// Приватный агрегат AVAudioEngine отсекается и по имени, даже если Core Audio не сказал, что он приватный.
+    @Test func privateAggregateByName() {
+        let aggregate = AudioDeviceInfo(id: "CADefaultDeviceAggregate-555-2", name: "CADefaultDeviceAggregate-555-2")
+        #expect(AudioDeviceFilter.isSystemPrivate(aggregate))
+        #expect(AudioDeviceFilter.usable([aggregate]).isEmpty)
+        let userAggregate = AudioDeviceInfo(id: "my-aggregate", name: "Студия", kind: .virtual)
+        #expect(!AudioDeviceFilter.isSystemPrivate(userAggregate))
+    }
+
+    /// Виртуальное устройство можно выбрать явно, но «по умолчанию» берётся только настоящий микрофон.
+    @Test func defaultNeverVirtual() {
+        let zoom = AudioDeviceInfo(id: "zoom", name: "ZoomAudioDevice", kind: .virtual)
+        #expect(AudioDeviceFilter.resolve(requested: nil, defaultUID: "zoom", available: [zoom, builtIn]) == builtIn)
+        #expect(AudioDeviceFilter.resolve(requested: "zoom", defaultUID: nil, available: [zoom, builtIn]) == zoom)
+        #expect(AudioDeviceFilter.resolve(requested: nil, defaultUID: nil, available: [zoom]) == nil)
     }
 
     @Test func resolvesRequestedDevice() {
