@@ -43,9 +43,9 @@ public final class FrameRenderer: @unchecked Sendable {
                                 width: vImagePixelCount(width),
                                 rowBytes: CVPixelBufferGetBytesPerRow(output))
         let error: vImage_Error = if Int(crop.width) == width, Int(crop.height) == height {
-            vImageCopyBuffer(&src, &dst, 4, vImage_Flags(kvImageNoFlags))
+            vImageCopyBuffer(&src, &dst, 4, vImage_Flags(kvImageDoNotTile))
         } else {
-            vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageNoFlags))
+            vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageDoNotTile))
         }
         return error == kvImageNoError ? output : nil
     }

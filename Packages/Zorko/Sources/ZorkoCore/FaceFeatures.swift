@@ -7,10 +7,13 @@ public struct FaceFeatures: Sendable, Equatable {
     public var rightEye: [CGPoint]
     /// Внешний контур губ.
     public var lips: [CGPoint]
+    /// Видимость 0…1: глаза и рот плавно появляются и гаснут, а не мигают.
+    public var opacity: Double
 
-    public init(leftEye: [CGPoint], rightEye: [CGPoint], lips: [CGPoint]) {
+    public init(leftEye: [CGPoint], rightEye: [CGPoint], lips: [CGPoint], opacity: Double = 1) {
         self.leftEye = leftEye
         self.rightEye = rightEye
         self.lips = lips
+        self.opacity = opacity
     }
 }

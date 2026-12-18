@@ -65,6 +65,22 @@ import ZorkoTestSupport
         #expect(stats.value.last == FramePipeline.Stats(fps: 3, inputWidth: 640, inputHeight: 480, outputFps: 3))
     }
 
+    /// Превью никто не видит (панель и окно «Эффекты» закрыты) — не собираем; открыли — снова идёт.
+    @Test func previewOnlyWhenWanted() throws {
+        let pipeline = FramePipeline(sink: FakeFrameSink())
+        let previews = Box<Int>(0)
+        pipeline.onPreview = { _ in previews.update { $0 += 1 } }
+        let frame = try SyntheticFrames.bars(width: 640, height: 480)
+        pipeline.wantsPreview = false
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        #expect(previews.value == 0)
+        pipeline.wantsPreview = true
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        #expect(previews.value == 1)
+    }
+
     @Test func connectsToSinkOnTick() {
         let sink = FakeFrameSink()
         let pipeline = FramePipeline(sink: sink)

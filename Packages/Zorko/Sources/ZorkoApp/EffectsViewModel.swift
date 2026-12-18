@@ -22,6 +22,11 @@ public final class EffectsViewModel {
 
     public var preview: CGImage? { output.preview }
 
+    /// Окно «Эффекты» открыли или закрыли: превью нужно, только пока его видно.
+    public func previewVisibilityChanged(_ isVisible: Bool) {
+        output.previewVisibilityChanged(isVisible)
+    }
+
     // MARK: - Фон
 
     public var background: EffectSettings.Background {

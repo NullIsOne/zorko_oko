@@ -26,6 +26,8 @@ public final class OutputController {
 
     @ObservationIgnored private let pipeline: FramePipeline
     @ObservationIgnored private let settings: SettingsStore
+    /// Сколько открыто мест, где видно превью (панель, окно «Эффекты»).
+    @ObservationIgnored private var previewViewers = 0
 
     public init(pipeline: FramePipeline, settings: SettingsStore) {
         self.pipeline = pipeline
@@ -33,6 +35,13 @@ public final class OutputController {
         let stored = settings.outputFormat
         self.outputFormat = pipeline.sink.formats.contains(stored) ? stored : pipeline.sink.formats[0]
         pipeline.outputFormat = outputFormat
+        pipeline.wantsPreview = false
+    }
+
+    /// Панель или окно с превью открылись или закрылись: превью собирается, только пока его кто-то видит.
+    public func previewVisibilityChanged(_ isVisible: Bool) {
+        previewViewers = max(0, previewViewers + (isVisible ? 1 : -1))
+        pipeline.wantsPreview = previewViewers > 0
     }
 
     /// Строка статуса вывода, когда камера подключена: сколько кадров в секунду реально уходит в неё

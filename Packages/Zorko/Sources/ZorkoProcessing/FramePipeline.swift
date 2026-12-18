@@ -58,6 +58,12 @@ public final class FramePipeline: @unchecked Sendable {
     /// В ИК не вызывается: яркость ИК-картинки не говорит о свете в комнате.
     public var onBrightness: (@Sendable (Double) -> Void)?
 
+    /// Превью кто-то видит (панель или окно «Эффекты» открыты). Нет — превью не собираем: это ~1,4 % ядра впустую.
+    public var wantsPreview: Bool {
+        get { lock.withLock { lockedWantsPreview } }
+        set { lock.withLock { lockedWantsPreview = newValue } }
+    }
+
     /// Через сколько обработанных кадров мерить яркость.
     static let brightnessInterval = 15
 
@@ -74,6 +80,7 @@ public final class FramePipeline: @unchecked Sendable {
     private var cachedPlaceholder: CachedPlaceholder?
     private var lastFrameAt: TimeInterval = 0
     private var lastPreviewAt: TimeInterval = 0
+    private var lockedWantsPreview = true
     private var frameTimes: [TimeInterval] = []
     private var inputWidth = 0
     private var inputHeight = 0
@@ -352,7 +359,7 @@ private extension FramePipeline {
 
     func emitPreviewIfDue(_ buffer: CVPixelBuffer, now: TimeInterval, interval: TimeInterval) {
         let isDue = lock.withLock { () -> Bool in
-            guard now - lastPreviewAt >= interval else {
+            guard lockedWantsPreview, now - lastPreviewAt >= interval else {
                 return false
             }
             lastPreviewAt = now

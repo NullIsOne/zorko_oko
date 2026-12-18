@@ -24,7 +24,8 @@ public enum FaceFeatureMask {
         }
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(CGRect(origin: .zero, size: size))
-        context.setFillColor(gray: 1, alpha: 1)
+        // Белое — видно кадр; при появлении и исчезновении — частично.
+        context.setFillColor(gray: CGFloat(min(max(features.opacity, 0), 1)), alpha: 1)
         for eye in [features.leftEye, features.rightEye] {
             fill(context, scaled(eye, x: eyeScale, y: eyeScale * 1.3), size: size)
         }

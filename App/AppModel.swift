@@ -105,6 +105,11 @@ final class AppModel {
     }
     var preview: CGImage? { container.output.preview }
 
+    /// Панель открыли или закрыли: превью нужно, только пока его видно.
+    func previewVisibilityChanged(_ isVisible: Bool) {
+        container.output.previewVisibilityChanged(isVisible)
+    }
+
     // MARK: - Управление
 
     /// Запуск после появления UI: конвейер, установка расширения (если своё), источник.

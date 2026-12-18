@@ -138,7 +138,7 @@ public final class NightLevels: @unchecked Sendable {
                         var channels: [UnsafeMutablePointer<vImagePixelCount>?] = [
                             b.baseAddress, g.baseAddress, r.baseAddress, a.baseAddress,
                         ]
-                        _ = vImageHistogramCalculation_ARGB8888(&source, &channels, vImage_Flags(kvImageNoFlags))
+                        _ = vImageHistogramCalculation_ARGB8888(&source, &channels, vImage_Flags(kvImageDoNotTile))
                     }
                 }
             }

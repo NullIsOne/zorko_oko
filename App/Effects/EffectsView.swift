@@ -15,6 +15,8 @@ struct EffectsView: View {
         VStack(alignment: .leading, spacing: 14) {
             PreviewView(image: viewModel.preview)
                 .frame(maxWidth: .infinity)
+                .onAppear { viewModel.previewVisibilityChanged(true) }
+                .onDisappear { viewModel.previewVisibilityChanged(false) }
             Text(viewModel.maskSourceText)
                 .font(.caption)
                 .foregroundStyle(.secondary)

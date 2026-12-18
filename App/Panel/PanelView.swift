@@ -13,6 +13,8 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PreviewView(image: model.preview)
+                .onAppear { model.previewVisibilityChanged(true) }
+                .onDisappear { model.previewVisibilityChanged(false) }
             statusSection
             Divider()
             sourcePicker
