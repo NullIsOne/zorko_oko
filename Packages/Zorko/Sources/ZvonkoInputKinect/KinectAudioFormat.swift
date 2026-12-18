@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import ZorkoCore
 
@@ -11,11 +12,16 @@ public enum KinectAudioFormat {
     /// Четыре массива Int32 → чередующиеся Float32 (m1 m2 m3 m4 m1 …) в `output` (не меньше `frames × 4`).
     public static func interleave(_ mics: [UnsafePointer<Int32>], frames: Int, into output: UnsafeMutablePointer<Float>) {
         let channels = min(mics.count, channelCount)
-        for frame in 0 ..< frames {
-            for channel in 0 ..< channelCount {
-                output[frame * channelCount + channel] = channel < channels ? Float(mics[channel][frame]) * scale : 0
+        let length = vDSP_Length(frames)
+        for channel in 0 ..< channelCount {
+            if channel < channels {
+                vDSP_vflt32(mics[channel], 1, output + channel, vDSP_Stride(channelCount), length)
+            } else {
+                vDSP_vclr(output + channel, vDSP_Stride(channelCount), length)
             }
         }
+        var factor = scale
+        vDSP_vsmul(output, 1, &factor, output, 1, vDSP_Length(frames * channelCount))
     }
 }
 

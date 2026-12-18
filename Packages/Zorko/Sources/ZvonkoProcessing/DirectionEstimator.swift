@@ -22,6 +22,7 @@ public final class DirectionEstimator {
     private let window: [Float]
     private var spectraReal: [[Float]]
     private var spectraImag: [[Float]]
+    private var magnitudes = [Float](repeating: 0, count: DirectionEstimator.fftSize / 2)
     private var crossReal = [Float](repeating: 0, count: DirectionEstimator.fftSize / 2)
     private var crossImag = [Float](repeating: 0, count: DirectionEstimator.fftSize / 2)
     private var correlation = [Float](repeating: 0, count: DirectionEstimator.fftSize)
@@ -55,11 +56,15 @@ public final class DirectionEstimator {
             return nil
         }
         let frames = chunk.frameCount
+        var channelSamples = [Float](repeating: 0, count: frames)
         for channel in 0 ..< channels {
-            buffers[channel].reserveCapacity(buffers[channel].count + frames)
-            for frame in 0 ..< frames {
-                buffers[channel].append(chunk.samples[frame * channels + channel])
+            chunk.samples.withUnsafeBufferPointer { input in
+                if let base = input.baseAddress {
+                    var zero: Float = 0
+                    vDSP_vsadd(base + channel, vDSP_Stride(channels), &zero, &channelSamples, 1, vDSP_Length(frames))
+                }
             }
+            buffers[channel] += channelSamples
         }
         var result: SoundDirection?
         while buffers[0].count >= Self.frameSize {
@@ -135,22 +140,7 @@ private extension DirectionEstimator {
     func pairLag(_ a: Int, _ b: Int) -> (Double, Double)? {
         let half = Self.fftSize / 2
         // conj(A)·B, нормировка по модулю (PHAT). DC и Найквиста (в упакованном виде — элемент 0) не берём.
-        crossReal[0] = 0
-        crossImag[0] = 0
-        for index in 1 ..< half {
-            let ar = spectraReal[a][index], ai = spectraImag[a][index]
-            let br = spectraReal[b][index], bi = spectraImag[b][index]
-            let real = ar * br + ai * bi
-            let imag = ar * bi - ai * br
-            let magnitude = (real * real + imag * imag).squareRoot()
-            if magnitude > 1e-12 {
-                crossReal[index] = real / magnitude
-                crossImag[index] = imag / magnitude
-            } else {
-                crossReal[index] = 0
-                crossImag[index] = 0
-            }
-        }
+        phat(a, b, count: half)
         inverse()
         let maxLag = Int(geometry.maxLag(a, b, sampleRate: sampleRate).rounded(.up)) + 1
         var bestLag = 0
@@ -172,6 +162,49 @@ private extension DirectionEstimator {
         let shift = abs(denominator) > 1e-12 ? 0.5 * (left - right) / denominator : 0
         let lag = Double(bestLag) + Double(max(-0.5, min(0.5, shift)))
         return (lag, Double(min(1, bestValue / fullPeak)))
+    }
+
+    /// `cross` = conj(A)·B / |conj(A)·B|; бины почти без энергии — нули.
+    func phat(_ a: Int, _ b: Int, count: Int) {
+        let length = vDSP_Length(count)
+        crossReal.withUnsafeMutableBufferPointer { real in
+            crossImag.withUnsafeMutableBufferPointer { imag in
+                guard let cr = real.baseAddress, let ci = imag.baseAddress else {
+                    return
+                }
+                var cross = DSPSplitComplex(realp: cr, imagp: ci)
+                // Спектры только читаем: вложенный изменяемый доступ к двум элементам одного массива — конфликт.
+                let first = spectraReal[a], firstImag = spectraImag[a]
+                let second = spectraReal[b], secondImag = spectraImag[b]
+                first.withUnsafeBufferPointer { ar in
+                    firstImag.withUnsafeBufferPointer { ai in
+                        second.withUnsafeBufferPointer { br in
+                            secondImag.withUnsafeBufferPointer { bi in
+                                guard let arBase = ar.baseAddress, let aiBase = ai.baseAddress,
+                                      let brBase = br.baseAddress, let biBase = bi.baseAddress
+                                else {
+                                    return
+                                }
+                                var aSplit = DSPSplitComplex(realp: UnsafeMutablePointer(mutating: arBase),
+                                                             imagp: UnsafeMutablePointer(mutating: aiBase))
+                                var bSplit = DSPSplitComplex(realp: UnsafeMutablePointer(mutating: brBase),
+                                                             imagp: UnsafeMutablePointer(mutating: biBase))
+                                // −1: первый множитель сопряжённый.
+                                vDSP_zvmul(&aSplit, 1, &bSplit, 1, &cross, 1, length, -1)
+                            }
+                        }
+                    }
+                }
+                vDSP_zvabs(&cross, 1, &magnitudes, 1, length)
+                var floor: Float = 1e-12
+                vDSP_vthr(magnitudes, 1, &floor, &magnitudes, 1, length)
+                vDSP_vdiv(magnitudes, 1, cr, 1, cr, 1, length)
+                vDSP_vdiv(magnitudes, 1, ci, 1, ci, 1, length)
+            }
+        }
+        // DC и Найквист (в упакованном виде — элемент 0) не берём.
+        crossReal[0] = 0
+        crossImag[0] = 0
     }
 
     /// Обратное БПФ `cross*` в `correlation` (реальный сигнал, лаг 0 — индекс 0, отрицательные — с конца).

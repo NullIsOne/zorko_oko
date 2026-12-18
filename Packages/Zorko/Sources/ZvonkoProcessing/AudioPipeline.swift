@@ -44,6 +44,7 @@ public final class AudioPipeline: @unchecked Sendable {
     private let voice = VoiceChanger()
     private var lockedSink: (any AudioSink)?
     private var lockedRecorder: SoundCheckRecorder?
+    private var lockedShowsDirection = false
     private var lockedSettings: AudioProcessingSettings
     private var lockedOutputLevel = AudioLevel.silence
     private var estimator: DirectionEstimator?
@@ -64,6 +65,13 @@ public final class AudioPipeline: @unchecked Sendable {
     public var sink: (any AudioSink)? {
         get { lock.withLock { lockedSink } }
         set { lock.withLock { lockedSink = newValue } }
+    }
+
+    /// Направление звука кому-то показывают (открыто окно «Звук»). Без этого GCC-PHAT считается, только когда
+    /// луч идёт «на звук», — иначе он зря ест процессор.
+    public var showsDirection: Bool {
+        get { lock.withLock { lockedShowsDirection } }
+        set { lock.withLock { lockedShowsDirection = newValue } }
     }
 
     /// «Проверить звук»: получает ровно то, что уходит в звонок.
@@ -182,13 +190,18 @@ private extension AudioPipeline {
         guard chunk.channelCount == geometry.positions.count else {
             return (AudioMix.mono(chunk), nil)
         }
-        if estimator?.sampleRate != chunk.sampleRate {
-            estimator = DirectionEstimator(geometry: geometry, sampleRate: chunk.sampleRate)
-        }
-        if let direction = estimator?.process(chunk) {
-            lastDirection = direction
-        }
         let mode = lockedSettings.beamMode
+        if lockedShowsDirection || mode == .followSound {
+            if estimator?.sampleRate != chunk.sampleRate {
+                estimator = DirectionEstimator(geometry: geometry, sampleRate: chunk.sampleRate)
+            }
+            if let direction = estimator?.process(chunk) {
+                lastDirection = direction
+            }
+        } else {
+            estimator = nil
+            lastDirection = nil
+        }
         guard mode != .off else {
             beamformer = nil
             return (AudioMix.mono(chunk), nil)

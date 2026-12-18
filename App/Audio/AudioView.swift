@@ -61,8 +61,11 @@ struct AudioView: View {
         .formStyle(.grouped)
         .frame(width: 420)
         .frame(minHeight: 560, idealHeight: 760)
-        .onAppear { viewModel.refresh() }
-        .onDisappear { viewModel.soundCheck.cancel() }
+        .onAppear {
+            viewModel.refresh()
+            viewModel.windowVisibilityChanged(true)
+        }
+        .onDisappear { viewModel.windowVisibilityChanged(false) }
     }
 }
 

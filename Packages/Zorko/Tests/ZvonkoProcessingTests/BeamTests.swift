@@ -111,10 +111,11 @@ import ZvonkoTestSupport
 
     /// Конвейер: «на звук» поворачивает луч к говорящему, «прямо» держит 0°, «выкл» — без луча.
     @Test func pipelineModes() {
-        func run(_ mode: BeamMode) -> AudioLevels {
+        func run(_ mode: BeamMode, showsDirection: Bool = false) -> AudioLevels {
             var settings = AudioProcessingSettings.off
             settings.beamMode = mode
             let pipeline = AudioPipeline(settings: settings)
+            pipeline.showsDirection = showsDirection
             var levels = AudioLevels.silence
             // Пауза, потом голос с 40°: признак «говорит» появляется на голосе.
             for _ in 0 ..< 25 {
@@ -131,5 +132,8 @@ import ZvonkoTestSupport
         #expect(abs((follow.direction?.degrees ?? 0) - 40) < 8)
         #expect(run(.straight).beam == 0)
         #expect(run(.off).beam == nil)
+        // Направление считаем, только когда его показывают (окно «Звук») или луч идёт «на звук».
+        #expect(run(.straight).direction == nil && run(.off).direction == nil)
+        #expect(abs((run(.off, showsDirection: true).direction?.degrees ?? 0) - 40) < 8)
     }
 }

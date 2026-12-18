@@ -1,3 +1,4 @@
+import Accelerate
 import CSpeexDSP
 import Foundation
 import ZorkoCore
@@ -92,19 +93,25 @@ private extension EchoCanceller {
         if got < Self.frameSize {
             referenceUnderruns += 1
         }
-        for index in 0 ..< Self.frameSize {
-            mic[index] = Self.toInt16(input[index])
-            play[index] = Self.toInt16(playFloat[index])
-        }
+        Self.toInt16(input, into: &mic)
+        Self.toInt16(playFloat, into: &play)
         input.removeFirst(Self.frameSize)
         speex_echo_cancellation(echo, mic, play, &out)
         speex_preprocess_run(preprocess, &out)
-        for index in 0 ..< Self.frameSize {
-            output.append(Float(out[index]) / 32768)
-        }
+        var frame = [Float](repeating: 0, count: Self.frameSize)
+        var scale: Float = 1 / 32768
+        vDSP_vflt16(out, 1, &frame, 1, vDSP_Length(Self.frameSize))
+        vDSP_vsmul(frame, 1, &scale, &frame, 1, vDSP_Length(Self.frameSize))
+        output += frame
     }
 
-    static func toInt16(_ value: Float) -> spx_int16_t {
-        spx_int16_t(max(-32768, min(32767, (value * 32768).rounded())))
+    /// Первые `frameSize` сэмплов −1…1 → 16 бит с насыщением.
+    static func toInt16(_ samples: [Float], into result: inout [spx_int16_t]) {
+        let length = vDSP_Length(frameSize)
+        var scaled = [Float](repeating: 0, count: frameSize)
+        var scale: Float = 32768, low: Float = -32768, high: Float = 32767
+        vDSP_vsmul(samples, 1, &scale, &scaled, 1, length)
+        vDSP_vclip(scaled, 1, &low, &high, &scaled, 1, length)
+        vDSP_vfixr16(scaled, 1, &result, 1, length)
     }
 }

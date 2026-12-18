@@ -1,3 +1,4 @@
+import Accelerate
 import CRNNoise
 import Foundation
 
@@ -37,16 +38,23 @@ public final class NoiseSuppressor {
     public func process(_ samples: [Float]) -> [Float] {
         input += samples
         while input.count >= Self.frameSize {
-            for index in 0 ..< Self.frameSize {
-                frameIn[index] = input[index] * Self.scale
+            let length = vDSP_Length(Self.frameSize)
+            var scale = Self.scale
+            vDSP_vsmul(input, 1, &scale, &frameIn, 1, length)
+            voiceProbability = rnnoise_process_frame(state, &frameOut, frameIn)
+            // выход = обработанный · strength + исходный предыдущий кадр · (1 − strength)
+            var wet = strength / Self.scale, dry = 1 - strength
+            var mixed = [Float](repeating: 0, count: Self.frameSize)
+            vDSP_vsmsma(frameOut, 1, &wet, previousDry, 1, &dry, &mixed, 1, length)
+            output += mixed
+            previousDry.withUnsafeMutableBufferPointer { dryBuffer in
+                input.withUnsafeBufferPointer { source in
+                    if let target = dryBuffer.baseAddress, let base = source.baseAddress {
+                        target.update(from: base, count: Self.frameSize)
+                    }
+                }
             }
             input.removeFirst(Self.frameSize)
-            voiceProbability = rnnoise_process_frame(state, &frameOut, frameIn)
-            let wet = strength, dry = 1 - strength
-            for index in 0 ..< Self.frameSize {
-                output.append(frameOut[index] / Self.scale * wet + previousDry[index] * dry)
-                previousDry[index] = frameIn[index] / Self.scale
-            }
         }
         let count = min(samples.count, output.count)
         let result = Array(output.prefix(count))

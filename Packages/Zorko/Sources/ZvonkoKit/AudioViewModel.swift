@@ -337,6 +337,15 @@ public final class AudioViewModel {
         audio.microphoneVolume.refresh()
     }
 
+    /// Окно «Звук» открыли или закрыли: направление звука считаем, только пока его видно (или луч идёт «на звук»);
+    /// при закрытии останавливаем «Проверить звук».
+    public func windowVisibilityChanged(_ isVisible: Bool) {
+        audio.controller.processor.pipeline.showsDirection = isVisible
+        if !isVisible {
+            audio.soundCheck.cancel()
+        }
+    }
+
     // MARK: - Вывод в звонок
 
     public var outputStatus: AudioOutputStatus { audio.output.status }

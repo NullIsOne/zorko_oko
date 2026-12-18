@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import ZorkoCore
 
@@ -31,6 +32,13 @@ public final class NoiseGate {
         let tau = target > gain ? Self.attack : Self.release
         let k = Float(1 - exp(-1 / (sampleRate * tau)))
         var output = samples
+        // Усиление уже на месте (почти всегда) — одно умножение на весь кусок.
+        if abs(target - gain) < 1e-5 {
+            gain = target
+            var scale = gain
+            vDSP_vsmul(samples, 1, &scale, &output, 1, vDSP_Length(samples.count))
+            return output
+        }
         for index in output.indices {
             gain += (target - gain) * k
             output[index] *= gain
