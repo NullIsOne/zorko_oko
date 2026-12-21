@@ -3,12 +3,17 @@ import os
 import ZorkoCore
 import ZorkoInput
 import ZorkoInputKinect
+import ZorkoKinectDevice
 import ZorkoOutput
 import ZorkoProcessing
 import ZorkoVision
+import ZvonkoInputKinect
+import ZvonkoKit
+import ZvonkoProcessing
 
 /// Собирает модули и сервисы и связывает конвейер: источник → обработка → виртуальная камера.
-/// Зависимости приходят через `init`, поэтому в тестах вместо Kinect, вебки и камеры — фейки.
+/// Звуковая часть собрана отдельно (`AudioContainer` из ZvonkoKit), здесь её только связывают с картинкой.
+/// Зависимости приходят через `init`, поэтому в тестах вместо Kinect, вебки, камеры и микрофонов — фейки.
 @MainActor
 public final class AppContainer {
     public let settings: SettingsStore
@@ -17,6 +22,9 @@ public final class AppContainer {
     public let kinect: KinectControls
     public let output: OutputController
     public let effects: EffectsController
+    public let audio: AudioContainer
+    /// Установка OBS и пошаговое включение OBS Virtual Camera (мост картинки).
+    public let obs: ObsInstaller
 
     private let pipeline: FramePipeline
 
@@ -26,19 +34,30 @@ public final class AppContainer {
                 kinectDevice: any KinectDevice,
                 makeCamera: @escaping (String) -> any VideoSource,
                 listCameras: @escaping () -> [CameraInfo],
-                analyzer: FrameAnalyzer? = PersonMaskAnalyzer(),
-                backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory) {
+                audio: AudioContainer,
+                analyzer: FrameAnalyzer? = FaceLandmarksAnalyzer(next: HeadTracker(next: PersonMaskAnalyzer())),
+                backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
+                obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
         // Маска глубины считается на своей очереди: кадр её не ждёт.
         let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
         self.settings = settings
         self.permissions = permissions
+        self.audio = audio
         self.pipeline = pipeline
-        self.output = OutputController(pipeline: pipeline, settings: settings)
+        let output = OutputController(pipeline: pipeline, settings: settings)
+        self.output = output
+        self.obs = ObsInstaller(readFacts: obsFacts ?? ObsInstaller.liveFacts(cameraFound: {
+            await MainActor.run { output.cameraConnected }
+        }))
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
         self.sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
                                      makeCamera: makeCamera, listCameras: listCameras)
         self.effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                          backgroundsDirectory: backgroundsDirectory)
+        // Цепочка: глаза и рот → положение головы → маска людей.
+        if let tracker = (analyzer as? HeadTracker) ?? ((analyzer as? FaceLandmarksAnalyzer)?.next as? HeadTracker) {
+            Self.connectHeadTracker(tracker, to: audio)
+        }
         bind()
     }
 
@@ -46,12 +65,17 @@ public final class AppContainer {
     public static func live(usesOwnExtension: Bool) -> AppContainer {
         let settings = SettingsStore(defaults: settingsDefaults())
         let sink: any FrameSink = usesOwnExtension ? ZorkoCameraSink() : ObsVirtualCameraSink()
+        let permissions = PermissionsService()
+        // Одно устройство Kinect на картинку и микрофоны.
+        let kinectConnection = KinectConnection()
         return AppContainer(settings: settings,
-                            permissions: PermissionsService(),
+                            permissions: permissions,
                             sink: sink,
-                            kinectDevice: KinectSource(mode: settings.kinectMode),
+                            kinectDevice: KinectSource(mode: settings.kinectMode, connection: kinectConnection),
                             makeCamera: { SystemCameraSource(cameraID: $0) },
-                            listCameras: CameraList.available)
+                            listCameras: CameraList.available,
+                            audio: .live(settings: settings.audio, permission: permissions.microphone,
+                                         makeKinectSource: { KinectAudioSource(connection: kinectConnection) }))
     }
 
     /// Аргумент запуска для замеров и проверок: свой набор настроек вместо настроек пользователя.
@@ -74,11 +98,13 @@ public final class AppContainer {
         Self.log.notice("camera permission at start: \(self.permissions.cameraStatus.rawValue)")
         output.start()
         sources.start()
+        audio.start()
         effects.startNightMonitor()
     }
 
     public func shutdown() {
         effects.stopNightMonitor()
+        audio.shutdown()
         sources.shutdown()
         output.shutdown()
     }
@@ -88,6 +114,13 @@ public final class AppContainer {
 
 private extension AppContainer {
     nonisolated static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "source")
+
+    /// Луч микрофона «за мной»: голова в кадре → угол луча. Vision ищет лицо, только пока выбран этот режим.
+    static func connectHeadTracker(_ tracker: HeadTracker, to audio: AudioContainer) {
+        let audioPipeline = audio.controller.processor.pipeline
+        tracker.shouldTrack = { audioPipeline.settings.beamMode == .followMe }
+        audio.controller.headDirection = tracker
+    }
 
     func bind() {
         output.onOutputInUse = { [weak self] inUse in
@@ -102,6 +135,11 @@ private extension AppContainer {
         }
         effects.onNightModeChange = { [weak self] night in
             self?.kinect.mode = night ? .infrared : .color
+        }
+        // Приватность в такт речи: громкость звука уходит в конвейер кадров.
+        let framePipeline = pipeline
+        audio.controller.onLevel = { level in
+            framePipeline.setAudioLevel(level)
         }
         output.onBrightness = { [weak self] brightness in
             self?.effects.brightnessChanged(brightness)

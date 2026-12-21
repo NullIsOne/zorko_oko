@@ -86,6 +86,54 @@ func privacyConfiguration(_ privacy: EffectSettings.Privacy, depth: Bool = false
         #expect(try SyntheticFrames.pixel(out, 34, 34) == [0, 0, 0])
     }
 
+    /// Центр головы по глубине: верх силуэта и середина по ширине в полосе под ним.
+    @Test func headCenterFromDepth() throws {
+        let center = try #require(HologramRenderer.headCenter(syntheticDepth(), farMillimeters: 1200))
+        #expect(abs(center.x - 30) < 2 && abs(center.y - 11) < 2)
+        #expect(HologramRenderer.headCenter(syntheticDepth(person: 3000), farMillimeters: 1200) == nil)
+    }
+
+    func litPixels(_ buffer: CVPixelBuffer, where include: (Int, Int) -> Bool = { _, _ in true }) throws -> [[UInt8]] {
+        var pixels: [[UInt8]] = []
+        for y in 0 ..< CVPixelBufferGetHeight(buffer) {
+            for x in 0 ..< CVPixelBufferGetWidth(buffer) where include(x, y) {
+                pixels.append(try SyntheticFrames.pixel(buffer, x, y))
+            }
+        }
+        return pixels
+    }
+
+    /// В такт речи строки колышутся волной от рта; без речи кадр тот же, что раньше.
+    @Test func speechWavesLines() throws {
+        let renderer = try #require(HologramRenderer())
+        let depth = syntheticDepth()
+        let mouth = CGPoint(x: 0.5, y: 0.7)
+        let silent = try #require(renderer.render(depth: depth, farMillimeters: 1200, style: .lines, mouth: mouth, time: 1))
+        let silentPixels = try litPixels(silent)
+        let plain = try #require(renderer.render(depth: depth, farMillimeters: 1200, style: .lines, time: 1))
+        #expect(try litPixels(plain) == silentPixels)
+        let speaking = try #require(renderer.render(depth: depth, farMillimeters: 1200, style: .lines,
+                                                    speech: SpeechPulse(pulse: 1, flash: 0, tone: 0.5), mouth: mouth,
+                                                    time: 1.1))
+        let speakingPixels = try litPixels(speaking)
+        let changed = zip(speakingPixels, silentPixels).filter { $0 != $1 }.count
+        #expect(changed > 60, "изменилось пикселей: \(changed)")
+        // Гребень волны ярче любой строки без речи (у голубого растёт красный канал).
+        let silentMax = silentPixels.map { $0[2] }.max() ?? 0
+        #expect((speakingPixels.map { $0[2] }.max() ?? 0) > silentMax + 30)
+    }
+
+    /// На пике речи точки разлетаются: появляются за пределами силуэта.
+    @Test func speechScattersPoints() throws {
+        let renderer = try #require(HologramRenderer())
+        let outside: (Int, Int) -> Bool = { x, y in x < 14 || x > 49 || y < 6 }
+        let silent = try #require(renderer.render(depth: syntheticDepth(), farMillimeters: 1200, style: .points, time: 1))
+        #expect(try litPixels(silent, where: outside).allSatisfy { $0 == [0, 0, 0] })
+        let peak = try #require(renderer.render(depth: syntheticDepth(), farMillimeters: 1200, style: .points,
+                                                speech: SpeechPulse(pulse: 1, flash: 1, tone: 0.5), time: 1))
+        #expect(try litPixels(peak, where: outside).contains { $0 != [0, 0, 0] })
+    }
+
     /// Через процессор голограмма заменяет весь кадр; глубины ещё нет — чёрный кадр, не живое видео.
     @Test func hologramReplacesFrame() throws {
         let processor = EffectProcessor()

@@ -152,8 +152,9 @@ public final class FakeKinect: FakeVideoSource, HasVideoModes, ProvidesDepth, Ha
 }
 
 /// Ждёт, пока условие станет истинным (колбэки источников переходят на главный поток через `Task`).
+/// Запас 10 с — на загруженный раннер CI; сбывшееся условие возвращается сразу, тест не замедляется.
 @MainActor
-public func eventually(timeout: TimeInterval = 2, _ condition: @MainActor () -> Bool) async -> Bool {
+public func eventually(timeout: TimeInterval = 10, _ condition: @MainActor () -> Bool) async -> Bool {
     let deadline = Date(timeIntervalSinceNow: timeout)
     while !condition() {
         guard Date() < deadline else {

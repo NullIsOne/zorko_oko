@@ -58,6 +58,12 @@ public final class FramePipeline: @unchecked Sendable {
     /// В ИК не вызывается: яркость ИК-картинки не говорит о свете в комнате.
     public var onBrightness: (@Sendable (Double) -> Void)?
 
+    /// Превью кто-то видит (панель или окно «Эффекты» открыты). Нет — превью не собираем: это ~1,4 % ядра впустую.
+    public var wantsPreview: Bool {
+        get { lock.withLock { lockedWantsPreview } }
+        set { lock.withLock { lockedWantsPreview = newValue } }
+    }
+
     /// Через сколько обработанных кадров мерить яркость.
     static let brightnessInterval = 15
 
@@ -66,6 +72,8 @@ public final class FramePipeline: @unchecked Sendable {
     private let effects: EffectProcessor
     private let timerQueue = DispatchQueue(label: "zorko.pipeline.timer")
     private let processingQueue = DispatchQueue(label: "zorko.pipeline.processing", qos: .userInteractive)
+    /// Часы для частоты кадров, превью и заглушки; в тестах подставляются, чтобы не зависеть от скорости машины.
+    private let clock: @Sendable () -> TimeInterval
     private var timer: DispatchSourceTimer?
 
     // Под `lock`.
@@ -74,10 +82,12 @@ public final class FramePipeline: @unchecked Sendable {
     private var cachedPlaceholder: CachedPlaceholder?
     private var lastFrameAt: TimeInterval = 0
     private var lastPreviewAt: TimeInterval = 0
+    private var lockedWantsPreview = true
     private var frameTimes: [TimeInterval] = []
     private var inputWidth = 0
     private var inputHeight = 0
     private var configuration = EffectsConfiguration()
+    private var speechDrive = SpeechDrive()
     private var pendingFrame: VideoFrame?
     private var processingScheduled = false
     private var outputTimes: [TimeInterval] = []
@@ -97,11 +107,24 @@ public final class FramePipeline: @unchecked Sendable {
     /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
     /// в месте вызова, и вызов `EffectProcessor()` в нём ломал инкрементальную сборку тестов при смене
     /// сигнатуры `EffectProcessor.init` (устаревший объектный файл ссылался на старый init).
-    public init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil) {
+    public convenience init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil) {
+        self.init(sink: sink, analyzer: analyzer, effects: effects) { ProcessInfo.processInfo.systemUptime }
+    }
+
+    /// `clock` — время в секундах (как `systemUptime`); для тестов.
+    init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil,
+         clock: @escaping @Sendable () -> TimeInterval) {
         self.sink = sink
         self.analyzer = analyzer
         self.effects = effects ?? EffectProcessor()
         self.format = sink.formats[0]
+        self.clock = clock
+    }
+
+    /// Громкость звука (после чистки) для приватности в такт речи; с любого потока.
+    public func setAudioLevel(_ level: AudioLevel) {
+        let now = clock()
+        lock.withLock { speechDrive.update(level, now: now) }
     }
 
     /// Эффекты и возможности источника; применяются со следующего кадра.
@@ -139,7 +162,7 @@ public final class FramePipeline: @unchecked Sendable {
 
     /// Вызывается на потоке источника, возвращается сразу.
     public func push(_ frame: VideoFrame) {
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = clock()
         let schedule = lock.withLock { () -> Bool in
             lastFrameAt = now
             frameTimes.append(now)
@@ -171,7 +194,8 @@ public final class FramePipeline: @unchecked Sendable {
 
     /// Проход таймера (5 раз в секунду): частота кадров, заглушка, подключение к камере.
     /// Открыт для тестов, чтобы не ждать таймер.
-    func tick(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func tick(now: TimeInterval? = nil) {
+        let now = now ?? clock()
         checkSinkConnection(now: now)
         let (stats, placeholderFrame) = lock.withLock { () -> (Stats, CVPixelBuffer?) in
             frameTimes.removeAll { now - $0 > 1 }
@@ -232,7 +256,9 @@ private extension FramePipeline {
     }
 
     func process(_ input: VideoFrame) {
-        let (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        var (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        let frameStarted = clock()
+        configuration.speech = lock.withLock { speechDrive.current(now: frameStarted) }
         let requirements = configuration.requirements
         reportBrightnessIfDue(input, configuration: configuration)
         let started = ProcessInfo.processInfo.systemUptime
@@ -246,10 +272,11 @@ private extension FramePipeline {
         let scaled = ProcessInfo.processInfo.systemUptime
         sink.send(output, time: frame.time)
         let sent = ProcessInfo.processInfo.systemUptime
-        emitPreviewIfDue(output, now: sent, interval: 0.1)
+        let sentAt = clock()
+        emitPreviewIfDue(output, now: sentAt, interval: 0.1)
         let now = ProcessInfo.processInfo.systemUptime
         lock.withLock {
-            outputTimes.append(now)
+            outputTimes.append(sentAt)
             timings.frames += 1
             timings.analyze += analyzed - started
             timings.mask += stageTimes.mask
@@ -343,7 +370,7 @@ private extension FramePipeline {
 
     func emitPreviewIfDue(_ buffer: CVPixelBuffer, now: TimeInterval, interval: TimeInterval) {
         let isDue = lock.withLock { () -> Bool in
-            guard now - lastPreviewAt >= interval else {
+            guard lockedWantsPreview, now - lastPreviewAt >= interval else {
                 return false
             }
             lastPreviewAt = now

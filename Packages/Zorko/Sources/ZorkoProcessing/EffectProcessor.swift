@@ -17,6 +17,7 @@ public struct PersonEffect: Effect {
 
     let settings: EffectSettings
     let images: BackgroundImages
+    var speech = SpeechPulse.silent
 
     public func apply(to image: CIImage, mask: CIImage?) -> CIImage {
         guard let mask else {
@@ -28,10 +29,17 @@ public struct PersonEffect: Effect {
         blend.backgroundImage = backdrop(image)
         blend.maskImage = mask
         let composed = blend.outputImage?.cropped(to: extent) ?? image
-        guard settings.privacy == .silhouette else {
+        switch settings.privacy {
+        case .silhouette:
+            // Контур пульсирует в такт речи: толще и ярче, когда говорят.
+            return withContour(composed, mask: mask, radius: Self.contourRadius + Float(speech.pulse) * 4,
+                               brightness: 0.7 + 0.3 * speech.pulse)
+        case .stylized where speech.flash > 0.05:
+            // Контур стилизации вспыхивает на пиках громкости.
+            return withContour(composed, mask: mask, radius: Self.contourRadius, brightness: speech.flash)
+        default:
             return composed
         }
-        return withContour(composed, mask: mask)
     }
 }
 
@@ -68,20 +76,27 @@ private extension PersonEffect {
         }
     }
 
-    /// Светлый контур по краю маски: расширение маски минус сужение.
-    func withContour(_ image: CIImage, mask: CIImage) -> CIImage {
+    /// Светлый контур по краю маски: расширение маски минус сужение. `brightness` 0…1 — сила контура.
+    func withContour(_ image: CIImage, mask: CIImage, radius: Float, brightness: Double) -> CIImage {
         let extent = image.extent
         let outer = CIFilter.morphologyMaximum()
         outer.inputImage = mask.clampedToExtent()
-        outer.radius = Self.contourRadius
+        outer.radius = radius
         let inner = CIFilter.morphologyMinimum()
         inner.inputImage = mask.clampedToExtent()
-        inner.radius = Self.contourRadius
+        inner.radius = radius
         let difference = CIFilter.differenceBlendMode()
         difference.inputImage = outer.outputImage
         difference.backgroundImage = inner.outputImage
-        guard let edge = difference.outputImage?.cropped(to: extent) else {
+        guard var edge = difference.outputImage?.cropped(to: extent) else {
             return image
+        }
+        if brightness < 0.999 {
+            let fade = CIFilter.colorMatrix()
+            fade.inputImage = edge
+            let value = CGFloat(min(max(brightness, 0), 1))
+            fade.rVector = CIVector(x: value, y: 0, z: 0, w: 0)
+            edge = fade.outputImage?.cropped(to: extent) ?? edge
         }
         let blend = CIFilter.blendWithRedMask()
         blend.inputImage = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: extent)
@@ -296,7 +311,8 @@ private extension EffectProcessor {
             return image
         }
         if configuration.isHologramActive {
-            return hologramImage(frame, configuration: configuration, extent: image.extent)
+            let hologram = hologramImage(frame, configuration: configuration, extent: image.extent)
+            return withFaceFeatures(hologram, original: image, frame: frame, configuration: configuration)
         }
         var output = image
         if configuration.isNightActive {
@@ -308,21 +324,63 @@ private extension EffectProcessor {
         let mask = configuration.settings.needsPersonMask
             ? maskImage(for: frame, configuration: configuration, extent: image.extent)
             : nil
-        return PersonEffect(settings: configuration.settings, images: images).apply(to: output, mask: mask)
+        var effect = PersonEffect(settings: configuration.settings, images: images)
+        effect.speech = configuration.activeSpeech
+        let applied = effect.apply(to: output, mask: mask)
+        return withFaceFeatures(applied, original: output, frame: frame, configuration: configuration)
+    }
+
+    /// Мягкая приватность: глаза и рот из настоящего кадра поверх эффекта, со светлым тонким контуром.
+    /// Рот открывается по громкости речи. Ориентиров нет (лицо не найдено) — эффект как есть.
+    func withFaceFeatures(_ effected: CIImage, original: CIImage, frame: VideoFrame,
+                          configuration: EffectsConfiguration) -> CIImage {
+        guard configuration.showsFaceFeatures, let face = frame.face,
+              let mask = FaceFeatureMask.image(face, size: effected.extent.size, mouthOpen: configuration.speech.pulse)
+        else {
+            return effected
+        }
+        let extent = effected.extent
+        let blend = CIFilter.blendWithRedMask()
+        blend.inputImage = original
+        blend.backgroundImage = effected
+        blend.maskImage = mask
+        let composed = blend.outputImage?.cropped(to: extent) ?? effected
+        // Контур: край маски чуть светлее, чтобы глаза и рот читались на любом фоне.
+        let edge = mask.applyingFilter("CIMorphologyGradient", parameters: [kCIInputRadiusKey: 1.5]).cropped(to: extent)
+        let outline = CIFilter.blendWithRedMask()
+        outline.inputImage = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.6)).cropped(to: extent)
+        outline.backgroundImage = composed
+        outline.maskImage = edge
+        return outline.outputImage?.cropped(to: extent) ?? composed
+    }
+
+    /// Центр точек (рта) в долях кадра; точек нет — nil.
+    static func center(of points: [CGPoint]) -> CGPoint? {
+        guard !points.isEmpty else {
+            return nil
+        }
+        let sum = points.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
+        return CGPoint(x: sum.x / CGFloat(points.count), y: sum.y / CGFloat(points.count))
     }
 
     /// Голограмма вместо кадра: шейдер по глубине плюс свечение. Глубины ещё нет — чёрный кадр.
     func hologramImage(_ frame: VideoFrame, configuration: EffectsConfiguration, extent: CGRect) -> CIImage {
+        // Волны в такт речи идут от рта, если ориентиры лица есть («глаза и рот»), иначе от центра головы.
+        let mouth = frame.face.flatMap { Self.center(of: $0.lips) }
         let rendered = frame.depth.flatMap { depth in
             hologram?.render(depth: depth, farMillimeters: Float(configuration.settings.depthThreshold * 10),
-                             style: configuration.settings.hologramStyle)
+                             style: configuration.settings.hologramStyle, speech: configuration.activeSpeech,
+                             mouth: mouth)
         }
         var output = CIImage(color: .black).cropped(to: extent)
         if let rendered {
             let lines = CIImage(cvPixelBuffer: rendered)
             let scaled = lines.transformed(by: CGAffineTransform(scaleX: extent.width / lines.extent.width,
                                                                  y: extent.height / lines.extent.height))
-            let glow = scaled.clampedToExtent().applyingGaussianBlur(sigma: 4).cropped(to: extent)
+            // Голограмма светится в такт речи: ярче строки и точки, сильнее свечение.
+            let pulse = configuration.activeSpeech.pulse
+            let glow = scaled.clampedToExtent().applyingGaussianBlur(sigma: 4 + 4 * pulse).cropped(to: extent)
+                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: pulse * 1.2])
             let add = CIFilter.additionCompositing()
             add.inputImage = scaled
             add.backgroundImage = glow

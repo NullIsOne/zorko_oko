@@ -4,75 +4,61 @@ import Foundation
 import os
 import ZorkoCore
 import ZorkoInput
+import ZorkoKinectDevice
 
 private let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "kinect")
 
 /// Kinect для Xbox 360 через libfreenect: видеопоток (цвет 640×480 или ИК 640×488 → 640×480),
 /// по запросу поток глубины, плюс мотор наклона и светодиод.
 ///
+/// Само устройство — `KinectConnection` из ZorkoKinectDevice: его же открывает звук (`KinectAudioSource`),
+/// там поток libfreenect, повторы запуска, мотор и светодиод. Здесь — видео, глубина и их сторожа.
+///
 /// Глубина (этап 0.2) идёт параллельно с видео и кладётся в `VideoFrame.depth`. С цветом — режим
 /// `FREENECT_DEPTH_REGISTERED` (миллиметры, совмещённые с цветом 640×480), с ИК — `FREENECT_DEPTH_MM`:
 /// он снят той же ИК-камерой, поэтому совпадает с ИК-картинкой с точностью до сдвига `infraredDepthOffset`.
 /// Поток глубины включается, только когда он нужен эффектам; если он встал, перезапускается сам.
-///
-/// Все вызовы libfreenect идут с одного собственного потока: библиотека не потокобезопасна.
-/// Уроки этапа 0.0:
-/// - открываем `CAMERA | MOTOR` (на 1473 мотор находится через камеру); если не открылось — только камеру,
-///   мотор недоступен, его можно попробовать снова через `retryMotor()`;
-/// - запуск с повторами, сторож «нет кадров 2 с» перезапускает поток, после обрыва USB ждём устройство;
-/// - новый запуск ждёт, пока прежний полностью закроет устройство (иначе аудиочасть с мотором
-///   может не захватиться при быстром переключении Kinect → вебка → Kinect);
-/// - если мотор не захватился, Kinect сам переоткрывается ещё до двух раз;
-/// - светодиод — индикатор записи (`IndicatorState`, `KinectIndicatorDriver`), при закрытии возвращается в зелёный.
-public final class KinectSource: KinectDevice, @unchecked Sendable {
-    public static let tiltRange: ClosedRange<Double> = -27 ... 27
+public final class KinectSource: KinectDevice, KinectClient, @unchecked Sendable {
+    public static let tiltRange: ClosedRange<Double> = KinectConnection.tiltRange
     /// Яркость ИК-проектора 1473 (`freenect_set_ir_brightness`).
     public static let irBrightnessRange: ClosedRange<Int> = 1 ... 50
 
-    private let policy: RetryPolicy
+    public let connection: KinectConnection
     private let lock = NSLock()
-    private let wakeup = NSCondition()
-    /// Держит поток Kinect всё время его работы: следующий запуск ждёт полного закрытия прежнего.
-    private let sessionLock = NSLock()
 
     // Под `lock`.
     private var handler: CaptureHandler?
-    private var thread: Thread?
-    private var stopRequested = false
-    /// Номер запуска: поток прежнего запуска, увидев чужой номер, завершается.
-    private var generation = 0
     private var desiredMode: VideoMode
-    private var pendingTilt: Double?
-    private var indicator: IndicatorState = .idle
-    private var motorRetryRequested = false
     private var desiredDepth = false
     private var desiredIRBrightness: Int?
     private var pendingColorSample: (@Sendable (Double?) -> Void)?
 
     // Только на потоке Kinect.
+    private var state: StreamState?
     private var lastFrameAt: TimeInterval?
     private var reportedRunning = false
-    private var autoMotorRetries = 0
-    private var indicatorDriver = KinectIndicatorDriver()
     private let pool = PixelBufferPool(width: 640, height: 480)
     private var latestDepth: DepthFrame?
     /// Идёт замер яркости цветом (поток Kinect).
     private var colorSample: ColorSample?
     private var lastDepthAt: TimeInterval?
 
-    /// Доступен ли мотор (и светодиод). Вызывается на потоке Kinect.
-    public var onMotorAvailability: (@Sendable (Bool) -> Void)?
-
-    public init(mode: VideoMode = .color, policy: RetryPolicy = .kinect) {
+    public init(mode: VideoMode = .color, connection: KinectConnection = KinectConnection()) {
         self.desiredMode = mode
-        self.policy = policy
+        self.connection = connection
     }
 
     deinit {
-        stop()
+        connection.detach(self)
     }
 
     // MARK: - Управление (с любого потока)
+
+    /// Доступен ли мотор (и светодиод). Вызывается на потоке Kinect.
+    public var onMotorAvailability: (@Sendable (Bool) -> Void)? {
+        get { connection.onMotorAvailability }
+        set { connection.onMotorAvailability = newValue }
+    }
 
     public var tiltRange: ClosedRange<Double> { Self.tiltRange }
 
@@ -105,230 +91,100 @@ public final class KinectSource: KinectDevice, @unchecked Sendable {
     }
 
     public func setTilt(degrees: Double) {
-        let clamped = min(max(degrees, Self.tiltRange.lowerBound), Self.tiltRange.upperBound)
-        lock.withLock { pendingTilt = clamped }
+        connection.setTilt(degrees: degrees)
     }
 
     /// Индикатор записи на светодиоде; применяется, пока мотор (и светодиод) доступен.
     public func setIndicator(_ indicator: IndicatorState) {
-        lock.withLock {
-            guard self.indicator != indicator else {
-                return
-            }
-            log.notice("indicator \(String(describing: indicator), privacy: .public)")
-            self.indicator = indicator
-        }
+        connection.setRecordingIndicator(indicator == .recording)
     }
 
     /// Остановить и дождаться закрытия устройства (при выходе из приложения: вернуть светодиод в зелёный).
     public func stopAndWait(timeout: TimeInterval) {
         stop()
-        if sessionLock.lock(before: Date(timeIntervalSinceNow: timeout)) {
-            sessionLock.unlock()
-        }
+        connection.waitUntilClosed(timeout: timeout)
     }
 
     /// Переоткрыть Kinect вместе с мотором (если в прошлый раз мотор не захватился).
     public func retryMotor() {
-        lock.withLock { motorRetryRequested = true }
+        connection.retryMotor()
     }
 
     public func start(handler: CaptureHandler) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.handler = handler
-        guard thread == nil else {
-            return
-        }
-        stopRequested = false
-        generation += 1
-        let myGeneration = generation
-        log.notice("start, generation \(myGeneration)")
-        let thread = Thread { [self] in run(generation: myGeneration) }
-        thread.name = "Kinect"
-        thread.qualityOfService = .userInteractive
-        self.thread = thread
-        thread.start()
+        lock.withLock { self.handler = handler }
+        connection.attach(self)
     }
 
     public func stop() {
-        lock.withLock {
-            log.notice("stop, generation \(self.generation)")
-            stopRequested = true
-            thread = nil
+        connection.detach(self)
+    }
+
+    // MARK: - KinectClient (поток Kinect)
+
+    public var subdevices: KinectSubdevices { .camera }
+
+    public func kinectOpened(_ device: KinectOpenedDevice, connection _: KinectConnection) -> KinectSessionEnd? {
+        guard device.hasCamera else {
+            return .failed
         }
-        wakeup.broadcast()
+        var state = StreamState(mode: mode)
+        guard startVideo(device.device, mode: state.mode) else {
+            log.error("start video failed, mode \(state.mode.rawValue, privacy: .public)")
+            return .failed
+        }
+        log.notice("video started, mode \(state.mode.rawValue, privacy: .public), motor \(device.hasMotor)")
+        state.startedAt = ProcessInfo.processInfo.systemUptime
+        self.state = state
+        return nil
+    }
+
+    public func kinectTick(_ device: KinectOpenedDevice, connection: KinectConnection, now _: TimeInterval) -> KinectSessionEnd? {
+        guard var state else {
+            return nil
+        }
+        defer { self.state = state }
+        if lastFrameAt != nil {
+            state.gotFrames = true
+            connection.markData()
+        }
+        return applyRequests(device.device, state: &state)
+            ?? checkWatchdog(device.device, state: &state)
+            ?? checkDepthWatchdog(device.device, state: &state)
+    }
+
+    public func kinectClosing(_ device: KinectOpenedDevice) {
+        if var state {
+            stopStreams(device.device, state: &state)
+        }
+        state = nil
+        if let sample = colorSample {
+            // Сессия закончилась посреди замера: сообщить, что замера не будет.
+            colorSample = nil
+            sample.completion(nil)
+        }
+    }
+
+    public func kinectStateChanged(_ state: CaptureState) {
+        emit(state)
+    }
+
+    public func kinectVideo(_ device: OpaquePointer, data: UnsafeMutableRawPointer) {
+        handleVideo(dev: device, data: data)
+    }
+
+    public func kinectDepth(_ device: OpaquePointer, data: UnsafeMutableRawPointer) {
+        handleDepth(dev: device, data: data)
     }
 }
 
 // MARK: - Private
 
 private extension KinectSource {
-    /// Поток Kinect хранит номер своего запуска в threadDictionary.
-    var isStopping: Bool {
-        let mine = Thread.current.threadDictionary["zorko.kinect.generation"] as? Int
-        return lock.withLock { stopRequested || mine != generation }
-    }
+    var policy: RetryPolicy { connection.retryPolicy }
 
     func emit(_ state: CaptureState) {
         let handler = lock.withLock { self.handler }
         handler?.state(state)
-    }
-
-    /// Пауза, которую прерывает `stop()`.
-    func pause(_ seconds: TimeInterval) {
-        guard seconds > 0 else {
-            return
-        }
-        let deadline = Date(timeIntervalSinceNow: seconds)
-        wakeup.lock()
-        while !isStopping, Date() < deadline {
-            _ = wakeup.wait(until: deadline)
-        }
-        wakeup.unlock()
-    }
-
-    enum SessionEnd {
-        case stopped
-        /// Не удалось запустить или кадры так и не пошли.
-        case failed
-        /// Kinect не найден на USB.
-        case noDevice
-        /// Работал и оборвался (сторож, обрыв USB): пробуем сразу заново.
-        case lost
-        /// Переоткрытие по просьбе (повтор мотора), не считается неудачей.
-        case reopen
-    }
-
-    static let maxAutoMotorRetries = 2
-    /// Сколько ждать после старта видео, прежде чем переоткрыть Kinect ради мотора.
-    static let autoMotorRetryDelay: TimeInterval = 3
-
-    func run(generation: Int) {
-        Thread.current.threadDictionary["zorko.kinect.generation"] = generation
-        if !sessionLock.try() {
-            log.notice("generation \(generation): waiting for the previous session to close")
-            sessionLock.lock()
-        }
-        defer { sessionLock.unlock() }
-        autoMotorRetries = 0
-        var attempt = 1
-        while !isStopping {
-            let waiting = policy.isWaitingForDevice(beforeAttempt: attempt)
-            if attempt > 1 {
-                if waiting {
-                    emit(.waitingForDevice)
-                }
-                pause(policy.delay(beforeAttempt: attempt))
-            }
-            if isStopping {
-                break
-            }
-            if !waiting {
-                emit(.starting(attempt: attempt))
-            }
-            guard let next = Self.nextAttempt(after: session(), current: attempt) else {
-                break
-            }
-            attempt = next
-        }
-        // Если уже идёт новый запуск, его состояние не перебиваем.
-        if lock.withLock({ self.generation == generation }) {
-            emit(.stopped)
-        }
-    }
-
-    /// Номер следующей попытки после завершения сессии; nil — остановлены.
-    static func nextAttempt(after end: SessionEnd, current: Int) -> Int? {
-        switch end {
-        case .stopped:
-            nil
-        case .failed, .noDevice:
-            current + 1
-        case .lost:
-            2
-        case .reopen:
-            1
-        }
-    }
-
-    /// Открытое устройство: камера всегда, мотор и светодиод — если захватились.
-    struct OpenedDevice {
-        let device: OpaquePointer
-        let motorAvailable: Bool
-    }
-
-    func session() -> SessionEnd {
-        var ctxOut: OpaquePointer?
-        guard freenect_init(&ctxOut, nil) >= 0, let ctx = ctxOut else {
-            log.error("freenect_init failed")
-            return .failed
-        }
-        defer { freenect_shutdown(ctx) }
-        freenect_set_log_level(ctx, FREENECT_LOG_ERROR)
-
-        let opened: OpenedDevice
-        switch openDevice(ctx) {
-        case .success(let device):
-            opened = device
-        case .failure(let failure):
-            return failure.end
-        }
-        lock.withLock { motorRetryRequested = false }
-        if opened.motorAvailable {
-            autoMotorRetries = 0
-        }
-        indicatorDriver = KinectIndicatorDriver()
-        onMotorAvailability?(opened.motorAvailable)
-        let end = stream(ctx: ctx, opened: opened)
-        if let sample = colorSample {
-            // Сессия закончилась посреди замера: сообщить, что замера не будет.
-            colorSample = nil
-            sample.completion(nil)
-        }
-        if opened.motorAvailable {
-            indicatorDriver.reset(device: opened.device)
-        }
-        freenect_close_device(opened.device)
-        log.notice("closed, end \(String(describing: end), privacy: .public)")
-        onMotorAvailability?(false)
-        return end
-    }
-
-    struct OpenFailure: Error {
-        let end: SessionEnd
-    }
-
-    /// Открывает `CAMERA | MOTOR`, а если не вышло — только камеру (чаще всего мешает Chrome,
-    /// держащий аудиочасть; камера при этом обычно открывается).
-    func openDevice(_ ctx: OpaquePointer) -> Result<OpenedDevice, OpenFailure> {
-        let motorFlag = FREENECT_DEVICE_MOTOR.rawValue
-        let cameraFlag = FREENECT_DEVICE_CAMERA.rawValue
-        freenect_select_subdevices(ctx, freenect_device_flags(rawValue: motorFlag | cameraFlag))
-        guard freenect_num_devices(ctx) > 0 else {
-            log.info("Kinect not found")
-            return .failure(OpenFailure(end: .noDevice))
-        }
-        var devOut: OpaquePointer?
-        let status = freenect_open_device(ctx, &devOut, 0)
-        if status >= 0, let dev = devOut {
-            // На 1473 мотор и светодиод работают через аудиочасть: libfreenect возвращает
-            // CAMERA | AUDIO без флага MOTOR (проверено: enabled = 6, светодиод переключается).
-            let motorOrAudio = motorFlag | FREENECT_DEVICE_AUDIO.rawValue
-            let enabled = freenect_enabled_subdevices(ctx).rawValue
-            let motor = enabled & motorOrAudio != 0
-            log.notice("opened CAMERA|MOTOR, enabled subdevices \(enabled), motor \(motor)")
-            return .success(OpenedDevice(device: dev, motorAvailable: motor))
-        }
-        log.notice("open CAMERA|MOTOR failed (\(status)), retrying camera only")
-        devOut = nil
-        freenect_select_subdevices(ctx, freenect_device_flags(rawValue: cameraFlag))
-        guard freenect_open_device(ctx, &devOut, 0) >= 0, let dev = devOut else {
-            log.error("open CAMERA failed")
-            return .failure(OpenFailure(end: .failed))
-        }
-        log.notice("opened CAMERA only, motor unavailable")
-        return .success(OpenedDevice(device: dev, motorAvailable: false))
     }
 
     /// Состояние запущенного видеопотока внутри сессии.
@@ -351,59 +207,10 @@ private extension KinectSource {
     /// ИК 640×488 обрезается до 480 строк сверху, глубина снята той же камерой.
     static let infraredDepthOffset = (x: 0, y: 0)
 
-    func stream(ctx: OpaquePointer, opened: OpenedDevice) -> SessionEnd {
-        let dev = opened.device
-        freenect_set_user(dev, Unmanaged.passUnretained(self).toOpaque())
-        freenect_set_video_callback(dev) { dev, data, _ in
-            guard let dev, let data, let user = freenect_get_user(dev) else {
-                return
-            }
-            Unmanaged<KinectSource>.fromOpaque(user).takeUnretainedValue().handleVideo(dev: dev, data: data)
-        }
-        freenect_set_depth_callback(dev) { dev, data, _ in
-            guard let dev, let data, let user = freenect_get_user(dev) else {
-                return
-            }
-            Unmanaged<KinectSource>.fromOpaque(user).takeUnretainedValue().handleDepth(dev: dev, data: data)
-        }
-
-        var state = StreamState(mode: mode)
-        guard startVideo(dev, mode: state.mode) else {
-            log.error("start video failed, mode \(state.mode.rawValue, privacy: .public)")
-            return .failed
-        }
-        log.notice("video started, mode \(state.mode.rawValue, privacy: .public), motor \(opened.motorAvailable)")
-
-        while true {
-            var timeout = timeval(tv_sec: 0, tv_usec: 100_000)
-            if isStopping {
-                stopStreams(dev, state: &state)
-                return .stopped
-            }
-            if freenect_process_events_timeout(ctx, &timeout) < 0 {
-                log.error("process_events error, got frames \(state.gotFrames)")
-                return state.gotFrames ? .lost : .failed
-            }
-            if lastFrameAt != nil {
-                state.gotFrames = true
-            }
-            if let end = applyRequests(opened: opened, state: &state)
-                ?? checkWatchdog(dev, state: &state)
-                ?? checkDepthWatchdog(dev, state: &state) {
-                return end
-            }
-        }
-    }
-
-    /// Смена режима, наклон, светодиод и повтор мотора — всё на потоке Kinect.
-    func applyRequests(opened: OpenedDevice, state: inout StreamState) -> SessionEnd? {
-        let dev = opened.device
+    /// Смена режима, глубина, яркость проектора и замер яркости — всё на потоке Kinect.
+    func applyRequests(_ dev: OpaquePointer, state: inout StreamState) -> KinectSessionEnd? {
         let now = ProcessInfo.processInfo.systemUptime
-        let (wantedMode, tilt, indicator, reopen, wantedDepth) = lock.withLock {
-            () -> (VideoMode, Double?, IndicatorState, Bool, Bool) in
-            defer { pendingTilt = nil }
-            return (desiredMode, pendingTilt, self.indicator, motorRetryRequested, desiredDepth)
-        }
+        let (wantedMode, wantedDepth) = lock.withLock { (desiredMode, desiredDepth) }
         applyIRBrightness(dev, state: &state)
         if let end = applyColorSample(dev, state: &state, now: now) {
             return end
@@ -434,48 +241,23 @@ private extension KinectSource {
                 stopDepth(dev, state: &state)
             }
         }
-        guard opened.motorAvailable else {
-            return motorReopen(requested: reopen, state: state, now: now, device: dev)
-        }
-        if let tilt {
-            let result = freenect_set_tilt_degs(dev, tilt)
-            log.info("tilt \(tilt) -> \(result)")
-        }
-        indicatorDriver.set(indicator, device: dev, now: now)
-        indicatorDriver.tick(device: dev, now: now)
         return nil
     }
 
-    /// Мотор не захватился: переоткрыть Kinect по кнопке «Повторить» или сами, пока не исчерпаны попытки.
-    func motorReopen(requested: Bool, state: StreamState, now: TimeInterval, device: OpaquePointer) -> SessionEnd? {
-        let auto = state.gotFrames && now - state.startedAt >= Self.autoMotorRetryDelay
-            && autoMotorRetries < Self.maxAutoMotorRetries
-        guard requested || auto else {
-            return nil
-        }
-        if !requested {
-            autoMotorRetries += 1
-        }
-        log.notice("reopen for motor, requested \(requested), auto retry \(self.autoMotorRetries)")
-        var stopped = state
-        stopStreams(device, state: &stopped)
-        return .reopen
-    }
-
-    func checkWatchdog(_ dev: OpaquePointer, state: inout StreamState) -> SessionEnd? {
+    func checkWatchdog(_ dev: OpaquePointer, state: inout StreamState) -> KinectSessionEnd? {
         let now = ProcessInfo.processInfo.systemUptime
         guard policy.isStalled(now: now, startedAt: state.startedAt, lastFrameAt: lastFrameAt) else {
             return nil
         }
         let gotFrames = state.gotFrames
         log.notice("watchdog: no frames, got frames before \(gotFrames)")
-        stopStreams(dev, state: &state)
+        // Потоки остановит `kinectClosing` перед закрытием устройства.
         return state.gotFrames ? .lost : .failed
     }
 
     /// Глубина встала при живом видео: перезапускаем только её, а после нескольких неудач подряд —
     /// весь Kinect (как сторож видео из 0.1).
-    func checkDepthWatchdog(_ dev: OpaquePointer, state: inout StreamState) -> SessionEnd? {
+    func checkDepthWatchdog(_ dev: OpaquePointer, state: inout StreamState) -> KinectSessionEnd? {
         let now = ProcessInfo.processInfo.systemUptime
         guard state.depthOn,
               policy.isStalled(now: now, startedAt: state.depthStartedAt, lastFrameAt: lastDepthAt)
@@ -486,7 +268,6 @@ private extension KinectSource {
         let restarts = state.depthRestarts
         log.notice("depth watchdog: no depth frames, restart \(restarts)")
         guard state.depthRestarts <= Self.maxDepthRestarts else {
-            stopStreams(dev, state: &state)
             return state.gotFrames ? .lost : .failed
         }
         stopDepth(dev, state: &state)
@@ -564,7 +345,7 @@ private extension KinectSource {
 
     /// Замер яркости цветом в ИК-режиме: переключиться в цвет, дождаться, пока цветная камера подстроит
     /// экспозицию (`colorSampleSkipFrames`), усреднить несколько кадров и вернуться в ИК.
-    func applyColorSample(_ dev: OpaquePointer, state: inout StreamState, now: TimeInterval) -> SessionEnd? {
+    func applyColorSample(_ dev: OpaquePointer, state: inout StreamState, now: TimeInterval) -> KinectSessionEnd? {
         if var sample = colorSample {
             let timedOut = now - sample.startedAt > Self.colorSampleTimeout
             guard sample.isComplete || timedOut else {

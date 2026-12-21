@@ -50,7 +50,7 @@ public struct Mask8: Equatable, Sendable {
             return self
         }
         return transformed(toWidth: newWidth, height: newHeight) { src, dst in
-            vImageScale_Planar8(src, dst, nil, vImage_Flags(kvImageNoFlags))
+            vImageScale_Planar8(src, dst, nil, vImage_Flags(kvImageDoNotTile))
         }
     }
 
@@ -58,7 +58,7 @@ public struct Mask8: Equatable, Sendable {
     public func dilated(_ size: Int) -> Mask8 {
         apply { src, dst in
             vImageMax_Planar8(src, dst, nil, 0, 0, vImagePixelCount(size), vImagePixelCount(size),
-                              vImage_Flags(kvImageNoFlags))
+                              vImage_Flags(kvImageDoNotTile))
         }
     }
 
@@ -66,7 +66,7 @@ public struct Mask8: Equatable, Sendable {
     public func eroded(_ size: Int) -> Mask8 {
         apply { src, dst in
             vImageMin_Planar8(src, dst, nil, 0, 0, vImagePixelCount(size), vImagePixelCount(size),
-                              vImage_Flags(kvImageNoFlags))
+                              vImage_Flags(kvImageDoNotTile))
         }
     }
 
@@ -74,7 +74,7 @@ public struct Mask8: Equatable, Sendable {
     public func boxBlurred(_ size: Int) -> Mask8 {
         apply { src, dst in
             vImageBoxConvolve_Planar8(src, dst, nil, 0, 0, UInt32(size), UInt32(size), 0,
-                                      vImage_Flags(kvImageEdgeExtend))
+                                      vImage_Flags(kvImageEdgeExtend | kvImageDoNotTile))
         }
     }
 }

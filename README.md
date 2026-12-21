@@ -1,9 +1,11 @@
 # Zorko Oko
 
+[![CI](https://github.com/NullIsOne/zorko_oko/actions/workflows/ci.yml/badge.svg)](https://github.com/NullIsOne/zorko_oko/actions/workflows/ci.yml)
+
 Умная виртуальная камера и микрофон для macOS. Источник — Kinect для Xbox 360 или любая камера
 и микрофон, которые видит macOS (USB-вебка, встроенная камера, iPhone через Continuity Camera).
 Zoom, Телемост, FaceTime и другие приложения видят Zorko Oko как обычные устройства
-«Zorko Camera» и «Zorko Microphone».
+«Zorko Camera» и «Zvonko Microphone».
 
 > **Статус:** идёт этап 0.1 (виртуальная камера): приложение в строке меню выводит Kinect или вебку
 > в камеру «OBS Virtual Camera» — временный мост, пока своё расширение «Zorko Camera» не подписать
@@ -47,6 +49,13 @@ scripts/kinect-setup.sh --install
 ```
 
 `--json` выдаёт результат в машиночитаемом виде, `--no-test` пропускает живой тест камеры.
+
+## Проверки (CI)
+Каждый PR в `main` и каждый push в `main` проверяет [GitHub Actions](.github/workflows/ci.yml) на образе
+`xcode-27` (macOS, Xcode 27.2):
+- **Юнит-тесты** — все тестовые цели схемы `ZorkoOko` через `xcodebuild test` без подписи; Homebrew ставит
+  libfreenect. Железо и разрешения не нужны: тесты работают на фейках и синтетических сигналах.
+- **SwiftLint** 0.59.0 — 0 замечаний (`swiftlint lint --strict`).
 
 ## Лицензия
 [Apache License 2.0](LICENSE). Сведения о сторонних компонентах — в [NOTICE](NOTICE).

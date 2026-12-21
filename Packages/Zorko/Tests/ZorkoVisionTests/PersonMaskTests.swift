@@ -82,20 +82,35 @@ import ZorkoTestSupport
 @Suite struct VisionEdgeRateTests {
     /// С глубиной Vision уточняет только край — его предел вдвое строже: за окно, где без глубины
     /// успевает два запуска, с глубиной проходит один.
+    ///
+    /// Время подставное, шаг 50 мс: результат не зависит от того, сколько длится один запуск Vision
+    /// (раньше по настенным часам тест падал на медленной машине CI и на загруженном Mac).
     @Test func depthHalvesVisionRate() throws {
         let frame = VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 320, height: 240))
         func runs(_ requirements: FrameRequirements) -> Int {
-            let analyzer = PersonMaskAnalyzer(minimumInterval: 0.3)
-            let started = Date()
-            while Date().timeIntervalSince(started) < 0.45 {
+            let time = TestClock()
+            let analyzer = PersonMaskAnalyzer(minimumInterval: 0.3) { time.now }
+            // Окно 0,45 с: кадры в 0, 0,05 … 0,45.
+            for step in 0 ... 9 {
+                time.now = Double(step) * 0.05
                 _ = analyzer.analyze(frame, requirements: requirements)
                 analyzer.waitUntilIdle()
-                Thread.sleep(forTimeInterval: 0.01)
             }
             return analyzer.runCount
         }
         #expect(runs([.personMask]) == 2)
         #expect(runs([.depth, .personMask]) == 1)
+    }
+}
+
+/// Подставные часы для предела частоты Vision.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: TimeInterval = 0
+
+    var now: TimeInterval {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 

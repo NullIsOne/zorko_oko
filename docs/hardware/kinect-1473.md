@@ -74,7 +74,7 @@ Kinect ставим на монитор или рядом, а не обязат�
 
 ### Микрофоны
 - **Путь (а) не работает:** после загрузки прошивки macOS не показывает Kinect среди аудиоустройств
-  (`system_profiler SPAudioDataType`). Значит, «Zorko Microphone» — наш виртуальный микрофон, а звук берём
+  (`system_profiler SPAudioDataType`). Значит, «Zvonko Microphone» (до 0.3 — «Zorko Microphone») — наш виртуальный микрофон, а звук берём
   через libfreenect.
 - **Путь (б) работает:** `freenect-wavrecord` пишет 4 канала, 16 кГц, 32 бита, без пропусков по длительности
   (71 680 сэмплов за 4,48 с). В логе сотни предупреждений `did not receive data for channel` и

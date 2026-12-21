@@ -1,8 +1,11 @@
 import AVFoundation
 import Combine
 import SwiftUI
+import ZorkoApp
+import ZvonkoKit
+import ZvonkoOutput
 
-/// Мастер первого запуска: разрешение «Камера» и одобрение системного расширения.
+/// Мастер первого запуска: разрешения «Камера» и «Микрофон», одобрение системного расширения.
 /// Статус обновляется сам раз в секунду, перезапуск не нужен.
 struct OnboardingView: View {
     static let windowID = "onboarding"
@@ -13,6 +16,7 @@ struct OnboardingView: View {
 
     static func shouldShow(_ model: AppModel) -> Bool {
         model.permissions.cameraStatus == .notDetermined
+            || model.permissions.microphone.status == .notDetermined
             || (AppModel.usesOwnExtension && !model.installer.isInApplications)
             || UserDefaults.standard.object(forKey: doneKey) == nil
     }
@@ -20,7 +24,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Zorko Oko").font(.largeTitle.bold())
-            Text("Чтобы Zoom, Телемост и FaceTime увидели «\(model.cameraName)», нужны два разрешения.")
+            Text("Чтобы Zoom и Телемост увидели «\(model.cameraName)» и слышали вас, нужны разрешения.")
                 .foregroundStyle(.secondary)
 
             if AppModel.usesOwnExtension, !model.installer.isInApplications {
@@ -28,6 +32,9 @@ struct OnboardingView: View {
             }
             outputRow
             cameraRow
+            microphoneRow
+            systemAudioRow
+            virtualMicrophoneRow
 
             HStack {
                 Spacer()
@@ -40,7 +47,10 @@ struct OnboardingView: View {
         }
         .padding(24)
         .frame(width: 520)
-        .onReceive(refresh) { _ in model.permissions.refresh() }
+        .onReceive(refresh) { _ in
+            model.permissions.refresh()
+            Task { await model.container.obs.refresh() }
+        }
     }
 }
 
@@ -67,17 +77,17 @@ private extension OnboardingView {
                 action: extensionAction
             )
         } else {
+            let obs = model.container.obs
             PermissionRow(
                 title: "Виртуальная камера OBS",
                 reason: "Пока Zorko Oko выводит картинку через камеру OBS: в звонке выберите «OBS Virtual Camera». "
-                    + "Нужен установленный OBS Studio и одобренное расширение камеры OBS; сам OBS запускать не нужно.",
-                status: model.cameraConnected
-                    ? "Найдена, кадры уходят"
-                    : "Не найдена: установите OBS и одобрите его расширение камеры",
-                granted: model.cameraConnected,
-                actionTitle: "Открыть настройки",
-                action: { NSWorkspace.shared.open(ExtensionInstaller.settingsURL) }
+                    + "Один раз нужно поставить OBS Studio и включить его камеру; потом сам OBS запускать не нужно.",
+                status: obs.stepText,
+                granted: obs.step == .done,
+                actionTitle: obs.actionTitle ?? "",
+                action: { obs.performAction() }
             )
+            .disabled(obs.isBusy)
         }
     }
 
@@ -90,6 +100,52 @@ private extension OnboardingView {
             granted: model.permissions.isCameraGranted,
             actionTitle: model.permissions.cameraStatus == .notDetermined ? "Разрешить" : "Открыть настройки",
             action: { model.permissions.requestCamera() }
+        )
+    }
+
+    var microphoneRow: some View {
+        let microphone = model.permissions.microphone
+        return PermissionRow(
+            title: "Микрофон",
+            reason: "Чтобы брать звук с микрофона Mac, гарнитуры и вебки. Для Kinect не требуется.",
+            status: microphone.statusText,
+            granted: microphone.isGranted,
+            actionTitle: microphone.status == .notDetermined ? "Разрешить" : "Открыть настройки",
+            action: { microphone.request() }
+        )
+    }
+
+    /// «Запись системного звука» — опора эхоподавления (macOS 14.2+). Отдельного запроса у macOS нет:
+    /// разрешение спрашивается при первом запуске записи, поэтому «Разрешить» включает эхоподавление.
+    var systemAudioRow: some View {
+        let audio = model.audio
+        return PermissionRow(
+            title: "Запись системного звука",
+            reason: "Чтобы убрать эхо: Zorko Oko слышит, что играет из динамиков Mac, и вычитает это из микрофона. "
+                + "Ничего не записывается и не сохраняется.",
+            status: audio.echoStatusText,
+            granted: audio.echoCancellation && audio.echoAvailable && !audio.echoNeedsAttention,
+            actionTitle: audio.echoCancellation ? "Открыть настройки" : "Разрешить",
+            action: {
+                if audio.echoCancellation {
+                    audio.openEchoSettings()
+                } else {
+                    audio.echoCancellation = true
+                }
+            }
+        )
+    }
+
+    /// Свой виртуальный микрофон «Zvonko Microphone»: его выбирают в звонке.
+    var virtualMicrophoneRow: some View {
+        let audio = model.audio
+        return PermissionRow(
+            title: "Виртуальный микрофон «Zvonko Microphone»",
+            reason: "Его выбирают в звонке. Ставится в /Library/Audio/Plug-Ins/HAL, нужен пароль администратора.",
+            status: audio.plugInStatusText,
+            granted: audio.isSending,
+            actionTitle: audio.plugInInstallTitle ?? "Обновить состояние",
+            action: { audio.plugInInstallTitle == nil ? audio.refresh() : audio.installPlugIn() }
         )
     }
 

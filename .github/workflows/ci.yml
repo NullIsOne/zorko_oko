@@ -1,0 +1,90 @@
+# Проверка на регресс: все юнит-тесты схемы ZorkoOko и SwiftLint без замечаний.
+# Железа (Kinect, камеры, микрофона) и разрешений на раннере нет — тесты работают на фейках и синтетике.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Проект обновлён под Xcode 27.2 (LastUpgradeCheck 2720); образ xcode-27 — macOS 27, arm64, Homebrew в /opt/homebrew.
+  XCODE_APP: /Applications/Xcode_27.2.app
+  SWIFTLINT_VERSION: 0.59.0
+
+jobs:
+  test:
+    name: Юнит-тесты
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode
+        run: |
+          sudo xcode-select -s "$XCODE_APP"
+          xcodebuild -version
+
+      - name: libfreenect
+        # Package.swift берёт libfreenect через pkg-config и линкует из /opt/homebrew/lib.
+        run: |
+          brew install libfreenect
+          pkg-config --modversion libfreenect
+
+      - name: Тесты
+        env:
+          # Линт — отдельной задачей, build phase «SwiftLint» здесь не нужен.
+          SKIP_SWIFTLINT: "1"
+          # Признак CI для тестов, зависящих от скорости машины (xcodebuild передаёт TEST_RUNNER_* в тесты).
+          TEST_RUNNER_CI: "true"
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project ZorkoOko.xcodeproj \
+            -scheme ZorkoOko \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee "$RUNNER_TEMP/xcodebuild.log" \
+            | grep -E "^(Test Suite|Test Case|.*(passed|failed) (after|on)|.*skipped|.*recorded an issue|.*Expectation failed|.*Caught error|[[:space:]]*↳|Failing tests:|[[:space:]]+[A-Za-z_]+\.[A-Za-z_]+\(|\*\* |error:|.*: error)" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Результаты тестов
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: |
+            ${{ runner.temp }}/Tests.xcresult
+            ${{ runner.temp }}/xcodebuild.log
+          retention-days: 7
+
+  lint:
+    name: SwiftLint
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Xcode
+        run: sudo xcode-select -s "$XCODE_APP"
+
+      - name: SwiftLint ${{ env.SWIFTLINT_VERSION }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/swiftlint.zip" \
+            "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION/portable_swiftlint.zip"
+          unzip -q "$RUNNER_TEMP/swiftlint.zip" -d "$RUNNER_TEMP/swiftlint"
+          "$RUNNER_TEMP/swiftlint/swiftlint" version
+
+      - name: Линт (0 замечаний)
+        run: |
+          "$RUNNER_TEMP/swiftlint/swiftlint" lint --strict --config .swiftlint.yml --reporter github-actions-logging
