@@ -22,6 +22,10 @@ public final class AppContainer {
     public let kinect: KinectControls
     public let output: OutputController
     public let effects: EffectsController
+    /// Заглушки для звонка: «камеры нет» и «Скоро вернусь».
+    public let placeholders: PlaceholderController
+    /// «Скоро вернусь»: присутствие перед камерой и кнопка «Я отошёл / Я здесь».
+    public let presence: PresenceController
     public let audio: AudioContainer
     /// Установка OBS и пошаговое включение OBS Virtual Camera (мост картинки).
     public let obs: ObsInstaller
@@ -37,9 +41,12 @@ public final class AppContainer {
                 audio: AudioContainer,
                 analyzer: FrameAnalyzer? = FaceLandmarksAnalyzer(next: HeadTracker(next: PersonMaskAnalyzer())),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
+                placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
+        // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»).
+        let detector = PresenceDetector(next: analyzer)
         // Маска глубины считается на своей очереди: кадр её не ждёт.
-        let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
+        let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true))
         self.settings = settings
         self.permissions = permissions
         self.audio = audio
@@ -52,8 +59,19 @@ public final class AppContainer {
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
         self.sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
                                      makeCamera: makeCamera, listCameras: listCameras)
-        self.effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
-                                         backgroundsDirectory: backgroundsDirectory)
+        let effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
+                                        backgroundsDirectory: backgroundsDirectory)
+        self.effects = effects
+        let placeholders = PlaceholderController(store: settings, target: pipeline, directory: placeholdersDirectory)
+        self.placeholders = placeholders
+        let presence = PresenceController(target: pipeline, placeholders: placeholders, detector: detector)
+        self.presence = presence
+        // Глубина Kinect для порога расстояния детектора — только пока включена автоматика.
+        effects.presenceNeedsDepth = placeholders.settings.autoAway
+        placeholders.onChange = { [weak presence, weak effects, weak placeholders] in
+            presence?.settingsChanged()
+            effects?.presenceNeedsDepth = placeholders?.settings.autoAway ?? false
+        }
         // Цепочка: глаза и рот → положение головы → маска людей.
         if let tracker = (analyzer as? HeadTracker) ?? ((analyzer as? FaceLandmarksAnalyzer)?.next as? HeadTracker) {
             Self.connectHeadTracker(tracker, to: audio)

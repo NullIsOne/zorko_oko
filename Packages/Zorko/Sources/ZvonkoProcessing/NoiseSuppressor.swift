@@ -6,20 +6,10 @@ import Foundation
 /// до кадра, выход отдаётся той же длины с постоянной задержкой в один кадр (плюс 10 мс внутри RNNoise).
 /// Не потокобезопасен: живёт на потоке конвейера.
 public final class NoiseSuppressor {
-    public static let frameSize = 480
     /// RNNoise работает в масштабе 16-битного звука.
     private static let scale: Float = 32768
-
-    /// 0…1: доля обработанного сигнала в смеси с исходным (исходный задержан так же, как обработанный).
-    /// Исходный подмешивается только на речи (VAD RNNoise): в паузах подавление полное, иначе подмес
-    /// проносил бы мимо RNNoise шум микрофона и сетевой гул, а усиление поднимало бы их в звонок.
-    public var strength: Float = 1
-
-    /// Порог VAD, с которого кадр считается речью и получает подмес исходного.
-    public static let speechProbability: Float = 0.5
-    /// Подмес исходного гаснет за ~6 кадров (60 мс) после речи; на речь открывается сразу (с плавным
-    /// переходом внутри кадра).
-    static let dryRelease: Float = 0.15
+    /// Кадров в хвосте речи.
+    private static let holdTotal = Int((tailHold * 48000 / Double(frameSize)).rounded())
 
     private let state: OpaquePointer
     private var input: [Float] = []
@@ -28,10 +18,39 @@ public final class NoiseSuppressor {
     private var frameOut = [Float](repeating: 0, count: NoiseSuppressor.frameSize)
     /// Исходный предыдущий кадр: RNNoise отдаёт кадр с задержкой на один кадр.
     private var previousDry = [Float](repeating: 0, count: NoiseSuppressor.frameSize)
-    /// Вероятность речи в последнем кадре по RNNoise (0…1).
-    public private(set) var voiceProbability: Float = 0
     /// Текущая доля исходного в смеси.
     private var dryWeight: Float = 0
+    /// Сколько кадров ещё держать хвост речи.
+    private var holdFrames = 0
+    /// Кадров речи подряд.
+    private var voicedRun = 0
+
+    public static let frameSize = 480
+
+    /// 0…1: доля обработанного сигнала в смеси с исходным (исходный задержан так же, как обработанный).
+    /// Исходный подмешивается только на речи (VAD RNNoise) и в её хвосте: в паузах подавление полное, иначе
+    /// подмес проносил бы мимо RNNoise шум микрофона и сетевой гул, а усиление поднимало бы их в звонок.
+    public var strength: Float = 1
+
+    /// Порог VAD, с которого кадр считается речью и получает подмес исходного.
+    public static let speechProbability: Float = 0.5
+    /// Подмес исходного гаснет за ~6 кадров (60 мс) после хвоста речи; на речь открывается сразу (с плавным
+    /// переходом внутри кадра).
+    static let dryRelease: Float = 0.15
+    /// Хвост слова: после речи подмес держится ещё столько (VAD RNNoise гаснет раньше, чем затухает слово:
+    /// на записях владельца RNNoise срезал затухание на 3–10 dB). В паузе дальше — полное подавление.
+    public static let tailHold: TimeInterval = 0.25
+    /// Хвост — только после речи хотя бы из стольких кадров подряд (30 мс): одиночные срабатывания VAD
+    /// на шуме (сверло, белый шум) хвоста не дают.
+    static let tailAfterFrames = 3
+    /// Пол подавления на речи: исходного не меньше этой доли (−20 dB), даже при силе 1 — края слов не уходят
+    /// в ноль. В паузах пола нет (иначе вернулся бы гул).
+    public static let speechFloor: Float = 0.1
+    /// В начале хвоста исходного не меньше этой доли (−10 dB), к концу хвоста — `speechFloor`.
+    public static let tailFloor: Float = 0.3
+
+    /// Вероятность речи в последнем кадре по RNNoise (0…1).
+    public private(set) var voiceProbability: Float = 0
 
     public init() {
         state = rnnoise_create(nil)
@@ -72,11 +91,27 @@ public final class NoiseSuppressor {
 // MARK: - Private
 
 private extension NoiseSuppressor {
-    /// выход = обработанный · (1 − d) + исходный предыдущий кадр · d, где d — доля исходного: 1 − strength на речи,
-    /// 0 в паузах; внутри кадра d меняется линейно (без щелчков).
+    /// выход = обработанный · (1 − d) + исходный предыдущий кадр · d, где d — доля исходного: 1 − strength
+    /// (не меньше `speechFloor`) на речи и в её хвосте `tailHold`, 0 в паузах; внутри кадра d меняется линейно
+    /// (без щелчков).
     func mix(length: vDSP_Length) -> [Float] {
-        let speech = voiceProbability >= Self.speechProbability
-        let target = speech ? 1 - min(max(strength, 0), 1) : 0
+        let voiced = voiceProbability >= Self.speechProbability
+        voicedRun = voiced ? voicedRun + 1 : 0
+        if voicedRun >= Self.tailAfterFrames {
+            holdFrames = Self.holdTotal
+        } else if !voiced, holdFrames > 0 {
+            holdFrames -= 1
+        }
+        let mix = 1 - min(max(strength, 0), 1)
+        let target: Float
+        if voiced {
+            target = max(mix, Self.speechFloor)
+        } else if holdFrames > 0 {
+            let progress = Float(holdFrames) / Float(Self.holdTotal)
+            target = max(mix, Self.speechFloor + (Self.tailFloor - Self.speechFloor) * progress)
+        } else {
+            target = 0
+        }
         let next = target > dryWeight ? target : dryWeight + (target - dryWeight) * Self.dryRelease
         var start = dryWeight
         var step = (next - dryWeight) / Float(Self.frameSize)

@@ -10,6 +10,7 @@ struct EffectsView: View {
     static let windowID = "effects"
 
     @Bindable var viewModel: EffectsViewModel
+    let placeholders: PlaceholderController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -28,6 +29,7 @@ struct EffectsView: View {
                 depthSection
                 nightSection
                 privacySection
+                PlaceholdersSection(placeholders: placeholders)
             }
             .formStyle(.grouped)
             .frame(minHeight: 420)

@@ -23,7 +23,9 @@ import ZvonkoTestSupport
         #expect(abs(20 * log10f(settle(gate)) - gate.depthDB) < 0.5)
         gate.update(SoundDirection(degrees: 4, confidence: 0.4), target: 0, speaking: true)
         #expect(settle(gate, chunks: 5) > 0.95) // открывается за 10 мс
-        // Размытое направление (отражения, сосед издалека) при звуке — тоже закрывает.
+        // Размытое направление (отражения, сосед издалека) при звуке — тоже закрывает, но не в хвосте слова
+        // из луча (`tailHold`, см. `keepsTailOfWordFromBeam`).
+        _ = settle(gate, chunks: 35)
         gate.update(SoundDirection(degrees: 2, confidence: 0.1), target: 0, speaking: true)
         #expect(!gate.isOpen)
         // В тишине держит состояние: это не экспандер пауз.
@@ -33,6 +35,25 @@ import ZvonkoTestSupport
         #expect(gate.isOpen)
         gate.update(SoundDirection(degrees: 70, confidence: 0.1), target: 0, speaking: false)
         #expect(gate.isOpen)
+    }
+
+    /// Хвост слова из луча: размытые оценки (затухание, отражения) `tailHold` после уверенной оценки в луче
+    /// шлюз не закрывают, а уверенная оценка не из луча (сосед заговорил сразу после) — закрывает сразу.
+    /// Время — по длине обработанного звука, без часов.
+    @Test func keepsTailOfWordFromBeam() {
+        let gate = DirectionalGate()
+        gate.update(SoundDirection(degrees: 3, confidence: 0.5), target: 0, speaking: true)
+        _ = settle(gate, chunks: 20) // 200 мс
+        gate.update(SoundDirection(degrees: 30, confidence: 0.1), target: 0, speaking: true)
+        #expect(gate.isOpen)
+        #expect(settle(gate, chunks: 5) > 0.99)
+        gate.update(SoundDirection(degrees: 60, confidence: 0.6), target: 0, speaking: true)
+        #expect(!gate.isOpen)
+
+        gate.update(SoundDirection(degrees: 3, confidence: 0.5), target: 0, speaking: true)
+        _ = settle(gate, chunks: 31) // 310 мс — хвост кончился
+        gate.update(SoundDirection(degrees: 30, confidence: 0.1), target: 0, speaking: true)
+        #expect(!gate.isOpen)
     }
 
     /// «За мной» и «на звук»: цель — направление луча, шлюз идёт за ним.

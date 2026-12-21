@@ -142,4 +142,30 @@ final class EffectsFixture {
         container.kinect.mode = .infrared
         #expect(container.effects.configuration.requirements == [.depth])
     }
+
+    /// «Скоро вернусь» на Kinect: при включённой автоматике глубина запрошена и без эффектов (порог 2,5 м),
+    /// при выключенной и на вебке — нет.
+    @Test func presenceAutomationRequestsDepthOnKinect() {
+        let kinect = FakeKinect()
+        let container = AppContainer(settings: SettingsStore(defaults: makeTestDefaults()),
+                                     permissions: PermissionsService(readCameraStatus: { .authorized }),
+                                     sink: FakeFrameSink(), kinectDevice: kinect,
+                                     makeCamera: { _ in FakeVideoSource() }, listCameras: { [] }, audio: makeTestAudio(),
+                                     analyzer: nil, placeholdersDirectory: FileManager.default.temporaryDirectory)
+        container.start()
+        defer { container.shutdown() }
+        #expect(container.effects.configuration.requirements.isEmpty)
+        #expect(!kinect.depthEnabled)
+
+        container.placeholders.settings.autoAway = true
+        #expect(kinect.depthEnabled)
+
+        container.sources.selection = .camera(id: "cam")
+        #expect(!kinect.depthEnabled)
+        container.sources.selection = .kinect
+        #expect(kinect.depthEnabled)
+
+        container.placeholders.settings.autoAway = false
+        #expect(!kinect.depthEnabled)
+    }
 }

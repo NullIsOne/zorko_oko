@@ -45,6 +45,12 @@ public final class SettingsStore {
         get { load(EffectSettings.self, forKey: Keys.effects) ?? EffectSettings() }
         set { save(newValue, forKey: Keys.effects) }
     }
+
+    /// Заглушки: «камеры нет» и «Скоро вернусь».
+    public var placeholders: PlaceholderSettings {
+        get { load(PlaceholderSettings.self, forKey: Keys.placeholders) ?? PlaceholderSettings() }
+        set { save(newValue, forKey: Keys.placeholders) }
+    }
 }
 
 // MARK: - Private
@@ -56,6 +62,7 @@ private extension SettingsStore {
         static let outputFormat = "output.format"
         static let recordingIndicator = "kinect.recordingIndicator"
         static let effects = "effects.settings"
+        static let placeholders = "placeholders.settings"
     }
 
     func save(_ value: some Encodable, forKey key: String) {
