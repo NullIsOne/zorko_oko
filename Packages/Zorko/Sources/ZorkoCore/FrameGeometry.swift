@@ -26,4 +26,26 @@ public enum FrameGeometry {
             return CGRect(x: 0, y: y, width: sourceWidth, height: h)
         }
     }
+
+    /// Куда в выходе ляжет весь источник с сохранением пропорций (вписывание с полями, без обрезки).
+    /// Координаты в пикселях выхода, целые, по центру. 1000×1000 → 1280×720: 720×720 при x = 280.
+    public static func aspectFitRect(sourceWidth: Int, sourceHeight: Int,
+                                     targetWidth: Int, targetHeight: Int) -> CGRect {
+        guard sourceWidth > 0, sourceHeight > 0, targetWidth > 0, targetHeight > 0 else {
+            return .zero
+        }
+        let lhs = sourceWidth * targetHeight
+        let rhs = targetWidth * sourceHeight
+        if lhs == rhs {
+            return CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight)
+        } else if lhs > rhs {
+            // Источник шире выхода: поля сверху и снизу.
+            let h = max((targetWidth * sourceHeight + sourceWidth / 2) / sourceWidth, 1)
+            return CGRect(x: 0, y: (targetHeight - h) / 2, width: targetWidth, height: h)
+        } else {
+            // Источник выше выхода: поля по бокам.
+            let w = max((targetHeight * sourceWidth + sourceHeight / 2) / sourceHeight, 1)
+            return CGRect(x: (targetWidth - w) / 2, y: 0, width: w, height: targetHeight)
+        }
+    }
 }

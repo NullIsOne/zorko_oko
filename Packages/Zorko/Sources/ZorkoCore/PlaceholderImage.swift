@@ -5,6 +5,9 @@ import Foundation
 
 /// Кадр-заглушка с заголовком и подсказкой: тёмный фон, текст по центру.
 public enum PlaceholderImage {
+    /// Фон карточки (и полей у вписанных картинок): тёмный нейтральный, байты BGRA.
+    public static let background: (blue: UInt8, green: UInt8, red: UInt8) = (38, 31, 28)
+
     public static func make(title: String, subtitle: String, format: OutputFormat) -> CVPixelBuffer? {
         guard let buffer = PixelBufferPool(width: format.width, height: format.height).make() else {
             return nil
@@ -19,7 +22,8 @@ public enum PlaceholderImage {
         )
         else { return nil }
 
-        context.setFillColor(CGColor(red: 0.11, green: 0.12, blue: 0.15, alpha: 1))
+        context.setFillColor(CGColor(red: CGFloat(background.red) / 255, green: CGFloat(background.green) / 255,
+                                      blue: CGFloat(background.blue) / 255, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let scale = CGFloat(height) / 720
         drawCentered(title, style: TextStyle(size: 44 * scale, alpha: 0.95),

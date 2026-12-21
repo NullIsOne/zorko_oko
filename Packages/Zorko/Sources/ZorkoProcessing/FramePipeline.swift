@@ -8,7 +8,9 @@ private let previewLog = Logger(subsystem: "io.github.nullisone.zorkooko", categ
 private let pipelineLog = Logger(subsystem: "io.github.nullisone.zorkooko", category: "pipeline")
 
 /// Кадр источника → распознавание (если нужно) → эффекты → выходной формат → виртуальная камера (FrameSink)
-/// и превью в панели. Пока источник не даёт кадров, шлёт свою заглушку с причиной (камера отключена и т. п.).
+/// и превью в панели. Пока источник не даёт кадров, шлёт заглушку: в звонок — выбранную пользователем
+/// (`PlaceholderMedia`: стандартная карточка, картинка или видео по кругу), без технических подробностей;
+/// причина (камера отключена и т. п.) — только в панели.
 ///
 /// Обработка идёт на своей очереди, а не на потоке источника: поток USB Kinect не должен ждать эффектов.
 /// Если обработка не успевает, берётся самый свежий кадр, промежуточные пропускаются.
@@ -75,14 +77,18 @@ public final class FramePipeline: @unchecked Sendable {
     /// Часы для частоты кадров, превью и заглушки; в тестах подставляются, чтобы не зависеть от скорости машины.
     private let clock: @Sendable () -> TimeInterval
     private var timer: DispatchSourceTimer?
+    /// Кадры видео-заглушки с частотой выхода (только пока она видна). Только на `timerQueue`.
+    private var placeholderTimer: DispatchSourceTimer?
 
     // Под `lock`.
     private var format: OutputFormat
     private var placeholder: Placeholder?
-    private var cachedPlaceholder: CachedPlaceholder?
+    private var pendingMedia: PlaceholderMedia?
     private var lastFrameAt: TimeInterval = 0
     private var lastPreviewAt: TimeInterval = 0
     private var lockedWantsPreview = true
+    /// Таймеры запущены (`start()`); в тестах — нет, кадры по вызову.
+    private var timersStarted = false
     private var frameTimes: [TimeInterval] = []
     private var inputWidth = 0
     private var inputHeight = 0
@@ -96,10 +102,14 @@ public final class FramePipeline: @unchecked Sendable {
 
     // Только на `timerQueue`.
     private var lastSinkCheckAt: TimeInterval = 0
+    /// Кадры видео-заглушки для замеров (лог раз в 5 с): сколько ушло и сколько заняла подготовка кадра.
+    private var placeholderTimings = PlaceholderTimings()
     private var sinkConnected = false
     private var outputInUse: Bool?
     private var outputInUseReported = false
     private var lastTimingsLogAt: TimeInterval = 0
+    private var media = PlaceholderMedia()
+    private var showingPlaceholder = false
     // Только на `processingQueue`.
     private var framesSinceBrightness = 0
 
@@ -147,17 +157,33 @@ public final class FramePipeline: @unchecked Sendable {
         }
         timer.resume()
         self.timer = timer
+        lock.withLock { timersStarted = true }
     }
 
     public func shutdown() {
         timer?.cancel()
         timer = nil
+        timerQueue.sync {
+            placeholderTimer?.cancel()
+            placeholderTimer = nil
+        }
         sink.disconnect()
     }
 
-    /// nil — источник работает, заглушка не нужна.
+    /// Причина, по которой нет кадров (для журнала); nil — источник работает, заглушка не нужна.
+    /// В звонок уходит не этот текст, а `PlaceholderMedia`.
     public func setPlaceholder(_ placeholder: Placeholder?) {
         lock.withLock { self.placeholder = placeholder }
+    }
+
+    /// Что показывать собеседникам вместо живого кадра; применяется со следующего прохода таймера.
+    public func setPlaceholderMedia(_ media: PlaceholderMedia) {
+        lock.withLock { pendingMedia = media }
+    }
+
+    /// Заглушка сейчас уходит в камеру.
+    public var isShowingPlaceholder: Bool {
+        timerQueue.sync { showingPlaceholder }
     }
 
     /// Вызывается на потоке источника, возвращается сразу.
@@ -197,35 +223,41 @@ public final class FramePipeline: @unchecked Sendable {
     func tick(now: TimeInterval? = nil) {
         let now = now ?? clock()
         checkSinkConnection(now: now)
-        let (stats, placeholderFrame) = lock.withLock { () -> (Stats, CVPixelBuffer?) in
+        let (stats, active, newMedia) = lock.withLock { () -> (Stats, Bool, PlaceholderMedia?) in
             frameTimes.removeAll { now - $0 > 1 }
             outputTimes.removeAll { now - $0 > 1 }
             dropTimes.removeAll { now - $0 > 1 }
-            guard let placeholder, now - lastFrameAt > 0.5 else {
+            let newMedia = pendingMedia
+            pendingMedia = nil
+            guard placeholder != nil, now - lastFrameAt > 0.5 else {
                 let stats = Stats(fps: Double(frameTimes.count), inputWidth: inputWidth, inputHeight: inputHeight,
                                   outputFps: Double(outputTimes.count), droppedFps: Double(dropTimes.count))
-                return (stats, nil)
+                return (stats, false, newMedia)
             }
-            return (Stats(fps: 0, inputWidth: 0, inputHeight: 0), placeholderBufferLocked(placeholder))
+            return (Stats(fps: 0, inputWidth: 0, inputHeight: 0), true, newMedia)
         }
         onStats?(stats)
         logTimingsIfDue(now: now, stats: stats)
-        if let placeholderFrame {
-            sink.send(placeholderFrame, time: SampleBuffers.hostTimeNow)
-            emitPreviewIfDue(placeholderFrame, now: now, interval: 0.5)
+        if let newMedia {
+            media.stop()
+            media = newMedia
+            restartPlaceholderTimer()
         }
+        updatePlaceholder(active: active, now: now)
+    }
+
+    /// Кадр видео-заглушки (таймер 30 к/с, пока она видна). Открыт для тестов, чтобы не ждать таймер.
+    func placeholderTick(now: TimeInterval? = nil) {
+        guard showingPlaceholder else {
+            return
+        }
+        sendPlaceholderFrame(now: now ?? clock())
     }
 }
 
 // MARK: - Private
 
 private extension FramePipeline {
-    struct CachedPlaceholder {
-        let placeholder: Placeholder
-        let format: OutputFormat
-        let buffer: CVPixelBuffer
-    }
-
     /// Суммарное время шагов обработки для замеров (лог раз в 5 с).
     struct Timings {
         var frames = 0
@@ -235,6 +267,13 @@ private extension FramePipeline {
         var composite: TimeInterval = 0
         var send: TimeInterval = 0
         var preview: TimeInterval = 0
+    }
+
+    struct PlaceholderTimings {
+        var since: TimeInterval = 0
+        var frames = 0
+        var total: TimeInterval = 0
+        var worst: TimeInterval = 0
     }
 
     /// Обработка свежих кадров, пока они есть. Только на `processingQueue`.
@@ -355,17 +394,77 @@ private extension FramePipeline {
     }
 
     /// Вызывать под `lock`.
-    func placeholderBufferLocked(_ placeholder: Placeholder) -> CVPixelBuffer? {
-        if let cached = cachedPlaceholder, cached.placeholder == placeholder, cached.format == format {
-            return cached.buffer
+    /// Только на `timerQueue` (или в тесте вместо таймера): заглушка появилась, идёт или пропала. Картинка
+    /// и карточка шлются с проходом таймера (5 раз в секунду), видео — своим таймером с частотой выхода.
+    func updatePlaceholder(active: Bool, now: TimeInterval) {
+        guard active else {
+            if showingPlaceholder {
+                showingPlaceholder = false
+                placeholderTimer?.cancel()
+                placeholderTimer = nil
+                media.stop()
+                pipelineLog.notice("placeholder hidden")
+            }
+            return
         }
-        guard let buffer = PlaceholderImage.make(title: placeholder.title, subtitle: placeholder.subtitle,
-                                                 format: format)
-        else {
-            return nil
+        if !showingPlaceholder {
+            showingPlaceholder = true
+            pipelineLog.notice("placeholder shown")
+            restartPlaceholderTimer()
         }
-        cachedPlaceholder = CachedPlaceholder(placeholder: placeholder, format: format, buffer: buffer)
-        return buffer
+        if !media.isAnimated {
+            sendPlaceholderFrame(now: now)
+        }
+    }
+
+    /// Таймер кадров видео-заглушки: только пока она видна и только после `start()` (в тестах кадры — по вызову).
+    func restartPlaceholderTimer() {
+        placeholderTimer?.cancel()
+        placeholderTimer = nil
+        guard showingPlaceholder, media.isAnimated, lock.withLock({ timersStarted }) else {
+            return
+        }
+        let placeholderTimer = DispatchSource.makeTimerSource(queue: timerQueue)
+        placeholderTimer.schedule(deadline: .now(), repeating: 1 / PlaceholderMedia.frameRate)
+        placeholderTimer.setEventHandler { [weak self] in
+            self?.placeholderTick()
+        }
+        placeholderTimer.resume()
+        self.placeholderTimer = placeholderTimer
+    }
+
+    func sendPlaceholderFrame(now: TimeInterval) {
+        let format = lock.withLock { self.format }
+        let started = ProcessInfo.processInfo.systemUptime
+        guard let frame = media.frame(format: format, now: now) else {
+            return
+        }
+        sink.send(frame, time: SampleBuffers.hostTimeNow)
+        if media.isAnimated {
+            logPlaceholderTimings(frameTime: ProcessInfo.processInfo.systemUptime - started)
+        }
+        emitPreviewIfDue(frame, now: now, interval: 0.5)
+    }
+
+    /// Видео-заглушка: частота на выходе и время подготовки кадра (среднее и худшее) раз в 5 с по реальным часам.
+    func logPlaceholderTimings(frameTime: TimeInterval) {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        if placeholderTimings.since == 0 {
+            placeholderTimings.since = uptime
+        }
+        placeholderTimings.frames += 1
+        placeholderTimings.total += frameTime
+        placeholderTimings.worst = max(placeholderTimings.worst, frameTime)
+        let elapsed = uptime - placeholderTimings.since
+        guard elapsed >= 5 else {
+            return
+        }
+        let message = String(format: "placeholder out %.1f fps, frame %.1f ms, worst %.1f ms",
+                             Double(placeholderTimings.frames) / elapsed,
+                             placeholderTimings.total / Double(placeholderTimings.frames) * 1000,
+                             placeholderTimings.worst * 1000)
+        pipelineLog.notice("\(message, privacy: .public)")
+        placeholderTimings = PlaceholderTimings(since: uptime)
     }
 
     func emitPreviewIfDue(_ buffer: CVPixelBuffer, now: TimeInterval, interval: TimeInterval) {

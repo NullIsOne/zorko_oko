@@ -11,6 +11,7 @@ public final class FakeFrameSink: FrameSink, @unchecked Sendable {
 
     private let lock = NSLock()
     private var sent: [CGSize] = []
+    private var lastSent: CVPixelBuffer?
     private var connected = false
 
     public init(formats: [OutputFormat] = [.hd1080]) {
@@ -18,6 +19,8 @@ public final class FakeFrameSink: FrameSink, @unchecked Sendable {
     }
 
     public var sentSizes: [CGSize] { lock.withLock { sent } }
+    /// Последний кадр, ушедший в камеру.
+    public var lastBuffer: CVPixelBuffer? { lock.withLock { lastSent } }
     public var isConnected: Bool { lock.withLock { connected } }
     public var isOutputInUse: Bool? { nil }
 
@@ -31,7 +34,10 @@ public final class FakeFrameSink: FrameSink, @unchecked Sendable {
 
     public func send(_ pixelBuffer: CVPixelBuffer, time _: CMTime) {
         let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
-        lock.withLock { sent.append(size) }
+        lock.withLock {
+            sent.append(size)
+            lastSent = pixelBuffer
+        }
     }
 
     public func disconnect() {
