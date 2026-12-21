@@ -9,6 +9,11 @@ import ZorkoCore
 /// сэмплах — он не зависит от частоты, поэтому глушатся и низкие. Маска `exp(−σ²/2s²)` (s — `spread`,
 /// меньше — уже) с полом `floor`, сглажена по частоте и по времени (быстро вверх, медленнее вниз) против
 /// «музыкального шума». Добавляет задержку в кадр (16 мс). Не потокобезопасен.
+///
+/// Хвост слова: затухание и мягкие конечные согласные в комнате приходят в основном отражёнными, их фазы
+/// расходятся, и маска срезала конец слова на 5–8 dB (разбор записей владельца 21.12). Поэтому после кадра
+/// речи из луча (`speechPresence`, громче шума) маска `tailHold` опускается медленнее (`tailRelease`). Пол
+/// маски не поднимается: иначе в паузы шло больше шума, и RNNoise после постфильтра сильнее резал начала слов.
 public final class SpatialPostFilter {
     public static let frameSize = 256
     public static let hop = 128
@@ -22,6 +27,14 @@ public final class SpatialPostFilter {
     public var spread: Float = 1
     /// Наименьшее усиление полосы (−20 dB).
     public var floor: Float = 0.1
+    /// Сколько держать хвост после кадра речи из луча, с.
+    public static let tailHold: TimeInterval = 0.25
+    /// Кадр — речь из луча: средняя маска по 250 Гц–4 кГц не меньше этого и кадр громче шума на `presenceMarginDB`.
+    public static let speechPresence: Float = 0.6
+    public static let presenceMarginDB: Float = 10
+    /// Спад маски за кадр (шаг 8 мс): обычно ~3 кадра, в хвосте — медленнее.
+    static let release: Float = 0.7
+    static let tailRelease: Float = 0.93
     /// Задержка выхода луча относительно входа микрофонов, сэмплов (выравнивание маски и луча).
     public var beamDelay = 0
 
@@ -48,6 +61,10 @@ public final class SpatialPostFilter {
     private var rotationFor: Double = .nan
     private var rotationCos: [[Float]] = []
     private var rotationSin: [[Float]] = []
+    /// Сколько кадров ещё держать хвост.
+    private var holdHops = 0
+    /// Оценка шума по энергии кадра луча (медленно вверх, сразу вниз), dB.
+    private var noiseFloorDB: Float = 0
     /// 1/ω² по полосам (у постоянной — 0).
     private let inverseOmegaSquared: [Float] = (0 ..< SpatialPostFilter.frameSize / 2).map { bin in
         let omega = 2 * Float.pi * Float(bin) / Float(SpatialPostFilter.frameSize)
@@ -120,6 +137,8 @@ public final class SpatialPostFilter {
         overlap = [Float](repeating: 0, count: Self.frameSize)
         output = [Float](repeating: 0, count: Self.frameSize - Self.hop)
         gains = [Float](repeating: 1, count: Self.frameSize / 2)
+        holdHops = 0
+        noiseFloorDB = 0
     }
 }
 
@@ -141,10 +160,12 @@ private extension SpatialPostFilter {
         analyze(beamHistory[(beamEnd - Self.frameSize) ..< beamEnd], real: &beamReal, imag: &beamImag)
         updateRotation()
         let raw = mask()
-        // Сглаживание по частоте (3 полосы) и по времени: вверх сразу, вниз за ~3 кадра.
+        let holding = updateHold(raw)
+        let release = holding ? Self.tailRelease : Self.release
+        // Сглаживание по частоте (3 полосы) и по времени: вверх сразу, вниз за ~3 кадра (в хвосте слова — медленнее).
         for bin in 1 ..< half {
             let smoothed = (raw[max(bin - 1, 1)] + raw[bin] + raw[min(bin + 1, half - 1)]) / 3
-            gains[bin] = max(smoothed, gains[bin] * 0.7, floor)
+            gains[bin] = max(smoothed, gains[bin] * release, floor)
         }
         // Постоянная и Найквист (в упакованном виде — элемент 0) — по соседним полосам.
         gains[0] = gains[1]
@@ -205,6 +226,34 @@ private extension SpatialPostFilter {
         var low = floor
         vDSP_vthr(result, 1, &low, &result, 1, length)
         return result
+    }
+
+    /// Речь из луча в этом кадре — продлить удержание хвоста; true — хвост держится.
+    func updateHold(_ raw: [Float]) -> Bool {
+        let bins = Self.presenceBins(sampleRate: sampleRate)
+        let presence = raw[bins].reduce(0, +) / Float(bins.count)
+        var energy: Float = 0
+        vDSP_svesq(beamReal, 1, &energy, vDSP_Length(Self.frameSize / 2))
+        var imagEnergy: Float = 0
+        vDSP_svesq(beamImag, 1, &imagEnergy, vDSP_Length(Self.frameSize / 2))
+        let energyDB = 10 * log10f(max(energy + imagEnergy, 1e-20))
+        // Шум: вниз сразу, вверх на 1 dB в секунду (речь его не поднимает).
+        let rise = Float(Double(Self.hop) / sampleRate)
+        noiseFloorDB = noiseFloorDB == 0 ? energyDB : min(energyDB, noiseFloorDB + rise)
+        if presence >= Self.speechPresence, energyDB > noiseFloorDB + Self.presenceMarginDB {
+            holdHops = Int((Self.tailHold * sampleRate / Double(Self.hop)).rounded())
+        } else if holdHops > 0 {
+            holdHops -= 1
+        }
+        return holdHops > 0
+    }
+
+    /// Полосы речи 250 Гц–4 кГц.
+    static func presenceBins(sampleRate: Double) -> Range<Int> {
+        let width = sampleRate / Double(frameSize)
+        let low = max(Int((250 / width).rounded()), 1)
+        let high = min(Int((4000 / width).rounded()), frameSize / 2)
+        return low ..< max(high, low + 1)
     }
 
     func updateRotation() {

@@ -12,10 +12,16 @@ import ZorkoCore
 /// Решения принимаются по входу, а применяются к выходу, который отстаёт на всю обработку (луч, постфильтр,
 /// шумоподавление): этого хватает, чтобы шлюз успел открыться к началу слова. Дополнительно можно задержать
 /// выход на `lookahead`. Не потокобезопасен.
+///
+/// Хвост слова из луча: при затухании направление размывается (отражения), и шлюз прикрывался на конце слова.
+/// Поэтому `tailHold` после последней уверенной оценки в луче размытые оценки шлюз не закрывают — только
+/// уверенная оценка не из луча (сосед заговорил сразу после).
 public final class DirectionalGate {
     public static let confidence = 0.25
     public static let attack: TimeInterval = 0.01
     public static let release: TimeInterval = 0.25
+    /// Сколько после уверенной оценки в луче не закрываться на размытых оценках, с.
+    public static let tailHold: TimeInterval = 0.3
 
     /// Насколько прикрывать звук не из луча, dB.
     public var depthDB: Float = -12
@@ -29,6 +35,8 @@ public final class DirectionalGate {
 
     private let sampleRate: Double
     private var delayLine: [Float]
+    /// Сколько прошло после последней уверенной оценки в луче, с.
+    private var sinceInBeam: TimeInterval = .infinity
 
     public init(lookahead: TimeInterval = 0, sampleRate: Double = AudioSinkFormat.sampleRate) {
         self.lookahead = lookahead
@@ -41,9 +49,11 @@ public final class DirectionalGate {
         guard let estimate else {
             return
         }
-        if estimate.confidence >= Self.confidence, abs(estimate.degrees - target) <= tolerance {
+        let confident = estimate.confidence >= Self.confidence
+        if confident, abs(estimate.degrees - target) <= tolerance {
             isOpen = true
-        } else if speaking {
+            sinceInBeam = 0
+        } else if speaking, confident || sinceInBeam >= Self.tailHold {
             isOpen = false
         }
     }
@@ -53,6 +63,7 @@ public final class DirectionalGate {
         guard !samples.isEmpty else {
             return samples
         }
+        sinceInBeam += Double(samples.count) / sampleRate
         var delayed = samples
         if !delayLine.isEmpty {
             delayLine += samples
@@ -74,6 +85,7 @@ public final class DirectionalGate {
     public func reset() {
         isOpen = true
         gain = 1
+        sinceInBeam = .infinity
         delayLine = [Float](repeating: 0, count: delayLine.count)
     }
 }
