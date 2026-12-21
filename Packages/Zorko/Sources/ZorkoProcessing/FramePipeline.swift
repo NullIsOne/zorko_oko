@@ -72,6 +72,8 @@ public final class FramePipeline: @unchecked Sendable {
     private let effects: EffectProcessor
     private let timerQueue = DispatchQueue(label: "zorko.pipeline.timer")
     private let processingQueue = DispatchQueue(label: "zorko.pipeline.processing", qos: .userInteractive)
+    /// Часы для частоты кадров, превью и заглушки; в тестах подставляются, чтобы не зависеть от скорости машины.
+    private let clock: @Sendable () -> TimeInterval
     private var timer: DispatchSourceTimer?
 
     // Под `lock`.
@@ -105,16 +107,23 @@ public final class FramePipeline: @unchecked Sendable {
     /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
     /// в месте вызова, и вызов `EffectProcessor()` в нём ломал инкрементальную сборку тестов при смене
     /// сигнатуры `EffectProcessor.init` (устаревший объектный файл ссылался на старый init).
-    public init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil) {
+    public convenience init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil) {
+        self.init(sink: sink, analyzer: analyzer, effects: effects) { ProcessInfo.processInfo.systemUptime }
+    }
+
+    /// `clock` — время в секундах (как `systemUptime`); для тестов.
+    init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil,
+         clock: @escaping @Sendable () -> TimeInterval) {
         self.sink = sink
         self.analyzer = analyzer
         self.effects = effects ?? EffectProcessor()
         self.format = sink.formats[0]
+        self.clock = clock
     }
 
     /// Громкость звука (после чистки) для приватности в такт речи; с любого потока.
     public func setAudioLevel(_ level: AudioLevel) {
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = clock()
         lock.withLock { speechDrive.update(level, now: now) }
     }
 
@@ -153,7 +162,7 @@ public final class FramePipeline: @unchecked Sendable {
 
     /// Вызывается на потоке источника, возвращается сразу.
     public func push(_ frame: VideoFrame) {
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = clock()
         let schedule = lock.withLock { () -> Bool in
             lastFrameAt = now
             frameTimes.append(now)
@@ -185,7 +194,8 @@ public final class FramePipeline: @unchecked Sendable {
 
     /// Проход таймера (5 раз в секунду): частота кадров, заглушка, подключение к камере.
     /// Открыт для тестов, чтобы не ждать таймер.
-    func tick(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func tick(now: TimeInterval? = nil) {
+        let now = now ?? clock()
         checkSinkConnection(now: now)
         let (stats, placeholderFrame) = lock.withLock { () -> (Stats, CVPixelBuffer?) in
             frameTimes.removeAll { now - $0 > 1 }
@@ -246,8 +256,8 @@ private extension FramePipeline {
     }
 
     func process(_ input: VideoFrame) {
-        let frameStarted = ProcessInfo.processInfo.systemUptime
         var (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        let frameStarted = clock()
         configuration.speech = lock.withLock { speechDrive.current(now: frameStarted) }
         let requirements = configuration.requirements
         reportBrightnessIfDue(input, configuration: configuration)
@@ -262,10 +272,11 @@ private extension FramePipeline {
         let scaled = ProcessInfo.processInfo.systemUptime
         sink.send(output, time: frame.time)
         let sent = ProcessInfo.processInfo.systemUptime
-        emitPreviewIfDue(output, now: sent, interval: 0.1)
+        let sentAt = clock()
+        emitPreviewIfDue(output, now: sentAt, interval: 0.1)
         let now = ProcessInfo.processInfo.systemUptime
         lock.withLock {
-            outputTimes.append(now)
+            outputTimes.append(sentAt)
             timings.frames += 1
             timings.analyze += analyzed - started
             timings.mask += stageTimes.mask

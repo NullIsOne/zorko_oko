@@ -29,6 +29,8 @@ public final class PersonMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
     private let visionQueue = DispatchQueue(label: "zorko.vision", qos: .userInteractive)
     private let lock = NSLock()
     private let minimumInterval: TimeInterval
+    /// Часы для предела частоты; в тестах подставляются, чтобы не зависеть от скорости Vision.
+    private let clock: @Sendable () -> TimeInterval
 
     // Только на потоке обработки.
     private var lastRequirements: FrameRequirements = []
@@ -42,8 +44,14 @@ public final class PersonMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
     private var runs = 0
 
     /// `minimumInterval` — не чаще одного распознавания за это время (0 — без предела, для тестов).
-    public init(minimumInterval: TimeInterval = PersonMaskAnalyzer.defaultMinimumInterval) {
+    public convenience init(minimumInterval: TimeInterval = PersonMaskAnalyzer.defaultMinimumInterval) {
+        self.init(minimumInterval: minimumInterval) { ProcessInfo.processInfo.systemUptime }
+    }
+
+    /// `clock` — время в секундах (как `systemUptime`); для тестов.
+    init(minimumInterval: TimeInterval, clock: @escaping @Sendable () -> TimeInterval) {
         self.minimumInterval = minimumInterval
+        self.clock = clock
         balancedSegmentation = Self.segmentationRequest(.balanced)
         fastSegmentation = Self.segmentationRequest(.fast)
     }
@@ -114,7 +122,7 @@ private extension PersonMaskAnalyzer {
 
     func startIfIdle(_ pixelBuffer: CVPixelBuffer, largestOnly: Bool,
                      quality: VNGeneratePersonSegmentationRequest.QualityLevel, interval: TimeInterval) {
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = clock()
         let started: Int? = lock.withLock {
             // Первая маска после сброса считается сразу, дальше — не чаще `interval`.
             guard !busy, latestMask == nil || now - lastStartedAt >= interval else {

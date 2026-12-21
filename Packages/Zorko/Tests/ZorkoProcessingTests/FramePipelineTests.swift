@@ -22,16 +22,16 @@ import ZorkoTestSupport
 
     @Test func placeholderWhenSourceStopsSendingFrames() throws {
         let sink = FakeFrameSink()
-        let pipeline = FramePipeline(sink: sink)
+        let time = Box<TimeInterval>(100)
+        let pipeline = FramePipeline(sink: sink) { time.value }
         pipeline.setPlaceholder(.init(title: "Kinect не подключён", subtitle: "—"))
-        let now = ProcessInfo.processInfo.systemUptime
         pipeline.push(VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 640, height: 480)))
         pipeline.waitUntilIdle()
         // Кадр только что пришёл: заглушку не шлём.
-        pipeline.tick(now: now + 0.1)
+        pipeline.tick(now: 100.1)
         #expect(sink.sentSizes.count == 1)
-        // Полсекунды без кадров: идёт заглушка в формате выхода.
-        pipeline.tick(now: now + 1)
+        // Секунда без кадров: идёт заглушка в формате выхода.
+        pipeline.tick(now: 101)
         #expect(sink.sentSizes.count == 2)
         #expect(sink.sentSizes.last == CGSize(width: 1920, height: 1080))
     }
@@ -44,8 +44,11 @@ import ZorkoTestSupport
         #expect(sink.sentSizes.isEmpty)
     }
 
+    /// Время подставное: частота и превью не зависят от скорости машины (на загруженном раннере CI
+    /// реальные 3 кадра могли разъехаться так, что fps и выход считались неверно).
     @Test func previewAndStats() throws {
-        let pipeline = FramePipeline(sink: FakeFrameSink())
+        let time = Box<TimeInterval>(100)
+        let pipeline = FramePipeline(sink: FakeFrameSink()) { time.value }
         let previews = Box<[CGSize]>([])
         let stats = Box<[FramePipeline.Stats]>([])
         pipeline.onPreview = { image in
@@ -55,14 +58,23 @@ import ZorkoTestSupport
             stats.update { $0.append(value) }
         }
         let frame = try SyntheticFrames.bars(width: 640, height: 480)
+        // Три кадра за 30 мс.
         for _ in 0 ..< 3 {
             pipeline.push(VideoFrame(pixelBuffer: frame))
             pipeline.waitUntilIdle()
+            time.update { $0 += 0.01 }
         }
         pipeline.tick()
         // Превью не чаще 10 раз в секунду: из трёх кадров подряд — одно.
         #expect(previews.value == [CGSize(width: FramePipeline.previewWidth, height: FramePipeline.previewHeight)])
         #expect(stats.value.last == FramePipeline.Stats(fps: 3, inputWidth: 640, inputHeight: 480, outputFps: 3))
+        // Через 0,1 с — следующее превью; через секунду без кадров частота — ноль.
+        time.update { $0 += 0.1 }
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        #expect(previews.value.count == 2)
+        pipeline.tick(now: time.value + 1.5)
+        #expect(stats.value.last == FramePipeline.Stats(fps: 0, inputWidth: 640, inputHeight: 480, outputFps: 0))
     }
 
     /// Превью никто не видит (панель и окно «Эффекты» закрыты) — не собираем; открыли — снова идёт.

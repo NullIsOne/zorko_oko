@@ -35,7 +35,7 @@ import ZvonkoTestSupport
         #expect(fixture.audio.echoReference.state == .running(signal: false))
         fixture.echoSource.emit(SyntheticAudio.sine(amplitude: 0.3, sampleRate: 48000, channels: 2))
         #expect(fixture.audio.controller.processor.pipeline.isEchoCancelling)
-        #expect(await eventuallyAudio(timeout: 3) { fixture.audio.echoReference.state == .running(signal: true) })
+        #expect(await eventuallyAudio { fixture.audio.echoReference.state == .running(signal: true) })
     }
 
     /// macOS без process tap — честно «эхоподавления нет».
