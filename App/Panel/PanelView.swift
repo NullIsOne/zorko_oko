@@ -13,9 +13,12 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PreviewView(image: model.preview)
+                .overlay { previewOverlay }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
                 .onAppear { model.previewVisibilityChanged(true) }
                 .onDisappear { model.previewVisibilityChanged(false) }
             statusSection
+            PresenceRow(presence: model.container.presence)
             Divider()
             sourcePicker
             sourceSettings
@@ -38,6 +41,13 @@ struct PanelView: View {
 // MARK: - Private
 
 private extension PanelView {
+    @ViewBuilder
+    var previewOverlay: some View {
+        #if DEBUG
+        PresenceDebugOverlay(presence: model.container.presence, inputSize: model.inputSize)
+        #endif
+    }
+
     var statusSection: some View {
         Group {
             StatusRow(title: "Источник", text: model.sourceStatusText, ok: model.sourceState == .running)

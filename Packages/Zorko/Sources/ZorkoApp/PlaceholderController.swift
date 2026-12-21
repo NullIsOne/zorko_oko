@@ -1,6 +1,8 @@
+import CoreGraphics
 import Foundation
 import Observation
 import os
+import ZorkoCore
 import ZorkoProcessing
 
 /// Куда отдать заглушку для звонка. В приложении — `FramePipeline`, в тестах — фейк.
@@ -74,6 +76,12 @@ public final class PlaceholderController {
 
     /// Почему вместо своего файла стандартная заглушка (по заглушкам); пусто — всё в порядке.
     public private(set) var failures: [Slot: String] = [:]
+    /// Первый кадр каждой заглушки для превью в окне (отдельно от той, что крутит конвейер).
+    public private(set) var thumbnails: [Slot: CGImage] = [:]
+
+    /// Превью в пропорциях выхода (16:9, как `hd720`), чтобы не растягивать кадр.
+    public static let thumbnailWidth = 192
+    public static let thumbnailHeight = 108
 
     /// Текст стандартных карточек.
     public static func card(for slot: Slot) -> FramePipeline.Placeholder {
@@ -107,6 +115,10 @@ public final class PlaceholderController {
         let media = PlaceholderMedia(source: source(for: slot), card: Self.card(for: slot))
         cachedMedia[slot] = media
         failures[slot] = media.failure
+        let preview = PlaceholderMedia(source: source(for: slot), card: Self.card(for: slot))
+        thumbnails[slot] = preview.frame(format: .hd720, now: 0)
+            .flatMap { PreviewImage.make(from: $0, width: Self.thumbnailWidth, height: Self.thumbnailHeight) }
+        preview.stop()
         return media
     }
 
@@ -165,6 +177,7 @@ private extension PlaceholderController {
     /// Заглушка «камеры нет» — в конвейер; ошибки чтения — в `failures`.
     func apply() {
         target.setPlaceholderMedia(media(for: .technical))
+        _ = media(for: .away)
         for slot in Slot.allCases {
             failures[slot] = cachedMedia[slot]?.failure
         }

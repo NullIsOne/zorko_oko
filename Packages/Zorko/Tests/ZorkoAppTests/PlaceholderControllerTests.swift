@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import ZorkoCore
@@ -39,6 +40,9 @@ final class FakePlaceholderTarget: PlaceholderTarget {
         #expect(target.media.last?.source == .standard)
         #expect(target.media.last?.card == PlaceholderMedia.neutralCard)
         #expect(controller.media(for: .away).card.title == "Скоро вернусь")
+        // Превью в окне — отдельный экземпляр, кадр уже готов для обеих заглушек.
+        #expect(controller.thumbnails[.technical]?.width == PlaceholderController.thumbnailWidth)
+        #expect(controller.thumbnails[.away] != nil)
     }
 
     /// Свой файл копируется (оригинал можно удалить), выбор сохраняется; новая копия заменяет прежнюю,
@@ -62,6 +66,28 @@ final class FakePlaceholderTarget: PlaceholderTarget {
         #expect(controller.settings.technical == .standard)
         #expect(!FileManager.default.fileExists(atPath: second))
         #expect(target.media.last?.source == .standard)
+    }
+
+    /// Превью своей квадратной картинки — как в звонке: вписана с полями по бокам, не растянута.
+    @Test func thumbnailFitsSquarePicture() throws {
+        let controller = controller()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("square.png")
+        try SyntheticVideo.writePNG(try SyntheticFrames.make(width: 400, height: 400) { _, _ in (255, 255, 255) }, to: url)
+        try controller.importFile(from: url, for: .away)
+        _ = controller.media(for: .away)
+        let image = try #require(controller.thumbnails[.away])
+        #expect(image.width == 192 && image.height == 108)
+        var row = [UInt8](repeating: 0, count: 192 * 4)
+        let context = try #require(CGContext(
+            data: &row, width: 192, height: 1, bitsPerComponent: 8, bytesPerRow: 192 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: -54, width: 192, height: 108))
+        let white = (0..<192).filter { row[$0 * 4] > 200 }
+        // Квадрат во всю высоту 108: ширина 108 ± сглаживание, по центру.
+        #expect(abs(white.count - 108) <= 3, "ширина белого \(white.count)")
+        #expect(row[0] < 60 && row[191 * 4] < 60, "по бокам поля")
     }
 
     /// Битый файл не принимается, прежний выбор остаётся.

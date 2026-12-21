@@ -68,6 +68,12 @@ final class AppModel {
         return String(format: "%d × %d · %.0f к/с", stats.inputWidth, stats.inputHeight, stats.fps)
     }
 
+    /// Размер кадра источника (для рамок поверх превью).
+    var inputSize: CGSize {
+        let stats = container.output.stats
+        return CGSize(width: stats.inputWidth, height: stats.inputHeight)
+    }
+
     // MARK: - Kinect
 
     var kinectMode: VideoMode {
