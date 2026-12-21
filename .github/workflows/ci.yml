@@ -7,6 +7,13 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Проверка стабильности: те же тесты подряд N раз на одной сборке (каждый прогон — новые процессы тестов).
+  workflow_dispatch:
+    inputs:
+      repeat:
+        description: Сколько раз подряд прогнать тесты
+        type: number
+        default: 1
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -39,24 +46,53 @@ jobs:
           brew install libfreenect
           pkg-config --modversion libfreenect
 
-      - name: Тесты
+      - name: Сборка тестов
         env:
           # Линт — отдельной задачей, build phase «SwiftLint» здесь не нужен.
           SKIP_SWIFTLINT: "1"
-          # Признак CI для тестов, зависящих от скорости машины (xcodebuild передаёт TEST_RUNNER_* в тесты).
-          TEST_RUNNER_CI: "true"
         run: |
           set -o pipefail
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -project ZorkoOko.xcodeproj \
             -scheme ZorkoOko \
             -destination 'platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            | tee "$RUNNER_TEMP/xcodebuild.log" \
-            | grep -E "^(Test Suite|Test Case|.*(passed|failed) (after|on)|.*skipped|.*recorded an issue|.*Expectation failed|.*Caught error|[[:space:]]*↳|Failing tests:|[[:space:]]+[A-Za-z_]+\.[A-Za-z_]+\(|\*\* |error:|.*: error)" || true
-          grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+            > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { grep -E "error:|\*\* " "$RUNNER_TEMP/build.log"; exit 1; }
+
+      - name: Тесты
+        env:
+          # Признак CI для тестов, зависящих от скорости машины (xcodebuild передаёт TEST_RUNNER_* в тесты).
+          TEST_RUNNER_CI: "true"
+          REPEAT: ${{ inputs.repeat || 1 }}
+        run: |
+          failed=0
+          for run in $(seq 1 "$REPEAT"); do
+            echo "::group::Прогон $run из $REPEAT"
+            bundle="$RUNNER_TEMP/Tests-$run.xcresult"
+            status=0
+            xcodebuild test-without-building \
+              -project ZorkoOko.xcodeproj \
+              -scheme ZorkoOko \
+              -destination 'platform=macOS' \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -resultBundlePath "$bundle" \
+              > "$RUNNER_TEMP/xcodebuild-$run.log" 2>&1 || status=$?
+            grep -E "^(.*(passed|failed) (after|on)|.*skipped|Failing tests:|[[:space:]]+[A-Za-z_]+\.[A-Za-z_]+\(|\*\* )" \
+              "$RUNNER_TEMP/xcodebuild-$run.log" | grep -v " passed " || true
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              failed=$((failed + 1))
+              echo "Прогон $run из $REPEAT: падение"
+              # Причины: файл и строка, для крэша процесса — стек упавшего потока.
+              python3 scripts/xcresult-summary.py "$bundle" || true
+            else
+              echo "Прогон $run из $REPEAT: зелёный"
+            fi
+          done
+          echo "Падений: $failed из $REPEAT"
+          [ "$failed" -eq 0 ]
 
       - name: Результаты тестов
         if: failure()
@@ -64,8 +100,9 @@ jobs:
         with:
           name: test-results
           path: |
-            ${{ runner.temp }}/Tests.xcresult
-            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/Tests-*.xcresult
+            ${{ runner.temp }}/xcodebuild-*.log
+            ${{ runner.temp }}/build.log
           retention-days: 7
 
   lint:
