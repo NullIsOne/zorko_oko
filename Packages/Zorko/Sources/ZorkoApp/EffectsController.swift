@@ -36,6 +36,15 @@ public final class EffectsController {
     }
 
     public private(set) var configuration = EffectsConfiguration()
+    /// Включена автоматика «Скоро вернусь»: на Kinect нужна глубина для порога расстояния детектора
+    /// присутствия, даже если эффектам она не нужна (решение владельца, около +3 % ядра).
+    public var presenceNeedsDepth = false {
+        didSet {
+            if presenceNeedsDepth != oldValue {
+                apply()
+            }
+        }
+    }
     /// Темно, а ночной режим выключен: показываем «Темно — включить ночной режим?».
     public private(set) var darkHint = false
 
@@ -185,7 +194,7 @@ private extension EffectsController {
         configuration.settings = settings
         target.effectsConfiguration = configuration
         let requirements = configuration.requirements
-        kinect.depthEnabled = requirements.contains(.depth)
+        kinect.depthEnabled = requirements.contains(.depth) || (presenceNeedsDepth && configuration.sourceHasDepth)
         if let brightness = settings.irBrightness {
             kinect.irBrightness = brightness
         }

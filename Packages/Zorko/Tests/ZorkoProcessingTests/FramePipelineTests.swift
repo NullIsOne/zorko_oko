@@ -146,19 +146,3 @@ import ZorkoTestSupport
         #expect(sink.sentSizes.count <= 20)
     }
 }
-
-/// Потокобезопасная ячейка для значений из колбэков конвейера.
-final class Box<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: Value
-
-    init(_ value: Value) {
-        stored = value
-    }
-
-    var value: Value { lock.withLock { stored } }
-
-    func update(_ change: (inout Value) -> Void) {
-        lock.withLock { change(&stored) }
-    }
-}

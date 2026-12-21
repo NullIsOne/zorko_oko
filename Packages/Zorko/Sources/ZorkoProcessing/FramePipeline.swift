@@ -112,6 +112,10 @@ public final class FramePipeline: @unchecked Sendable {
     private var showingPlaceholder = false
     // Только на `processingQueue`.
     private var framesSinceBrightness = 0
+    private var awayMedia: PlaceholderMedia?
+    // Под `lock`: «Скоро вернусь» — заглушка, к которой идём, и начало перехода.
+    private var awayTarget: PlaceholderMedia?
+    private var awayChangedAt: TimeInterval = -.infinity
 
     /// `analyzer` — распознавание (Vision) для эффектов, которым нужна маска людей.
     /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
@@ -179,6 +183,24 @@ public final class FramePipeline: @unchecked Sendable {
     /// Что показывать собеседникам вместо живого кадра; применяется со следующего прохода таймера.
     public func setPlaceholderMedia(_ media: PlaceholderMedia) {
         lock.withLock { pendingMedia = media }
+    }
+
+    /// Длительность плавного перехода между живым кадром и «Скоро вернусь», с.
+    public static let awayTransition: TimeInterval = 0.3
+
+    /// «Скоро вернусь»: вместо живого кадра — эта заглушка (с переходом `awayTransition`); nil — живой кадр.
+    /// Когда кадров нет вовсе, идёт заглушка «камеры нет» (она важнее).
+    public func setAway(_ media: PlaceholderMedia?) {
+        let now = clock()
+        lock.withLock {
+            guard media !== awayTarget else {
+                return
+            }
+            // Переход начинается с текущей точки: смена посреди перехода не даёт скачка.
+            let progress = awayProgressLocked(now: now)
+            awayChangedAt = now - (media == nil ? 1 - progress : progress) * Self.awayTransition
+            awayTarget = media
+        }
     }
 
     /// Заглушка сейчас уходит в камеру.
@@ -304,9 +326,10 @@ private extension FramePipeline {
         // Анализатор вызываем и без требований: так он сбрасывает прежнюю маску.
         let frame = analyzer?.analyze(input, requirements: requirements) ?? input
         let analyzed = ProcessInfo.processInfo.systemUptime
-        guard let output = effects.render(frame, configuration: configuration, to: format) else {
+        guard let rendered = effects.render(frame, configuration: configuration, to: format) else {
             return
         }
+        let output = applyAway(to: rendered, format: format, now: clock())
         let stageTimes = effects.lastTimes
         let scaled = ProcessInfo.processInfo.systemUptime
         sink.send(output, time: frame.time)
@@ -323,6 +346,36 @@ private extension FramePipeline {
             timings.send += sent - scaled
             timings.preview += now - sent
         }
+    }
+
+    /// Под `lock`: доля «Скоро вернусь» в кадре сейчас (0 — живой кадр, 1 — заглушка).
+    func awayProgressLocked(now: TimeInterval) -> Double {
+        let elapsed = min(max((now - awayChangedAt) / Self.awayTransition, 0), 1)
+        return awayTarget == nil ? 1 - elapsed : elapsed
+    }
+
+    /// Только на `processingQueue`: живой кадр → «Скоро вернусь» с переходом. Пока заглушка не видна, её видео
+    /// не декодируется.
+    func applyAway(to live: CVPixelBuffer, format: OutputFormat, now: TimeInterval) -> CVPixelBuffer {
+        let (target, progress) = lock.withLock { (awayTarget, awayProgressLocked(now: now)) }
+        if let target, target !== awayMedia {
+            awayMedia?.stop()
+            awayMedia = target
+        }
+        guard progress > 0, let media = awayMedia else {
+            if let awayMedia, target == nil {
+                awayMedia.stop()
+                self.awayMedia = nil
+            }
+            return live
+        }
+        guard let away = media.frame(format: format, now: now) else {
+            return live
+        }
+        guard progress < 1 else {
+            return away
+        }
+        return FrameBlend.mix(live, away, amount: progress) ?? live
     }
 
     func reportBrightnessIfDue(_ frame: VideoFrame, configuration: EffectsConfiguration) {

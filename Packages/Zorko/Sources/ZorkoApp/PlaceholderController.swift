@@ -52,6 +52,9 @@ public final class PlaceholderController {
     @ObservationIgnored private let directory: URL
     @ObservationIgnored private var cachedMedia: [Slot: PlaceholderMedia] = [:]
 
+    /// Настройки изменились (для «Скоро вернусь»).
+    @ObservationIgnored public var onChange: (() -> Void)?
+
     public var settings: PlaceholderSettings {
         didSet {
             guard settings != oldValue else {
@@ -65,6 +68,7 @@ public final class PlaceholderController {
                 cachedMedia[.away] = nil
             }
             apply()
+            onChange?()
         }
     }
 

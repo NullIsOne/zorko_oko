@@ -252,3 +252,52 @@ import ZorkoTestSupport
         #expect(source == .video(path: video.path))
     }
 }
+
+/// «Скоро вернусь» в конвейере: плавный переход 0,3 с по подставным часам, заглушка «камеры нет» важнее.
+@Suite(.timeLimit(.minutes(1))) struct AwayPipelineTests {
+    /// Картинка-заглушка залита серым `level`.
+    func media(level: UInt8) throws -> PlaceholderMedia {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("away-\(UUID().uuidString).png")
+        try SyntheticVideo.writePNG(try SyntheticFrames.make(width: 320, height: 180) { _, _ in (level, level, level) }, to: url)
+        return PlaceholderMedia(source: .image(path: url.path))
+    }
+
+    /// Зелёный кадр по центру выхода после смешивания (живой — красно-синий, заглушка — серая 200).
+    func centerGreen(_ sink: FakeFrameSink) throws -> Int {
+        let buffer = try #require(sink.lastBuffer)
+        return Int(try SyntheticFrames.pixel(buffer, CVPixelBufferGetWidth(buffer) / 4, CVPixelBufferGetHeight(buffer) / 2)[1])
+    }
+
+    @Test func crossfadesLiveAndAway() throws {
+        let time = Box<TimeInterval>(100)
+        let sink = FakeFrameSink(formats: [.hd720])
+        let pipeline = FramePipeline(sink: sink) { time.value }
+        let live = VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 1280, height: 720))
+        func push(at moment: TimeInterval) throws -> Int {
+            time.value = moment
+            pipeline.push(live)
+            pipeline.waitUntilIdle()
+            return try centerGreen(sink)
+        }
+        #expect(try push(at: 100) == 0)
+        pipeline.setAway(try media(level: 200))
+        let middle = try push(at: 100.15)
+        #expect(middle > 70 && middle < 130, "середина перехода: \(middle)")
+        #expect(abs(try push(at: 100.31) - 200) <= 2)
+        pipeline.setAway(nil)
+        #expect(try push(at: 100.4) > 0)
+        #expect(try push(at: 100.62) == 0)
+    }
+
+    /// Камеры нет — идёт заглушка «камеры нет», даже если выбран «Скоро вернусь».
+    @Test func technicalPlaceholderWins() throws {
+        let time = Box<TimeInterval>(100)
+        let sink = FakeFrameSink(formats: [.hd720])
+        let pipeline = FramePipeline(sink: sink) { time.value }
+        pipeline.setPlaceholderMedia(try media(level: 60))
+        pipeline.setAway(try media(level: 200))
+        pipeline.setPlaceholder(.init(title: "Kinect не подключён", subtitle: ""))
+        pipeline.tick(now: 101)
+        #expect(abs(try centerGreen(sink) - 60) <= 2)
+    }
+}
