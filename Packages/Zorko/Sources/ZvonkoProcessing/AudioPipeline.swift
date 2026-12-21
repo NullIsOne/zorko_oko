@@ -86,6 +86,8 @@ public final class AudioPipeline: @unchecked Sendable {
     /// Свежая сырая оценка направления этого куска (для шлюза).
     private var lastEstimate: SoundDirection?
     private var lockedHeadDirection: (any HeadDirectionProvider)?
+    private var lockedBypass: Set<AudioStage> = []
+    private var lockedStageTap: (@Sendable (AudioStage, [Float], Double) -> Void)?
 
     /// Луч на звук поворачивается только по уверенной оценке во время речи.
     public static let directionConfidence = 0.25
@@ -166,6 +168,20 @@ public final class AudioPipeline: @unchecked Sendable {
         set { lock.withLock { lockedHeadDirection = newValue } }
     }
 
+    /// Обойти звенья (Debug, A/B на «Проверить звук»): звено не трогает звук. Шумоподавление при обходе
+    /// продолжает считать VAD для остальных звеньев, его выход не используется.
+    public var bypass: Set<AudioStage> {
+        get { lock.withLock { lockedBypass } }
+        set { lock.withLock { lockedBypass = newValue.filter(\.isBypassable) } }
+    }
+
+    /// Отвод после каждого звена: звено, звук после него, частота (разбор по звеньям). Зовётся под замком
+    /// конвейера на его потоке — только копировать.
+    var stageTap: (@Sendable (AudioStage, [Float], Double) -> Void)? {
+        get { lock.withLock { lockedStageTap } }
+        set { lock.withLock { lockedStageTap = newValue } }
+    }
+
     /// Громкость после обработки (последний кусок).
     public var outputLevel: AudioLevel { lock.withLock { lockedOutputLevel } }
 
@@ -194,9 +210,14 @@ public final class AudioPipeline: @unchecked Sendable {
             }
             let (mixed, beam) = combine(chunk, speaking: input.isSpeaking)
             var samples = resample(mixed, rate: chunk.sampleRate)
+            tap(.resample, samples)
             samples = clean(samples)
             if let directionGate {
-                samples = directionGate.process(samples)
+                let gated = directionGate.process(samples)
+                if !lockedBypass.contains(.directionalGate) {
+                    samples = gated
+                }
+                tap(.directionalGate, samples)
             }
             let output = outputMeter.process(AudioChunk(samples: samples, channelCount: 1,
                                                         sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
@@ -290,8 +311,9 @@ private extension AudioPipeline {
             beamformer.steer(to: beamformer.steering + (target - beamformer.steering) * k)
         }
         let beamed = beamformer.process(chunk)
+        lockedStageTap?(.beam, beamed, chunk.sampleRate)
         let width = min(max(lockedSettings.beamWidth, 0), 1)
-        guard width < Self.postFilterMaxWidth else {
+        guard width < Self.postFilterMaxWidth, !lockedBypass.contains(.postFilter) else {
             postFilter = nil
             updateGate(width: width, steering: beamformer.steering, speaking: speaking)
             return (beamed, beamformer.steering)
@@ -305,7 +327,9 @@ private extension AudioPipeline {
         post.spread = Float(1.5 + 2.5 * width)
         post.beamDelay = Int((beamformer.latency * chunk.sampleRate).rounded())
         updateGate(width: width, steering: beamformer.steering, speaking: speaking)
-        return (post.process(chunk, beam: beamed), beamformer.steering)
+        let filtered = post.process(chunk, beam: beamed)
+        lockedStageTap?(.postFilter, filtered, chunk.sampleRate)
+        return (filtered, beamformer.steering)
     }
 
     /// Под `lock`: строка следа обработки для записи разбора.
@@ -391,25 +415,25 @@ private extension AudioPipeline {
         let farField = lockedFarField
         var samples = input
         if settings.echoCancellation, hasFreshReference, let echo {
-            samples = echo.process(samples)
+            samples = stage(.echo, samples) { echo.process($0) }
         }
         if farField {
             // Постоянная составляющая, гул 50 Гц и низкий шум Kinect — до любого усиления; гармоники сети
             // (частота определяется сама по паузам) — режекцией.
-            samples = highPass.process(samples)
+            samples = stage(.highPass, samples) { highPass.process($0) }
             let isPause = settings.noiseSuppression && (suppressor?.voiceProbability ?? 1) < 0.2
-            samples = humNotch.process(samples, isPause: isPause)
+            samples = stage(.humNotch, samples) { humNotch.process($0, isPause: isPause) }
         }
         if farField, settings.noiseSuppression {
             let voiceActive = (suppressor?.voiceProbability ?? 1) >= 0.5
-            samples = normalizer.process(samples, voiceActive: voiceActive)
+            samples = stage(.normalizer, samples) { normalizer.process($0, voiceActive: voiceActive) }
         }
         var voiceProbability: Float?
         if settings.noiseSuppression {
             let suppressor = self.suppressor ?? NoiseSuppressor()
             self.suppressor = suppressor
             suppressor.strength = Float(settings.suppressionStrength)
-            samples = suppressor.process(samples)
+            samples = stage(.noiseSuppression, samples) { suppressor.process($0) }
             voiceProbability = suppressor.voiceProbability
         }
         if settings.autoGain {
@@ -417,13 +441,27 @@ private extension AudioPipeline {
             autoGain.targetDB = Float(settings.targetLevelDB)
             // С шумоподавлением усиление растёт только на речи по его VAD: в паузах остаток шумоподавления
             // (гудение, «музыкальный шум») не раздувается.
-            samples = autoGain.process(samples, voiceProbability: voiceProbability)
+            samples = stage(.autoGain, samples) { autoGain.process($0, voiceProbability: voiceProbability) }
         }
         if settings.noiseGate, !farField {
             gate.thresholdDB = Float(settings.gateThresholdDB)
-            samples = gate.process(samples)
+            samples = stage(.noiseGate, samples) { gate.process($0) }
         }
         return samples
+    }
+
+    /// Под `lock`: звено обработки с обходом и отводом. Обойдённое звено всё равно работает (его состояние —
+    /// VAD, оценки шума — нужно остальным), но звук идёт мимо.
+    func stage(_ stage: AudioStage, _ samples: [Float], _ body: ([Float]) -> [Float]) -> [Float] {
+        let processed = body(samples)
+        let result = lockedBypass.contains(stage) ? samples : processed
+        tap(stage, result)
+        return result
+    }
+
+    /// Под `lock`: отвод звука 48 кГц после звена.
+    func tap(_ stage: AudioStage, _ samples: [Float]) {
+        lockedStageTap?(stage, samples, AudioSinkFormat.sampleRate)
     }
 }
 
