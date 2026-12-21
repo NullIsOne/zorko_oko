@@ -31,7 +31,8 @@ jobs:
   test:
     name: Юнит-тесты
     runs-on: xcode-27
-    timeout-minutes: 45
+    # Обычный прогон 2–4 мин. Повтор через workflow_dispatch — дольше (арифметики в выражениях нет, поэтому 60).
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 60 || 15 }}
     steps:
       - uses: actions/checkout@v7
 
@@ -62,6 +63,8 @@ jobs:
             || { grep -E "error:|\*\* " "$RUNNER_TEMP/build.log"; exit 1; }
 
       - name: Тесты
+        # Зависший тест обрывает шаг раньше таймаута job, чтобы успели отчёт о незавершённых тестах и артефакты.
+        timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 55 || 11 }}
         env:
           # Признак CI для тестов, зависящих от скорости машины (xcodebuild передаёт TEST_RUNNER_* в тесты).
           TEST_RUNNER_CI: "true"
@@ -94,8 +97,12 @@ jobs:
           echo "Падений: $failed из $REPEAT"
           [ "$failed" -eq 0 ]
 
+      - name: Незавершённые тесты
+        if: failure() || cancelled()
+        run: python3 scripts/unfinished-tests.py "$RUNNER_TEMP"/xcodebuild-*.log
+
       - name: Результаты тестов
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: test-results
