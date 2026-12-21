@@ -100,6 +100,9 @@ final class FakeSoundCheckPlayer: SoundCheckPlaying, @unchecked Sendable {
         #expect(player.played.isEmpty)
         #expect(check.canSaveForAnalysis)
 
+        // Обход звеньев (Debug, A/B) доходит до конвейера и попадает в запись для разбора.
+        check.bypass = [.directionalGate, .postFilter]
+        #expect(pipeline.bypass == [.directionalGate, .postFilter])
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let folder = try check.saveForAnalysis(in: directory)
@@ -113,6 +116,7 @@ final class FakeSoundCheckPlayer: SoundCheckPlaying, @unchecked Sendable {
         let trace = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("trace.json")))
             as? [String: Any]
         #expect((trace?["rawChannels"] as? Int) == 4)
+        #expect((trace?["bypass"] as? [String]) == ["directionalGate", "postFilter"])
         let entries = try #require(trace?["trace"] as? [[String: Any]])
         #expect(entries.count == 100)
         let last = try #require(entries.last)

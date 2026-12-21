@@ -1,5 +1,6 @@
 import SwiftUI
 import ZvonkoKit
+import ZvonkoProcessing
 
 /// «Проверить звук»: запись того, что слышит звонок (после всей обработки и смены голоса), до 5 с с обратным
 /// отсчётом, потом сразу проигрывание в колонки или наушники Mac. Запись живёт только в памяти.
@@ -53,7 +54,38 @@ private extension SoundCheckSection {
                 .textSelection(.enabled)
                 .foregroundStyle(.secondary)
         }
+        DisclosureGroup("Обход звеньев (A/B краёв слов)") {
+            ForEach(AudioStage.allCases.filter(\.isBypassable), id: \.self) { stage in
+                Toggle("Без: \(Self.title(of: stage))", isOn: bypassBinding(stage))
+            }
+            Text("Звено работает, но звук идёт мимо него. Только в этой сборке, не сохраняется.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
+
+    func bypassBinding(_ stage: AudioStage) -> Binding<Bool> {
+        Binding {
+            soundCheck.bypass.contains(stage)
+        } set: { isOn in
+            if isOn {
+                soundCheck.bypass.insert(stage)
+            } else {
+                soundCheck.bypass.remove(stage)
+            }
+        }
+    }
+
+    static func title(of stage: AudioStage) -> String {
+        stageTitles[stage] ?? stage.rawValue
+    }
+
+    static let stageTitles: [AudioStage: String] = [
+        .beam: "луч", .postFilter: "постфильтр луча", .resample: "пересчёт частоты", .echo: "эхоподавление",
+        .highPass: "ФВЧ", .humNotch: "режекция гула", .normalizer: "нормализатор",
+        .noiseSuppression: "шумоподавление (RNNoise)", .autoGain: "автоусиление", .noiseGate: "шумовой порог",
+        .directionalGate: "направленный шлюз",
+    ]
 
     func save() {
         do {

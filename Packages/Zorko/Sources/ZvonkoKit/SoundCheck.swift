@@ -23,6 +23,13 @@ public final class SoundCheck {
     public static let playbackFailedMessage = "Не получилось проиграть запись"
 
     public private(set) var state = State.idle
+    /// Обойдённые звенья цепочки (Debug: A/B краёв слов на «Проверить звук»). Не сохраняются между запусками,
+    /// в запись для разбора попадают.
+    public var bypass: Set<AudioStage> = [] {
+        didSet {
+            pipeline.bypass = bypass
+        }
+    }
 
     @ObservationIgnored private let pipeline: AudioPipeline
     @ObservationIgnored private let player: any SoundCheckPlaying
@@ -121,7 +128,7 @@ public final class SoundCheck {
             .write(to: folder.appendingPathComponent("call.wav"))
         let report = AnalysisReport(settings: pipeline.settings, rawChannels: debug.rawChannels,
                                     rawSampleRate: debug.rawSampleRate, callSampleRate: AudioSinkFormat.sampleRate,
-                                    trace: debug.trace)
+                                    trace: debug.trace, bypass: pipeline.bypass.map(\.rawValue).sorted())
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(report).write(to: folder.appendingPathComponent("trace.json"))
@@ -142,6 +149,8 @@ struct AnalysisReport: Codable {
     var rawSampleRate: Double
     var callSampleRate: Double
     var trace: [SoundCheckRecorder.TraceEntry]
+    /// Обойдённые звенья (Debug).
+    var bypass: [String] = []
 }
 
 /// WAV с отсчётами Float32 (IEEE float), каналы чередуются.
