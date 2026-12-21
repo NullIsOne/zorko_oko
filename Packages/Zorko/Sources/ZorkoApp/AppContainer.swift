@@ -22,6 +22,8 @@ public final class AppContainer {
     public let kinect: KinectControls
     public let output: OutputController
     public let effects: EffectsController
+    /// Заглушки для звонка: «камеры нет» и «Скоро вернусь».
+    public let placeholders: PlaceholderController
     public let audio: AudioContainer
     /// Установка OBS и пошаговое включение OBS Virtual Camera (мост картинки).
     public let obs: ObsInstaller
@@ -37,6 +39,7 @@ public final class AppContainer {
                 audio: AudioContainer,
                 analyzer: FrameAnalyzer? = FaceLandmarksAnalyzer(next: HeadTracker(next: PersonMaskAnalyzer())),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
+                placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
         // Маска глубины считается на своей очереди: кадр её не ждёт.
         let pipeline = FramePipeline(sink: sink, analyzer: analyzer, effects: EffectProcessor(asyncMask: true))
@@ -54,6 +57,7 @@ public final class AppContainer {
                                      makeCamera: makeCamera, listCameras: listCameras)
         self.effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                          backgroundsDirectory: backgroundsDirectory)
+        self.placeholders = PlaceholderController(store: settings, target: pipeline, directory: placeholdersDirectory)
         // Цепочка: глаза и рот → положение головы → маска людей.
         if let tracker = (analyzer as? HeadTracker) ?? ((analyzer as? FaceLandmarksAnalyzer)?.next as? HeadTracker) {
             Self.connectHeadTracker(tracker, to: audio)
