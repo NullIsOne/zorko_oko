@@ -55,6 +55,8 @@ public final class GestureController {
     @ObservationIgnored private var recognizer: GestureRecognizer
     @ObservationIgnored private var lastTimingLogAt: TimeInterval = -.infinity
     @ObservationIgnored private var recorder: GestureRecorder?
+    /// Ладонь лежит, но не годится для предмета: с какого момента, почему и записано ли в журнал.
+    @ObservationIgnored private var palmBlock: (reason: GestureBlock, start: Double, logged: Bool)?
 
     /// `analyzer` — nil в тестах (наблюдения подаются через `observe`).
     public init(store: SettingsStore, analyzer: HandPoseAnalyzer?) {
@@ -106,6 +108,7 @@ public final class GestureController {
             \(duration, privacy: .public)
             """)
         }
+        logPalmBlock(step)
         logTimingIfDue(now: observation.time)
     }
 
@@ -159,6 +162,24 @@ private extension GestureController {
             recognizer = GestureRecognizer(configuration: settings.configuration)
         }
         onNeedsHandsChange?(needsHands)
+    }
+
+    /// Ладонь лежит, но не годится для предмета (тыльная сторона вверх, наклонена) дольше удержания — в журнал
+    /// один раз за такой эпизод.
+    func logPalmBlock(_ step: GestureStep) {
+        guard let reason = step.palmBlock else {
+            palmBlock = nil
+            return
+        }
+        if palmBlock?.reason != reason {
+            palmBlock = (reason, step.time, false)
+        }
+        guard var current = palmBlock, !current.logged, step.time - current.start >= settings.configuration.holdTime else {
+            return
+        }
+        current.logged = true
+        palmBlock = current
+        Self.log.notice("rejected 🫴: \(reason.label, privacy: .public)")
     }
 
     /// Раз в 5 с: сколько занимает распознавание рук (для замеров нагрузки).

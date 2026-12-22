@@ -4,7 +4,8 @@ import ZorkoProcessing
 /// Что делает жест. Список расширяемый: в 0.6 добавятся микрофон, видео и слайды. Хранится строкой;
 /// незнакомое значение (настройки из более новой версии) читается как своя анимация.
 public enum GestureAction: String, Codable, CaseIterable, Sendable {
-    /// Своя анимация жеста: 👍, конфетти у ✌️, сердца у сердечка, цифра у счёта, 👈 или 👉 у свайпа.
+    /// Своя анимация жеста: 👍, конфетти у ✌️, сердца у сердечка, цифра у счёта, 👈 или 👉 у свайпа;
+    /// у бургера и предмета на ладони — то, что держится в кадре, пока держат жест.
     case ownAnimation
     case thumbsUp
     case confetti
@@ -48,8 +49,8 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// Своя анимация жеста.
-    public static func ownReaction(for candidate: GestureCandidate) -> ReactionKind {
+    /// Своя анимация жеста; nil — жест держит в кадре 🍔 или предмет (`GestureActions.update`).
+    public static func ownReaction(for candidate: GestureCandidate) -> ReactionKind? {
         switch candidate.gesture {
         case .thumbsUp: .thumbsUp
         case .victory: .confetti
@@ -58,6 +59,7 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         // Свайп вправо (у пользователя) в кадре идёт влево.
         case .swipeLeft: .swipe(leftInFrame: false)
         case .swipeRight: .swipe(leftInFrame: true)
+        case .burger, .palmItem: nil
         }
     }
 }
@@ -119,7 +121,7 @@ public struct GestureBindings: Codable, Equatable, Sendable {
         switch gesture {
         case .swipeLeft: GestureBinding(action: .previousCamera)
         case .swipeRight: GestureBinding(action: .nextCamera)
-        case .thumbsUp, .victory, .heart, .count: GestureBinding()
+        case .thumbsUp, .victory, .heart, .count, .burger, .palmItem: GestureBinding()
         }
     }
 

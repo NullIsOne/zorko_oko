@@ -7,6 +7,9 @@ import ZorkoProcessing
 /// Куда рисовать реакции: в приложении — `ReactionRenderer` конвейера, в тестах — фейк.
 public protocol ReactionTarget: AnyObject {
     func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool)
+    /// Показать или подвинуть то, что держится в кадре; `size` — доля высоты кадра.
+    func showSticker(_ sticker: Sticker, at position: CGPoint?, size: Double)
+    func hideSticker()
 }
 
 extension ReactionRenderer: ReactionTarget {}
@@ -53,16 +56,20 @@ public final class GestureActions {
     private weak var effects: (any EffectSwitching)?
     private weak var presence: (any AwayToggling)?
     private weak var drawing: (any DrawingToggling)?
+    private let stickers: (Gesture) -> Sticker?
+    private var showsSticker = false
 
     public init(reactions: any ReactionTarget, bindings: @escaping () -> GestureBindings = { GestureBindings() },
                 sources: (any SourceSwitching)? = nil, effects: (any EffectSwitching)? = nil,
-                presence: (any AwayToggling)? = nil, drawing: (any DrawingToggling)? = nil) {
+                presence: (any AwayToggling)? = nil, drawing: (any DrawingToggling)? = nil,
+                stickers: @escaping (Gesture) -> Sticker? = GestureActions.defaultSticker) {
         self.reactions = reactions
         self.bindings = bindings
         self.sources = sources
         self.effects = effects
         self.presence = presence
         self.drawing = drawing
+        self.stickers = stickers
     }
 
     public func perform(_ event: GestureEvent) {
@@ -85,8 +92,39 @@ public final class GestureActions {
         case .away: presence?.toggleManual()
         case .drawing: drawing?.toggleDrawing()
         case .clearDrawing: drawing?.clearDrawing()
+        // Бургер и предмет на ладони держатся в кадре — это `update`.
         case .ownAnimation, .thumbsUp, .confetti, .hearts, .nothing: break
         }
+    }
+}
+
+public extension GestureActions {
+    /// Бургер — 🍔; предмет на ладони приходит из настроек.
+    nonisolated static func defaultSticker(for gesture: Gesture) -> Sticker? {
+        gesture == .burger ? .emoji("🍔") : nil
+    }
+
+    /// Каждый шаг распознавания: пока держат бургер или ладонь с предметом (действие — своя анимация), 🍔 или
+    /// предмет следуют за руками; отпустили — гаснет. 🍔 — между ладонями размером с расстояние между ними,
+    /// предмет — над ладонью размером в полторы ладони.
+    func update(_ step: GestureStep) {
+        guard let held = step.held, drawing?.isDrawing != true,
+              bindings()[held.gesture] == GestureBinding(enabled: true, action: .ownAnimation),
+              let sticker = stickers(held.gesture), let size = held.size else {
+            if showsSticker {
+                reactions.hideSticker()
+                showsSticker = false
+            }
+            return
+        }
+        var position = held.position
+        var height = size * 0.9
+        if held.gesture == .palmItem {
+            height = size * 1.5
+            position.y -= height * 0.6
+        }
+        reactions.showSticker(sticker, at: usesFixedPosition ? nil : position, size: height)
+        showsSticker = true
     }
 }
 

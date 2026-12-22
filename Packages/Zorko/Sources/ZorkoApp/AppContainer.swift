@@ -38,6 +38,8 @@ public final class AppContainer {
     public let sensorPreview: SensorPreview
     /// Рисование в воздухе.
     public let drawing: DrawingController
+    /// Что лежит на ладони.
+    public let palmItem: PalmItemController
 
     private let pipeline: FramePipeline
 
@@ -51,6 +53,7 @@ public final class AppContainer {
                 analyzer: FrameAnalyzer? = FaceLandmarksAnalyzer(next: HeadTracker(next: PersonMaskAnalyzer())),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
+                palmItemDirectory: URL = PalmItemController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
         // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»), за ним руки
         // (только пока включены жесты).
@@ -96,9 +99,6 @@ public final class AppContainer {
         let drawing = DrawingController(canvas: canvas)
         drawing.apply(gestures.settings.drawing)
         self.drawing = drawing
-        gestures.onStep = { [weak drawing] step in
-            drawing?.process(step)
-        }
         gestures.onNeedsHandsChange = { [weak effects, weak sources, weak drawing] needsHands in
             effects?.gesturesNeedHands = needsHands
             sources?.kinectSensorWanted = needsHands
@@ -107,10 +107,18 @@ public final class AppContainer {
                 drawing?.setOn(false)
             }
         }
+        let palmItem = PalmItemController(gestures: gestures, directory: palmItemDirectory)
+        self.palmItem = palmItem
         let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
             gestures?.settings.bindings ?? GestureBindings()
-        }, sources: sources, effects: effects, presence: presence, drawing: drawing)
+        }, sources: sources, effects: effects, presence: presence, drawing: drawing, stickers: { [weak palmItem] gesture in
+            gesture == .palmItem ? palmItem?.sticker : GestureActions.defaultSticker(for: gesture)
+        })
         self.gestureActions = gestureActions
+        gestures.onStep = { [weak drawing, weak gestureActions] step in
+            drawing?.process(step)
+            gestureActions?.update(step)
+        }
         gestures.onEvent = { [weak gestureActions] event in
             gestureActions?.perform(event)
         }

@@ -30,15 +30,18 @@ public final class GesturesViewModel {
     @ObservationIgnored private let sources: SourceManager?
     @ObservationIgnored private let sensor: SensorPreview?
     @ObservationIgnored private let drawing: DrawingController?
+    @ObservationIgnored private let palmItem: PalmItemController?
 
     public init(gestures: GestureController, effects: EffectsController, output: OutputController,
-                sources: SourceManager? = nil, sensor: SensorPreview? = nil, drawing: DrawingController? = nil) {
+                sources: SourceManager? = nil, sensor: SensorPreview? = nil, drawing: DrawingController? = nil,
+                palmItem: PalmItemController? = nil) {
         self.gestures = gestures
         self.effects = effects
         self.output = output
         self.sources = sources
         self.sensor = sensor
         self.drawing = drawing
+        self.palmItem = palmItem
     }
 
     public var enabled: Bool {
@@ -85,6 +88,8 @@ public final class GesturesViewModel {
         case .count: "1–10 Счёт на пальцах"
         case .swipeLeft: "⬅️ Свайп влево"
         case .swipeRight: "➡️ Свайп вправо"
+        case .burger: "🍔 Бургер в руках"
+        case .palmItem: "🫴 Что-то на ладошке"
         }
     }
 
@@ -117,6 +122,39 @@ public final class GesturesViewModel {
         }
         let status = Self.status(step, holdTime: gestures.settings.configuration.holdTime)
         return drawing?.status.map { $0 + " · " + status } ?? status
+    }
+
+    // MARK: - Предмет на ладони
+
+    /// Что ещё не так с предметом: картинка не выбралась или пропала.
+    public private(set) var palmMessage: String?
+
+    /// Эмодзи на ладони (первый символ поля).
+    public var palmEmoji: String {
+        get { gestures.settings.palmItem.emoji }
+        set { palmItem?.setEmoji(newValue) }
+    }
+
+    /// Своя картинка для превью; nil — эмодзи.
+    public var palmImage: CGImage? { palmItem?.image?.image }
+
+    /// Своя картинка выбрана (даже если не читается) — можно сбросить.
+    public var hasPalmImage: Bool { gestures.settings.palmItem.imagePath != nil }
+
+    public var palmFailure: String? { palmMessage ?? palmItem?.failure }
+
+    public func importPalmImage(from url: URL) {
+        do {
+            try palmItem?.importImage(from: url)
+            palmMessage = nil
+        } catch {
+            palmMessage = error.localizedDescription
+        }
+    }
+
+    public func resetPalmImage() {
+        palmItem?.resetImage()
+        palmMessage = nil
     }
 
     // MARK: - Рисование
@@ -222,6 +260,9 @@ public final class GesturesViewModel {
         }
         if let block = step.block {
             parts.append(block.label)
+        }
+        if let palm = step.palmBlock {
+            parts.append("🫴 " + palm.label)
         }
         if let depth = step.body?.depth {
             parts.append(String(format: "тело %.0f см", depth * 100))

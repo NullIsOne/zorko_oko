@@ -159,10 +159,22 @@ final class GesturesFixture {
 final class FakeReactions: ReactionTarget {
     var triggered: [(ReactionKind, CGPoint?)] = []
     var mirrored: [Bool] = []
+    /// Что держится в кадре сейчас (nil — ничего) и сколько раз прятали.
+    var sticker: (sticker: Sticker, position: CGPoint?, size: Double)?
+    var hides = 0
 
     func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool) {
         triggered.append((kind, position))
         self.mirrored.append(mirrored)
+    }
+
+    func showSticker(_ sticker: Sticker, at position: CGPoint?, size: Double) {
+        self.sticker = (sticker, position, size)
+    }
+
+    func hideSticker() {
+        sticker = nil
+        hides += 1
     }
 }
 

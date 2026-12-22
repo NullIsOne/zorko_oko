@@ -56,6 +56,27 @@ import ZorkoTestSupport
         }
     }
 
+    /// То, что держится: 🍔 виден у места, двигается вслед за ним и гаснет за 0,3 с после отпускания.
+    @Test func stickerHoldsAndFades() async throws {
+        let time = Box<TimeInterval>(10)
+        let renderer = ReactionRenderer(clock: { time.value })
+        try await offPool("стикер") {
+            renderer.showSticker(.emoji("🍔"), at: CGPoint(x: 0.3, y: 0.5), size: 0.3)
+            time.value = 10.5
+            let left = try Self.frame(renderer)
+            #expect(try Self.lit(left, CGRect(x: 132, y: 120, width: 120, height: 120)) > 100)
+            #expect(try Self.lit(left, CGRect(x: 400, y: 120, width: 120, height: 120)) == 0)
+            renderer.showSticker(.emoji("🍔"), at: CGPoint(x: 0.7, y: 0.5), size: 0.3)
+            let right = try Self.frame(renderer)
+            #expect(try Self.lit(right, CGRect(x: 400, y: 120, width: 120, height: 120)) > 100)
+            renderer.hideSticker()
+            #expect(renderer.isActive)
+            time.value = 10.9
+            #expect(!renderer.isActive)
+            #expect(try Self.lit(Self.frame(renderer), Self.all) == 0)
+        }
+    }
+
     /// Отражённый 👍 — зеркальная копия обычного относительно руки (после вспышки частиц, на 1,5 с).
     @Test func mirroredThumbsUp() async throws {
         let time = Box<TimeInterval>(10)

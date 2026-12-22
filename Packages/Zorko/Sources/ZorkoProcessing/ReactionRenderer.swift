@@ -46,6 +46,7 @@ public final class ReactionRenderer: @unchecked Sendable {
     private var images: [String: CGImage] = [:]
     // Под `lock`.
     private var reactions: [Reaction] = []
+    private var held: Held?
 
     public convenience init() {
         self.init { ProcessInfo.processInfo.systemUptime }
@@ -67,10 +68,33 @@ public final class ReactionRenderer: @unchecked Sendable {
         }
     }
 
-    /// Идёт хоть одна реакция.
+    /// Показать или подвинуть то, что держится в кадре: `position` — доли кадра источника (nil — снизу по центру),
+    /// `size` — высота в долях высоты кадра источника. Появляется с отскоком. С любого потока.
+    public func showSticker(_ sticker: Sticker, at position: CGPoint?, size: Double) {
+        let now = clock()
+        lock.withLock {
+            let shownAt = held.flatMap { $0.hiddenAt == nil && $0.sticker == sticker ? $0.shownAt : nil } ?? now
+            held = Held(sticker: sticker, position: position, size: size, shownAt: shownAt, hiddenAt: nil)
+        }
+    }
+
+    /// Жест отпустили: то, что держалось, гаснет за `stickerFade`.
+    public func hideSticker() {
+        let now = clock()
+        lock.withLock {
+            if held?.hiddenAt == nil {
+                held?.hiddenAt = now
+            }
+        }
+    }
+
+    /// Сколько гаснет то, что держалось, с.
+    public static let stickerFade = 0.3
+
+    /// Идёт хоть одна реакция или что-то держится в кадре.
     public var isActive: Bool {
         let now = clock()
-        return lock.withLock { reactions.contains { !$0.isFinished(now: now) } }
+        return lock.withLock { reactions.contains { !$0.isFinished(now: now) } || held?.isFinished(now: now) == false }
     }
 
     /// Рисует реакции прямо в `buffer` (BGRA) и возвращает его же. `sourceSize` — размер кадра источника, чтобы
@@ -78,11 +102,14 @@ public final class ReactionRenderer: @unchecked Sendable {
     @discardableResult
     public func render(_ buffer: CVPixelBuffer, sourceSize: CGSize) -> CVPixelBuffer {
         let now = clock()
-        let current = lock.withLock { () -> [Reaction] in
+        let (current, sticker) = lock.withLock { () -> ([Reaction], Held?) in
             reactions.removeAll { $0.isFinished(now: now) }
-            return reactions
+            if held?.isFinished(now: now) == true {
+                held = nil
+            }
+            return (reactions, held)
         }
-        guard !current.isEmpty else {
+        guard !current.isEmpty || sticker != nil else {
             return buffer
         }
         CVPixelBufferLockBaseAddress(buffer, [])
@@ -97,6 +124,9 @@ public final class ReactionRenderer: @unchecked Sendable {
             return buffer
         }
         let canvas = Canvas(width: Double(width), height: Double(height), sourceSize: sourceSize)
+        if let sticker {
+            draw(sticker, now: now, canvas: canvas, in: context)
+        }
         for reaction in current {
             draw(reaction, time: now - reaction.start, canvas: canvas, in: context)
         }
@@ -119,11 +149,34 @@ private extension ReactionRenderer {
         }
     }
 
+    /// То, что держится в кадре, пока держат жест.
+    struct Held {
+        let sticker: Sticker
+        let position: CGPoint?
+        let size: Double
+        let shownAt: TimeInterval
+        var hiddenAt: TimeInterval?
+
+        func isFinished(now: TimeInterval) -> Bool {
+            hiddenAt.map { now - $0 >= ReactionRenderer.stickerFade } ?? false
+        }
+    }
+
     /// Кадр выхода: перевод мест из долей кадра источника, единица размера — высота кадра.
     struct Canvas {
         let width: Double
         let height: Double
         let sourceSize: CGSize
+
+        /// Длина в долях высоты кадра источника → пиксели выхода (с тем же кадрированием, что у кадра).
+        func length(_ fraction: Double) -> Double {
+            guard sourceSize.width > 0, sourceSize.height > 0 else {
+                return fraction * height
+            }
+            let crop = FrameGeometry.aspectFillCrop(sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height),
+                                                    targetWidth: Int(width), targetHeight: Int(height))
+            return fraction * sourceSize.height / crop.height * height
+        }
 
         /// Место реакции в пикселях выхода (y снизу, как у Core Graphics), не ближе 12 % высоты к краям.
         func point(_ position: CGPoint?) -> CGPoint {
@@ -201,6 +254,28 @@ private extension ReactionRenderer {
             let alpha = min(max((reaction.kind.duration - time) / 0.4, 0), 1)
             drawSprite(Glyph(text: "\(value)", size: unit * 0.32, outlined: true), at: center, scale: Self.popScale(time),
                        alpha: alpha, in: context)
+        }
+    }
+
+    /// Эмодзи или картинка, пока держат жест: появляется с отскоком, после отпускания гаснет.
+    func draw(_ held: Held, now: TimeInterval, canvas: Canvas, in context: CGContext) {
+        let center = canvas.point(held.position)
+        let size = canvas.length(held.size)
+        let alpha = held.hiddenAt.map { 1 - min(max((now - $0) / Self.stickerFade, 0), 1) } ?? 1
+        let scale = Self.popScale(now - held.shownAt)
+        switch held.sticker {
+        case .emoji(let text):
+            drawSprite(Glyph(text: text, size: size), at: center, scale: scale, alpha: alpha, in: context)
+        case .image(let sticker):
+            guard alpha > 0, scale > 0.01, sticker.image.width > 0, sticker.image.height > 0 else {
+                return
+            }
+            let fit = size * scale / Double(max(sticker.image.width, sticker.image.height))
+            let width = Double(sticker.image.width) * fit, height = Double(sticker.image.height) * fit
+            context.saveGState()
+            context.setAlpha(alpha)
+            context.draw(sticker.image, in: CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height))
+            context.restoreGState()
         }
     }
 

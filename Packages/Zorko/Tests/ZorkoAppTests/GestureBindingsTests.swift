@@ -39,7 +39,7 @@ final class FakeGestureTargets: SourceSwitching, EffectSwitching, AwayToggling {
     /// не попадает в распознаватель.
     @Test func defaults() {
         let bindings = GestureBindings()
-        for gesture in [Gesture.thumbsUp, .victory, .heart, .count] {
+        for gesture in [Gesture.thumbsUp, .victory, .heart, .count, .burger, .palmItem] {
             #expect(bindings[gesture] == GestureBinding(enabled: true, action: .ownAnimation))
         }
         #expect(bindings[.swipeLeft] == GestureBinding(enabled: true, action: .previousCamera))
@@ -79,7 +79,8 @@ final class FakeGestureTargets: SourceSwitching, EffectSwitching, AwayToggling {
         let count = try JSONDecoder().decode(GestureSettings.self, from: Data(oldCount.utf8))
         #expect(count.bindings[.count] == GestureBinding(enabled: false, action: .ownAnimation))
         #expect(!GestureBindings.choosesAction(.count))
-        #expect(Gesture.allCases.filter(GestureBindings.choosesAction) == [.thumbsUp, .victory, .heart, .swipeLeft, .swipeRight])
+        #expect(Gesture.allCases.filter(GestureBindings.choosesAction)
+            == [.thumbsUp, .victory, .heart, .swipeLeft, .swipeRight, .burger, .palmItem])
     }
 
     /// Действия по связкам: анимации (своя и чужая), смена камеры, эффект, «Я отошёл», ничего. Счёт всегда
@@ -121,7 +122,7 @@ final class FakeGestureTargets: SourceSwitching, EffectSwitching, AwayToggling {
         let viewModel = GesturesViewModel(gestures: fixture.gestures, effects: fixture.effects.effects,
                                           output: OutputController(pipeline: FramePipeline(sink: FakeFrameSink()),
                                                                    settings: fixture.effects.store))
-        #expect(viewModel.gesturesInOrder == [.thumbsUp, .victory, .heart, .count, .swipeLeft, .swipeRight])
+        #expect(viewModel.gesturesInOrder == [.thumbsUp, .victory, .heart, .count, .swipeLeft, .swipeRight, .burger, .palmItem])
         #expect(GesturesViewModel.title(of: .count) == "1–10 Счёт на пальцах")
         viewModel.setEnabled(false, for: .victory)
         viewModel.setAction(.nextCamera, for: .heart)

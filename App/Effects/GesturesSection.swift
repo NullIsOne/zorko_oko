@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import ZorkoApp
 import ZorkoGestures
 
@@ -27,6 +28,8 @@ struct GesturesSection: View {
             }
             .disabled(!viewModel.enabled)
             drawingRows
+                .disabled(!viewModel.enabled)
+            palmItemRows
                 .disabled(!viewModel.enabled)
             #if DEBUG
             debugRows
@@ -95,6 +98,46 @@ private extension GesturesSection {
         Toggle("Надписи читаются собеседником", isOn: $viewModel.mirroredForViewer)
             .help("Отразить рисунок: кадр камеры не зеркальный, и без отражения надпись у собеседника выходит "
                 + "задом наперёд. С отражением линия уходит от пальца в зеркальную сторону")
+    }
+
+    /// Что лежит на ладони: эмодзи или своя картинка с прозрачностью, превью и сброс.
+    @ViewBuilder
+    var palmItemRows: some View {
+        LabeledContent("🫴 На ладони") {
+            HStack {
+                if let image = viewModel.palmImage {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 28, height: 28)
+                } else {
+                    TextField("Эмодзи", text: $viewModel.palmEmoji)
+                        .frame(width: 48)
+                        .multilineTextAlignment(.center)
+                }
+                Button("Картинка…") { choosePalmImage() }
+                if viewModel.hasPalmImage {
+                    Button("Сбросить") { viewModel.resetPalmImage() }
+                }
+            }
+        }
+        .help("Ладонь вверх, параллельно полу — над ней появляется эмодзи или своя картинка (PNG, JPEG, HEIC)")
+        if let failure = viewModel.palmFailure {
+            Text(failure)
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    func choosePalmImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic]
+        panel.allowsMultipleSelection = false
+        panel.message = "Картинка для ладони (лучше с прозрачным фоном)"
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        viewModel.importPalmImage(from: url)
     }
 
     /// Запись только чисел (позы рук, тело, глубина, решения) в JSON в выбранную папку; видео не пишется.

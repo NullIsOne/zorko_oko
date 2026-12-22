@@ -13,11 +13,13 @@ public struct GestureSettings: Codable, Equatable, Sendable {
     public var bindings = GestureBindings()
     /// Рисование в воздухе: цвет, толщина, отражение для собеседника.
     public var drawing = DrawingSettings()
+    /// Что лежит на ладони.
+    public var palmItem = PalmItemSettings()
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, holdTime, bindings, drawing
+        case enabled, holdTime, bindings, drawing, palmItem
     }
 
     public init(from decoder: Decoder) throws {
@@ -27,6 +29,7 @@ public struct GestureSettings: Codable, Equatable, Sendable {
         holdTime = try container.decodeIfPresent(Double.self, forKey: .holdTime) ?? defaults.holdTime
         bindings = try container.decodeIfPresent(GestureBindings.self, forKey: .bindings) ?? defaults.bindings
         drawing = try container.decodeIfPresent(DrawingSettings.self, forKey: .drawing) ?? defaults.drawing
+        palmItem = try container.decodeIfPresent(PalmItemSettings.self, forKey: .palmItem) ?? defaults.palmItem
     }
 
     /// Пороги распознавателя по этим настройкам.
