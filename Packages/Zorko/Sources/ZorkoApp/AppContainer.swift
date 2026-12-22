@@ -1,6 +1,7 @@
 import Foundation
 import os
 import ZorkoCore
+import ZorkoGestures
 import ZorkoInput
 import ZorkoInputKinect
 import ZorkoKinectDevice
@@ -29,6 +30,12 @@ public final class AppContainer {
     public let audio: AudioContainer
     /// Установка OBS и пошаговое включение OBS Virtual Camera (мост картинки).
     public let obs: ObsInstaller
+    /// Жесты в кадре: руки, активная зона, распознавание.
+    public let gestures: GestureController
+    /// Что делают сработавшие жесты.
+    public let gestureActions: GestureActions
+    /// Кадр Kinect-датчика для врезки «Скелета» при вебке.
+    public let sensorPreview: SensorPreview
 
     private let pipeline: FramePipeline
 
@@ -43,10 +50,14 @@ public final class AppContainer {
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
-        // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»).
-        let detector = PresenceDetector(next: analyzer)
-        // Маска глубины считается на своей очереди: кадр её не ждёт.
-        let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true))
+        // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»), за ним руки
+        // (только пока включены жесты).
+        let hands = HandPoseAnalyzer(next: analyzer)
+        let detector = PresenceDetector(next: hands)
+        // Маска глубины считается на своей очереди: кадр её не ждёт. Реакции жестов — поверх эффектов.
+        let reactions = ReactionRenderer()
+        let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true),
+                                     reactions: reactions)
         self.settings = settings
         self.permissions = permissions
         self.audio = audio
@@ -57,8 +68,9 @@ public final class AppContainer {
             await MainActor.run { output.cameraConnected }
         }))
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
-        self.sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
-                                     makeCamera: makeCamera, listCameras: listCameras)
+        let sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
+                                    makeCamera: makeCamera, listCameras: listCameras)
+        self.sources = sources
         let effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                         backgroundsDirectory: backgroundsDirectory)
         self.effects = effects
@@ -66,6 +78,29 @@ public final class AppContainer {
         self.placeholders = placeholders
         let presence = PresenceController(target: pipeline, placeholders: placeholders, detector: detector)
         self.presence = presence
+        let gestures = GestureController(store: settings, analyzer: hands)
+        self.gestures = gestures
+        // Руки от Vision (и глубина Kinect для зоны) — только пока включены жесты. При вебке Kinect работает
+        // датчиком жестов в фоне: его кадры только распознаются.
+        effects.gesturesNeedHands = gestures.needsHands
+        let sensorPreview = SensorPreview()
+        self.sensorPreview = sensorPreview
+        sources.onSensorFrame = { [hands, sensorPreview] frame in
+            hands.analyzeInBackground(frame)
+            sensorPreview.offer(frame)
+        }
+        sources.kinectSensorWanted = gestures.needsHands
+        gestures.onNeedsHandsChange = { [weak effects, weak sources] needsHands in
+            effects?.gesturesNeedHands = needsHands
+            sources?.kinectSensorWanted = needsHands
+        }
+        let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
+            gestures?.settings.bindings ?? GestureBindings()
+        }, sources: sources, effects: effects, presence: presence)
+        self.gestureActions = gestureActions
+        gestures.onEvent = { [weak gestureActions] event in
+            gestureActions?.perform(event)
+        }
         // Глубина Kinect для порога расстояния детектора — только пока включена автоматика.
         effects.presenceNeedsDepth = placeholders.settings.autoAway
         placeholders.onChange = { [weak presence, weak effects, weak placeholders] in
@@ -179,6 +214,8 @@ private extension AppContainer {
     /// Глубина есть только у Kinect; в ИК края маски только по глубине.
     func updateEffectsSource() {
         let isKinect = sources.selection == .kinect
+        // В звонок идёт вебка, а руки видит Kinect — реакции снизу по центру, а не у руки.
+        gestureActions.usesFixedPosition = !isKinect
         effects.sourceChanged(hasDepth: isKinect, isInfrared: isKinect && kinect.mode == .infrared)
     }
 }

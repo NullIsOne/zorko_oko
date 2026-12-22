@@ -164,13 +164,16 @@ public struct EffectsConfiguration: Equatable, Sendable {
     public var isInfrared: Bool
     /// Громкость речи для приватности в такт речи (подставляет конвейер на каждый кадр).
     public var speech: SpeechPulse
+    /// Включены жесты: нужны руки и плечи (`.hands`). Жесты в 0.5 только с Kinect.
+    public var wantsHands: Bool
 
     public init(settings: EffectSettings = EffectSettings(), sourceHasDepth: Bool = false, isInfrared: Bool = false,
-                speech: SpeechPulse = .silent) {
+                speech: SpeechPulse = .silent, wantsHands: Bool = false) {
         self.settings = settings
         self.sourceHasDepth = sourceHasDepth
         self.isInfrared = isInfrared
         self.speech = speech
+        self.wantsHands = wantsHands
     }
 
     /// Пульс речи, если он включён в настройках.
@@ -187,7 +190,7 @@ public struct EffectsConfiguration: Equatable, Sendable {
     /// Kinect: маска по порогу глубины с краями от Vision (в цвете). Вебка: маска Vision,
     /// со стеной — только самый крупный человек. Голограмме нужна только глубина. Без эффектов — ничего.
     public var requirements: FrameRequirements {
-        baseRequirements.union(showsFaceFeatures ? .faceLandmarks : [])
+        baseRequirements.union(showsFaceFeatures ? .faceLandmarks : []).union(wantsHands && sourceHasDepth ? .hands : [])
     }
 
     /// Мягкая приватность работает поверх силуэта, стилизации и голограммы.

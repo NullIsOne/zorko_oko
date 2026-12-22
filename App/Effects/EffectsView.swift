@@ -10,17 +10,31 @@ struct EffectsView: View {
     static let windowID = "effects"
 
     @Bindable var viewModel: EffectsViewModel
+    @Bindable var gestures: GesturesViewModel
     let placeholders: PlaceholderController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PreviewView(image: viewModel.preview)
+                .overlay {
+                    if gestures.showsSkeleton {
+                        SkeletonOverlay(viewModel: gestures)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 8))
                 .frame(maxWidth: .infinity)
                 .onAppear { viewModel.previewVisibilityChanged(true) }
                 .onDisappear { viewModel.previewVisibilityChanged(false) }
-            Text(viewModel.maskSourceText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack {
+                Text(viewModel.maskSourceText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Toggle("Скелет", isOn: $gestures.showsSkeleton)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .help("Руки, тело и активная зона поверх превью — только в этом окне, в звонок не идёт")
+            }
             if viewModel.showsDarkHint {
                 darkBanner
             }
@@ -29,6 +43,7 @@ struct EffectsView: View {
                 depthSection
                 nightSection
                 privacySection
+                GesturesSection(viewModel: gestures)
                 PlaceholdersSection(placeholders: placeholders)
             }
             .formStyle(.grouped)

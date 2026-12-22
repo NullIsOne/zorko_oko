@@ -396,14 +396,15 @@ private extension EffectProcessor {
             return depthPersonMask(for: frame, configuration: configuration)
         }
         let now = ProcessInfo.processInfo.systemUptime
-        let started: Int? = maskLock.withLock {
+        // Готовую маску берём до запуска расчёта, иначе быстрый расчёт успевает попасть в этот же кадр.
+        let (ready, started): (Mask8?, Int?) = maskLock.withLock {
             // Первая маска после сброса — сразу, дальше не чаще `maskInterval`.
             guard !maskBusy, frame.depth != nil, latestMask == nil || now - lastMaskStartedAt >= maskInterval else {
-                return nil
+                return (latestMask, nil)
             }
             maskBusy = true
             lastMaskStartedAt = now
-            return maskGeneration
+            return (latestMask, maskGeneration)
         }
         if let started {
             let job = MaskJob(frame: frame, configuration: configuration)
@@ -417,7 +418,7 @@ private extension EffectProcessor {
                 }
             }
         }
-        return maskLock.withLock { latestMask }
+        return ready
     }
 
     /// Без эффектов вызывается на каждом кадре, поэтому работает, только если было что сбрасывать.

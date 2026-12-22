@@ -132,6 +132,29 @@ import ZorkoTestSupport
         #expect(analyzer.requirements.value == [[], [.personMask]])
     }
 
+    /// Смена источника жестом: кадр гаснет за 0,3 с до чёрного и так же возвращается.
+    @Test func dimmedSwitch() throws {
+        let sink = FakeFrameSink()
+        let time = Box<TimeInterval>(100)
+        let pipeline = FramePipeline(sink: sink) { time.value }
+        func center() throws -> [UInt8] {
+            pipeline.push(VideoFrame(pixelBuffer: try SyntheticFrames.make(width: 64, height: 48) { _, _ in (200, 200, 200) }))
+            pipeline.waitUntilIdle()
+            return try SyntheticFrames.pixel(try #require(sink.lastBuffer), 960, 540)
+        }
+        let live = try center()
+        #expect(live[0] > 190)
+        pipeline.setDimmed(true)
+        time.value = 100.15
+        let half = try center()
+        #expect(half[0] > 70 && half[0] < 130)
+        time.value = 100.4
+        #expect(try center() == [0, 0, 0])
+        pipeline.setDimmed(false)
+        time.value = 100.8
+        #expect(try center() == live)
+    }
+
     /// Если обработка не успевает, промежуточные кадры пропускаются, а последний доходит до камеры.
     @Test func latestFrameWins() throws {
         let sink = FakeFrameSink()

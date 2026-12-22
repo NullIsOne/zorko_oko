@@ -4,7 +4,7 @@ import PackageDescription
 // Модули Zorko Oko (ROADMAP, «Архитектура модулей»). Три уровня:
 //   ZorkoApp — сервисы и сборка конвейера (UI живёт в таргете приложения), связывает звук и картинку;
 //   ZvonkoKit — сборка звуковой части, её же подключит приложение Zvonko только со звуком;
-//   ZorkoInput (+ ZorkoInputKinect), ZorkoOutput, ZorkoVision, ZorkoProcessing — картинка,
+//   ZorkoInput (+ ZorkoInputKinect), ZorkoOutput, ZorkoVision, ZorkoProcessing, ZorkoGestures — картинка,
 //   ZvonkoInput, ZvonkoProcessing, ZvonkoOutput — звук; модули одного уровня друг от друга не зависят,
 //   звук не зависит от картинки и наоборот;
 //   ZorkoCore — общие типы, его же подключает расширение камеры.
@@ -26,6 +26,7 @@ let package = Package(
         .library(name: "ZorkoOutput", targets: ["ZorkoOutput"]),
         .library(name: "ZorkoVision", targets: ["ZorkoVision"]),
         .library(name: "ZorkoProcessing", targets: ["ZorkoProcessing"]),
+        .library(name: "ZorkoGestures", targets: ["ZorkoGestures"]),
         .library(name: "ZorkoApp", targets: ["ZorkoApp"]),
         .library(name: "ZvonkoInput", targets: ["ZvonkoInput"]),
         .library(name: "ZvonkoInputKinect", targets: ["ZvonkoInputKinect"]),
@@ -61,6 +62,8 @@ let package = Package(
         .target(name: "ZorkoOutput", dependencies: ["ZorkoCore"]),
         .target(name: "ZorkoVision", dependencies: ["ZorkoCore"]),
         .target(name: "ZorkoProcessing", dependencies: ["ZorkoCore"]),
+        // Жесты: форма руки, активная зона, распознавание. Чистый Swift без Vision — всё тестируется на синтетике.
+        .target(name: "ZorkoGestures", dependencies: ["ZorkoCore"]),
 
         // Сторонний C-код звука (BSD): шумоподавление RNNoise. Предупреждения чужого кода не показываем.
         .target(
@@ -92,7 +95,7 @@ let package = Package(
         .target(
             name: "ZorkoApp",
             dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing",
-                           "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect", "ZvonkoProcessing"]
+                           "ZorkoGestures", "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect", "ZvonkoProcessing"]
         ),
 
         // Фейки и синтетические кадры и звук для тестов.
@@ -105,7 +108,8 @@ let package = Package(
         .testTarget(name: "ZorkoOutputTests", dependencies: ["ZorkoOutput", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoVisionTests", dependencies: ["ZorkoVision", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoProcessingTests", dependencies: ["ZorkoProcessing", "ZorkoTestSupport"]),
-        .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoTestSupport", "ZvonkoTestSupport"]),
+        .testTarget(name: "ZorkoGesturesTests", dependencies: ["ZorkoGestures", "ZorkoTestSupport"]),
+        .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoGestures", "ZorkoTestSupport", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoInputTests", dependencies: ["ZvonkoInput", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoInputKinectTests", dependencies: ["ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoProcessingTests", dependencies: ["ZvonkoProcessing", "ZvonkoTestSupport"]),

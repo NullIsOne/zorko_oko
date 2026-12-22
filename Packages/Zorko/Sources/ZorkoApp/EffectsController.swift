@@ -45,6 +45,15 @@ public final class EffectsController {
             }
         }
     }
+    /// Включены жесты: нужны руки и плечи (Vision), а на Kinect — глубина для активной зоны.
+    public var gesturesNeedHands = false {
+        didSet {
+            if gesturesNeedHands != oldValue {
+                configuration.wantsHands = gesturesNeedHands
+                apply()
+            }
+        }
+    }
     /// Темно, а ночной режим выключен: показываем «Темно — включить ночной режим?».
     public private(set) var darkHint = false
 
@@ -151,6 +160,15 @@ public final class EffectsController {
     }
 }
 
+extension EffectsController: EffectSwitching {
+    /// Следующий эффект фона по кругу (жестом): выкл → размытие → замена → удаление → выкл.
+    public func nextEffect() {
+        let all = EffectSettings.Background.allCases
+        let index = all.firstIndex(of: settings.background) ?? 0
+        settings.background = all[(index + 1) % all.count]
+    }
+}
+
 // MARK: - Private
 
 private extension EffectsController {
@@ -194,7 +212,9 @@ private extension EffectsController {
         configuration.settings = settings
         target.effectsConfiguration = configuration
         let requirements = configuration.requirements
-        kinect.depthEnabled = requirements.contains(.depth) || (presenceNeedsDepth && configuration.sourceHasDepth)
+        // Жесты включены — глубина Kinect нужна зоне и когда он источник, и когда он датчик жестов при вебке.
+        kinect.depthEnabled = requirements.contains(.depth) || gesturesNeedHands
+            || (presenceNeedsDepth && configuration.sourceHasDepth)
         if let brightness = settings.irBrightness {
             kinect.irBrightness = brightness
         }

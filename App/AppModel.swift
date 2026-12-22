@@ -26,11 +26,16 @@ final class AppModel {
     @ObservationIgnored let effects: EffectsViewModel
     /// Модель окна «Звук» и строки микрофона в панели.
     @ObservationIgnored let audio: AudioViewModel
+    /// Модель раздела «Жесты» и превью «Скелет» окна «Эффекты».
+    @ObservationIgnored let gestures: GesturesViewModel
 
     init(container: AppContainer = .live(usesOwnExtension: AppModel.usesOwnExtension)) {
         self.container = container
         self.effects = EffectsViewModel(effects: container.effects, output: container.output)
         self.audio = AudioViewModel(audio: container.audio)
+        self.gestures = GesturesViewModel(gestures: container.gestures, effects: container.effects,
+                                          output: container.output, sources: container.sources,
+                                          sensor: container.sensorPreview)
     }
 
     var permissions: PermissionsService { container.permissions }

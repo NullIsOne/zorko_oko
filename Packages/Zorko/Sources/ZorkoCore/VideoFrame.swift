@@ -13,14 +13,21 @@ public struct VideoFrame: @unchecked Sendable {
     public var personMask: CVPixelBuffer?
     /// Глаза и рот самого крупного лица (Vision), если их просили эффекты.
     public var face: FaceFeatures?
+    /// Руки (до двух) из последнего распознавания, если включены жесты.
+    public var hands: [HandPose]
+    /// Плечи, шея и нос из того же распознавания, что и руки.
+    public var body: BodyAnchors?
 
     public init(pixelBuffer: CVPixelBuffer, time: CMTime = CMClockGetTime(CMClockGetHostTimeClock()),
-                depth: DepthFrame? = nil, personMask: CVPixelBuffer? = nil, face: FaceFeatures? = nil) {
+                depth: DepthFrame? = nil, personMask: CVPixelBuffer? = nil, face: FaceFeatures? = nil,
+                hands: [HandPose] = [], body: BodyAnchors? = nil) {
         self.pixelBuffer = pixelBuffer
         self.time = time
         self.depth = depth
         self.personMask = personMask
         self.face = face
+        self.hands = hands
+        self.body = body
     }
 
     public var width: Int { CVPixelBufferGetWidth(pixelBuffer) }

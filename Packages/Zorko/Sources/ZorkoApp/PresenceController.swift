@@ -133,6 +133,8 @@ public final class PresenceController {
 
 }
 
+extension PresenceController: AwayToggling {}
+
 // MARK: - Private
 
 private extension PresenceController {

@@ -1,0 +1,324 @@
+import CoreText
+import CoreVideo
+import Foundation
+import ZorkoCore
+
+/// Реакция в кадре.
+public enum ReactionKind: Sendable, Equatable {
+    /// Большой 👍 и вспышка частиц.
+    case thumbsUp
+    /// Конфетти (✌️).
+    case confetti
+    /// Всплывающие сердца (сердечко руками).
+    case hearts
+    /// Крупная цифра (счёт на пальцах).
+    case number(Int)
+
+    /// Сколько идёт анимация, с.
+    public var duration: Double {
+        switch self {
+        case .thumbsUp, .confetti: 2.5
+        case .hearts: 3
+        case .number: 1.5
+        }
+    }
+}
+
+/// Анимации реакций поверх итогового кадра — после эффектов и приватности, до «Скоро вернусь» (поверх заглушек
+/// не рисуются). Без файлов: эмодзи и цифры рисуются Core Text из системного шрифта в кешируемые картинки,
+/// частицы — фигурами Core Graphics прямо в кадр, без лишнего буфера и прохода GPU: слой из сотни частиц
+/// через Core Image стоил ~20 мс на кадр 720p, рисование в кадр — доли миллисекунды. Каждый кадр анимации —
+/// функция времени от начала реакции, поэтому кадры по подставным часам предсказуемы. Пока реакций нет,
+/// кадр не трогается и ничего не стоит.
+///
+/// Место реакции — в долях кадра источника (как точки рук); nil — снизу по центру (кадр вебки, а рука перед
+/// Kinect: координаты не совпадают).
+public final class ReactionRenderer: @unchecked Sendable {
+    /// Место реакции без руки: снизу по центру (доли выхода, начало слева сверху).
+    public static let fixedPosition = CGPoint(x: 0.5, y: 0.78)
+
+    private let lock = NSLock()
+    private let clock: @Sendable () -> TimeInterval
+    // Только на потоке обработки.
+    private var images: [String: CGImage] = [:]
+    // Под `lock`.
+    private var reactions: [Reaction] = []
+
+    public convenience init() {
+        self.init { ProcessInfo.processInfo.systemUptime }
+    }
+
+    /// `clock` — время в секундах (как `systemUptime`); для тестов.
+    init(clock: @escaping @Sendable () -> TimeInterval) {
+        self.clock = clock
+    }
+
+    /// Запустить реакцию; `position` — доли кадра источника (начало слева сверху), nil — снизу по центру;
+    /// `mirrored` — эмодзи отражён по горизонтали (👍 под другую руку). С любого потока.
+    public func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool = false) {
+        let now = clock()
+        lock.withLock {
+            reactions.removeAll { $0.isFinished(now: now) }
+            reactions.append(Reaction(kind: kind, position: position, mirrored: mirrored, start: now,
+                                      seed: UInt64(reactions.count + 1)))
+        }
+    }
+
+    /// Идёт хоть одна реакция.
+    public var isActive: Bool {
+        let now = clock()
+        return lock.withLock { reactions.contains { !$0.isFinished(now: now) } }
+    }
+
+    /// Рисует реакции прямо в `buffer` (BGRA) и возвращает его же. `sourceSize` — размер кадра источника, чтобы
+    /// перевести место руки в кадр выхода. Только на потоке обработки.
+    @discardableResult
+    public func render(_ buffer: CVPixelBuffer, sourceSize: CGSize) -> CVPixelBuffer {
+        let now = clock()
+        let current = lock.withLock { () -> [Reaction] in
+            reactions.removeAll { $0.isFinished(now: now) }
+            return reactions
+        }
+        guard !current.isEmpty else {
+            return buffer
+        }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                          | CGBitmapInfo.byteOrder32Little.rawValue)
+        else {
+            return buffer
+        }
+        let canvas = Canvas(width: Double(width), height: Double(height), sourceSize: sourceSize)
+        for reaction in current {
+            draw(reaction, time: now - reaction.start, canvas: canvas, in: context)
+        }
+        return buffer
+    }
+}
+
+// MARK: - Private
+
+private extension ReactionRenderer {
+    struct Reaction {
+        let kind: ReactionKind
+        let position: CGPoint?
+        let mirrored: Bool
+        let start: TimeInterval
+        let seed: UInt64
+
+        func isFinished(now: TimeInterval) -> Bool {
+            now - start >= kind.duration
+        }
+    }
+
+    /// Кадр выхода: перевод мест из долей кадра источника, единица размера — высота кадра.
+    struct Canvas {
+        let width: Double
+        let height: Double
+        let sourceSize: CGSize
+
+        /// Место реакции в пикселях выхода (y снизу, как у Core Graphics), не ближе 12 % высоты к краям.
+        func point(_ position: CGPoint?) -> CGPoint {
+            var visible = ReactionRenderer.fixedPosition
+            if let position, sourceSize.width > 0, sourceSize.height > 0 {
+                let crop = FrameGeometry.aspectFillCrop(sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height),
+                                                        targetWidth: Int(width), targetHeight: Int(height))
+                visible = CGPoint(x: (position.x * sourceSize.width - crop.minX) / crop.width,
+                                  y: (position.y * sourceSize.height - crop.minY) / crop.height)
+            }
+            let margin = 0.12 * height
+            return CGPoint(x: min(max(visible.x * width, margin), width - margin),
+                           y: min(max((1 - visible.y) * height, margin), height - margin))
+        }
+    }
+
+    /// Детерминированный генератор для разлёта частиц (одна и та же реакция — одни и те же кадры).
+    struct Random {
+        var state: UInt64
+
+        mutating func next() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+
+        mutating func next(_ range: ClosedRange<Double>) -> Double {
+            range.lowerBound + next() * (range.upperBound - range.lowerBound)
+        }
+    }
+
+    /// Кадр одной реакции: где она, сколько прошло с начала, единица размера (высота кадра), гашение к концу.
+    struct Moment {
+        let center: CGPoint
+        let time: Double
+        let unit: Double
+        let fadeOut: Double
+    }
+
+    /// Строка для рисования: эмодзи или цифра; размер — высота строки в пикселях выхода.
+    struct Glyph {
+        let text: String
+        let size: Double
+        var outlined = false
+        var mirrored = false
+    }
+
+    static let confettiColors: [CGColor] = [
+        CGColor(red: 0.98, green: 0.36, blue: 0.36, alpha: 1), CGColor(red: 0.99, green: 0.78, blue: 0.2, alpha: 1),
+        CGColor(red: 0.3, green: 0.8, blue: 0.45, alpha: 1), CGColor(red: 0.3, green: 0.6, blue: 0.98, alpha: 1),
+        CGColor(red: 0.75, green: 0.45, blue: 0.95, alpha: 1),
+    ]
+
+    func draw(_ reaction: Reaction, time: Double, canvas: Canvas, in context: CGContext) {
+        let center = canvas.point(reaction.position)
+        let unit = canvas.height
+        var random = Random(state: reaction.seed &* 0x9E37_79B9_7F4A_7C15 &+ 1)
+        let moment = Moment(center: center, time: time, unit: unit,
+                            fadeOut: min(max((reaction.kind.duration - time) / 0.5, 0), 1))
+        switch reaction.kind {
+        case .thumbsUp:
+            drawSparks(moment, random: &random, in: context)
+            let lift = CGPoint(x: center.x, y: center.y + unit * 0.05 * time)
+            drawSprite(Glyph(text: "👍", size: unit * 0.3, mirrored: reaction.mirrored), at: lift, scale: Self.popScale(time),
+                       alpha: moment.fadeOut, in: context)
+        case .confetti:
+            drawConfetti(moment, random: &random, in: context)
+        case .hearts:
+            drawHearts(moment, random: &random, in: context)
+        case .number(let value):
+            let alpha = min(max((reaction.kind.duration - time) / 0.4, 0), 1)
+            drawSprite(Glyph(text: "\(value)", size: unit * 0.32, outlined: true), at: center, scale: Self.popScale(time),
+                       alpha: alpha, in: context)
+        }
+    }
+
+    /// Появление с отскоком за 0,25 с: 0 → 1,15 → 1.
+    static func popScale(_ time: Double) -> Double {
+        let progress = min(max(time / 0.25, 0), 1)
+        let overshoot = 1.7
+        let shifted = progress - 1
+        return 1 + (overshoot + 1) * shifted * shifted * shifted + overshoot * shifted * shifted
+    }
+
+    /// Вспышка золотых частиц от руки за 1,2 с.
+    func drawSparks(_ moment: Moment, random: inout Random, in context: CGContext) {
+        let center = moment.center, time = moment.time, unit = moment.unit
+        let life = 1.2
+        guard time < life else {
+            return
+        }
+        context.setFillColor(CGColor(red: 1, green: 0.85, blue: 0.3, alpha: 1 - time / life))
+        for index in 0 ..< 18 {
+            let angle = Double(index) / 18 * 2 * .pi + random.next(-0.15 ... 0.15)
+            let distance = unit * random.next(0.25 ... 0.45) * (1 - pow(1 - time / life, 2))
+            let size = unit * random.next(0.008 ... 0.016)
+            context.fillEllipse(in: CGRect(x: center.x + cos(angle) * distance - size / 2,
+                                           y: center.y + sin(angle) * distance - size / 2, width: size, height: size))
+        }
+    }
+
+    /// Конфетти: вылетают вверх от руки и падают с вращением.
+    func drawConfetti(_ moment: Moment, random: inout Random, in context: CGContext) {
+        let center = moment.center, time = moment.time, unit = moment.unit, alpha = moment.fadeOut
+        guard alpha > 0 else {
+            return
+        }
+        context.saveGState()
+        context.setAlpha(alpha)
+        let piece = CGRect(x: -unit * 0.008, y: -unit * 0.015, width: unit * 0.016, height: unit * 0.03)
+        for index in 0 ..< 50 {
+            let velocity = CGVector(dx: unit * random.next(-0.45 ... 0.45), dy: unit * random.next(0.45 ... 1))
+            let spin = random.next(-8 ... 8)
+            let point = CGPoint(x: center.x + velocity.dx * time, y: center.y + velocity.dy * time - unit * 0.6 * time * time)
+            context.saveGState()
+            context.translateBy(x: point.x, y: point.y)
+            context.rotate(by: spin * time)
+            context.setFillColor(Self.confettiColors[index % Self.confettiColors.count])
+            context.fill(piece)
+            context.restoreGState()
+        }
+        context.restoreGState()
+    }
+
+    /// Сердца по очереди всплывают из точки между руками, покачиваясь, и гаснут.
+    func drawHearts(_ moment: Moment, random: inout Random, in context: CGContext) {
+        let center = moment.center, time = moment.time, unit = moment.unit
+        let life = 1.6
+        for index in 0 ..< 12 {
+            let delay = Double(index) * 0.12
+            let sway = random.next(0.03 ... 0.07), phase = random.next(0 ... 2 * .pi), size = random.next(0.06 ... 0.11)
+            let age = time - delay
+            guard age >= 0, age < life else {
+                continue
+            }
+            let point = CGPoint(x: center.x + unit * sway * sin(age * 4 + phase), y: center.y + unit * 0.35 * age)
+            let alpha = min(age / 0.15, 1) * min((life - age) / 0.5, 1)
+            drawSprite(Glyph(text: "❤️", size: unit * size), at: point, scale: 1, alpha: alpha, in: context)
+        }
+    }
+
+    /// Эмодзи или цифра по центру в `point`.
+    func drawSprite(_ glyph: Glyph, at point: CGPoint, scale: Double, alpha: Double, in context: CGContext) {
+        // Картинка кешируется с шагом 8 пикселей: разные размеры частиц не плодят кеш.
+        let pixels = max((glyph.size / 8).rounded() * 8, 8)
+        let key = "\(glyph.text)|\(Int(pixels))|\(glyph.outlined)"
+        guard alpha > 0, scale > 0.01,
+              let image = image(key: key, make: { Self.textImage(glyph.text, size: pixels, outlined: glyph.outlined) })
+        else {
+            return
+        }
+        let factor = scale * glyph.size / pixels
+        let width = Double(image.width) * factor, height = Double(image.height) * factor
+        context.saveGState()
+        context.setAlpha(alpha)
+        context.translateBy(x: point.x, y: point.y)
+        if glyph.mirrored {
+            context.scaleBy(x: -1, y: 1)
+        }
+        context.draw(image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
+        context.restoreGState()
+    }
+
+    func image(key: String, make: () -> CGImage?) -> CGImage? {
+        if let cached = images[key] {
+            return cached
+        }
+        let image = make()
+        images[key] = image
+        return image
+    }
+
+    /// Строка Core Text системным шрифтом (эмодзи — из системного шрифта эмодзи) в картинку с прозрачным фоном.
+    /// `outlined` — белые цифры с тёмной тенью, чтобы читались на любом фоне.
+    static func textImage(_ text: String, size: Double, outlined: Bool) -> CGImage? {
+        let font = CTFontCreateUIFontForLanguage(.system, size, nil)
+            .map { CTFontCreateCopyWithSymbolicTraits($0, size, nil, .traitBold, .traitBold) ?? $0 }
+        var attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
+        ]
+        if let font {
+            attributes[NSAttributedString.Key(kCTFontAttributeName as String)] = font
+        }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let pad = size * 0.12
+        let width = Int((bounds.width + pad * 2).rounded(.up)), height = Int((bounds.height + pad * 2).rounded(.up))
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else {
+            return nil
+        }
+        if outlined {
+            context.setShadow(offset: .zero, blur: size * 0.08, color: CGColor(gray: 0, alpha: 0.9))
+        }
+        context.textPosition = CGPoint(x: pad - bounds.minX, y: pad - bounds.minY)
+        CTLineDraw(line, context)
+        return context.makeImage()
+    }
+}

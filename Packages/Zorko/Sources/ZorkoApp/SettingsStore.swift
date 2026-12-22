@@ -51,6 +51,12 @@ public final class SettingsStore {
         get { load(PlaceholderSettings.self, forKey: Keys.placeholders) ?? PlaceholderSettings() }
         set { save(newValue, forKey: Keys.placeholders) }
     }
+
+    /// Жесты в кадре.
+    public var gestures: GestureSettings {
+        get { load(GestureSettings.self, forKey: Keys.gestures) ?? GestureSettings() }
+        set { save(newValue, forKey: Keys.gestures) }
+    }
 }
 
 // MARK: - Private
@@ -63,6 +69,7 @@ private extension SettingsStore {
         static let recordingIndicator = "kinect.recordingIndicator"
         static let effects = "effects.settings"
         static let placeholders = "placeholders.settings"
+        static let gestures = "gestures.settings"
     }
 
     func save(_ value: some Encodable, forKey key: String) {
