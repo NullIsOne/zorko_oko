@@ -109,7 +109,7 @@ let package = Package(
         .testTarget(name: "ZorkoVisionTests", dependencies: ["ZorkoVision", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoProcessingTests", dependencies: ["ZorkoProcessing", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoGesturesTests", dependencies: ["ZorkoGestures", "ZorkoTestSupport"]),
-        .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoTestSupport", "ZvonkoTestSupport"]),
+        .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoGestures", "ZorkoTestSupport", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoInputTests", dependencies: ["ZvonkoInput", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoInputKinectTests", dependencies: ["ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoProcessingTests", dependencies: ["ZvonkoProcessing", "ZvonkoTestSupport"]),

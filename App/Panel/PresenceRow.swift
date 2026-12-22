@@ -1,6 +1,5 @@
 import SwiftUI
 import ZorkoApp
-import ZorkoCore
 
 /// Строка «Скоро вернусь» в панели: состояние и кнопка «Я отошёл / Я здесь».
 struct PresenceRow: View {
@@ -64,15 +63,7 @@ struct PresenceDebugOverlay: View {
 
     /// Рамка в долях кадра источника → в долях превью (кадрирование по центру до 16:9).
     func visible(_ box: CGRect) -> CGRect {
-        guard inputSize.width > 0, inputSize.height > 0 else {
-            return box
-        }
-        let crop = FrameGeometry.aspectFillCrop(sourceWidth: Int(inputSize.width), sourceHeight: Int(inputSize.height),
-                                                targetWidth: 16, targetHeight: 9)
-        let x = crop.minX / inputSize.width, y = crop.minY / inputSize.height
-        let width = crop.width / inputSize.width, height = crop.height / inputSize.height
-        return CGRect(x: (box.minX - x) / width, y: (box.minY - y) / height,
-                      width: box.width / width, height: box.height / height)
+        PreviewCrop(inputSize: inputSize).rect(box)
     }
 
     var label: String {

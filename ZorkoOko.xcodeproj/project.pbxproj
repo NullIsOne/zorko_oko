@@ -16,6 +16,7 @@
 		A10000000000000000000108 /* ZvonkoMicPlugIn.driver in Embed Zvonko Microphone */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* ZvonkoMicPlugIn.driver */; };
 		A10000000000000000000109 /* ZvonkoOutput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000307 /* ZvonkoOutput */; };
 		A1000000000000000000010A /* ZvonkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000308 /* ZvonkoProcessing */; };
+		A1000000000000000000010B /* ZorkoGestures in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000309 /* ZorkoGestures */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -107,6 +108,7 @@
 				A10000000000000000000107 /* ZvonkoKit in Frameworks */,
 				A10000000000000000000109 /* ZvonkoOutput in Frameworks */,
 				A1000000000000000000010A /* ZvonkoProcessing in Frameworks */,
+				A1000000000000000000010B /* ZorkoGestures in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -210,6 +212,7 @@
 				A10000000000000000000306 /* ZvonkoKit */,
 				A10000000000000000000307 /* ZvonkoOutput */,
 				A10000000000000000000308 /* ZvonkoProcessing */,
+				A10000000000000000000309 /* ZorkoGestures */,
 			);
 			productName = ZorkoOko;
 			productReference = A10000000000000000000020 /* ZorkoOko.app */;
@@ -702,6 +705,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
 			productName = ZvonkoProcessing;
+		};
+		A10000000000000000000309 /* ZorkoGestures */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZorkoGestures;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

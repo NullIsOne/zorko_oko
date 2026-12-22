@@ -1,6 +1,7 @@
 import Foundation
 import os
 import ZorkoCore
+import ZorkoGestures
 import ZorkoInput
 import ZorkoInputKinect
 import ZorkoKinectDevice
@@ -29,6 +30,8 @@ public final class AppContainer {
     public let audio: AudioContainer
     /// Установка OBS и пошаговое включение OBS Virtual Camera (мост картинки).
     public let obs: ObsInstaller
+    /// Жесты в кадре: руки, активная зона, распознавание.
+    public let gestures: GestureController
 
     private let pipeline: FramePipeline
 
@@ -68,6 +71,13 @@ public final class AppContainer {
         self.placeholders = placeholders
         let presence = PresenceController(target: pipeline, placeholders: placeholders, detector: detector)
         self.presence = presence
+        let gestures = GestureController(store: settings, analyzer: hands)
+        self.gestures = gestures
+        // Руки от Vision (и глубина Kinect для зоны) — только пока включены жесты.
+        effects.gesturesNeedHands = gestures.needsHands
+        gestures.onNeedsHandsChange = { [weak effects] needsHands in
+            effects?.gesturesNeedHands = needsHands
+        }
         // Глубина Kinect для порога расстояния детектора — только пока включена автоматика.
         effects.presenceNeedsDepth = placeholders.settings.autoAway
         placeholders.onChange = { [weak presence, weak effects, weak placeholders] in

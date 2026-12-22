@@ -1,0 +1,30 @@
+import ZorkoGestures
+
+/// Настройки жестов из окна «Эффекты». Хранятся в `SettingsStore` как JSON; новые поля читаются
+/// с умолчаниями, поэтому настройки прошлых версий не теряются. По умолчанию жесты выключены:
+/// без них нагрузка как в 0.4.
+public struct GestureSettings: Codable, Equatable, Sendable {
+    public static let holdTimeRange: ClosedRange<Double> = 0.2 ... 1
+
+    public var enabled = false
+    /// Сколько поза должна продержаться в активной зоне, с («чувствительность»).
+    public var holdTime = GestureConfiguration.defaultHoldTime
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, holdTime
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = GestureSettings()
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
+        holdTime = try container.decodeIfPresent(Double.self, forKey: .holdTime) ?? defaults.holdTime
+    }
+
+    /// Пороги распознавателя по этим настройкам.
+    public var configuration: GestureConfiguration {
+        GestureConfiguration(holdTime: min(max(holdTime, Self.holdTimeRange.lowerBound), Self.holdTimeRange.upperBound))
+    }
+}
