@@ -57,13 +57,23 @@ public struct HandPose: Sendable, Equatable, Codable {
     public var chirality: Chirality
     /// Глубина ладони, м (Kinect: медиана вокруг запястья и середины ладони); nil — нет глубины.
     public var depth: Double?
+    /// Глубина кончиков пальцев кроме большого, м (медиана вокруг найденных кончиков): насколько пальцы
+    /// направлены к камере или от неё — для ладони, лежащей горизонтально. nil — нет глубины или записи до этого поля.
+    public var tipDepth: Double?
+    /// Глубина запястья и костяшек указательного и мизинца, м (медиана в маленьких квадратах): три точки
+    /// плоскости ладони — по ним видно, лежит ладонь или стоит, даже когда камера смотрит сверху.
+    /// nil — нет глубины или запись до этого поля.
+    public var palmPlane: PalmPlaneDepth?
 
-    public init(points: [BodyPoint], confidence: Double = 1, chirality: Chirality = .unknown, depth: Double? = nil) {
+    public init(points: [BodyPoint], confidence: Double = 1, chirality: Chirality = .unknown, depth: Double? = nil,
+                tipDepth: Double? = nil, palmPlane: PalmPlaneDepth? = nil) {
         precondition(points.count == Joint.allCases.count, "у руки 21 точка")
         self.points = points
         self.confidence = confidence
         self.chirality = chirality
         self.depth = depth
+        self.tipDepth = tipDepth
+        self.palmPlane = palmPlane
     }
 
     public subscript(joint: Joint) -> BodyPoint {
@@ -101,14 +111,18 @@ public struct BodyAnchors: Sendable, Equatable, Codable {
     public var nose: BodyPoint
     /// Глубина тела, м (Kinect: медиана по торсу); nil — нет глубины.
     public var depth: Double?
+    /// Запястья и локти скелета тела: какая рука левая, а какая правая, когда Vision путает это у самой руки.
+    /// nil — запись до этих полей.
+    public var arms: BodyArms?
 
     public init(leftShoulder: BodyPoint, rightShoulder: BodyPoint, neck: BodyPoint = .missing,
-                nose: BodyPoint = .missing, depth: Double? = nil) {
+                nose: BodyPoint = .missing, depth: Double? = nil, arms: BodyArms? = nil) {
         self.leftShoulder = leftShoulder
         self.rightShoulder = rightShoulder
         self.neck = neck
         self.nose = nose
         self.depth = depth
+        self.arms = arms
     }
 
     /// Ширина плеч в долях ширины кадра; 0 — плеч не нашли.
@@ -158,5 +172,34 @@ public struct HandsObservation: Sendable, Equatable, Codable {
         self.hands = hands
         self.body = body
         self.aspect = aspect
+    }
+}
+
+/// Запястья и локти скелета тела (стороны — как у Vision: левая рука человека).
+public struct BodyArms: Sendable, Equatable, Codable {
+    public var leftWrist: BodyPoint
+    public var rightWrist: BodyPoint
+    public var leftElbow: BodyPoint
+    public var rightElbow: BodyPoint
+
+    public init(leftWrist: BodyPoint = .missing, rightWrist: BodyPoint = .missing,
+                leftElbow: BodyPoint = .missing, rightElbow: BodyPoint = .missing) {
+        self.leftWrist = leftWrist
+        self.rightWrist = rightWrist
+        self.leftElbow = leftElbow
+        self.rightElbow = rightElbow
+    }
+}
+
+/// Глубина трёх точек плоскости ладони, м; nil — в квадрате не нашлось глубины.
+public struct PalmPlaneDepth: Sendable, Equatable, Codable {
+    public var wrist: Double?
+    public var indexKnuckle: Double?
+    public var littleKnuckle: Double?
+
+    public init(wrist: Double? = nil, indexKnuckle: Double? = nil, littleKnuckle: Double? = nil) {
+        self.wrist = wrist
+        self.indexKnuckle = indexKnuckle
+        self.littleKnuckle = littleKnuckle
     }
 }

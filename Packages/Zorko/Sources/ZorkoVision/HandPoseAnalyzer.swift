@@ -123,8 +123,10 @@ public final class HandPoseAnalyzer: FrameAnalyzer, @unchecked Sendable {
 
     /// Глубина ладони и торса из карты глубины, совмещённой с кадром.
     /// Ладонь — медиана в квадратах вокруг запястья и середины ладони (сторона — половина ладони, но не меньше
-    /// 3 точек глубины): так в замер не попадают фон между пальцами и сами пальцы. Торс — по прямоугольнику
-    /// под плечами (без краёв), 70-й процентиль: рука перед грудью ближе тела и закрывает часть торса,
+    /// 3 точек глубины): так в замер не попадают фон между пальцами и сами пальцы. Кончики пальцев — медиана
+    /// в маленьких квадратах (шестая часть ладони, не меньше 3 точек) вокруг найденных кончиков кроме большого;
+    /// такими же квадратами — запястье и костяшки указательного и мизинца (плоскость ладони). Торс — по
+    /// прямоугольнику под плечами (без краёв), 70-й процентиль: рука перед грудью ближе тела и закрывает часть торса,
     /// а медиана при этом съехала бы на руку.
     public static func withDepth(_ detection: Detection, depth: DepthFrame?, aspect: Double) -> Detection {
         guard let depth else {
@@ -138,6 +140,11 @@ public final class HandPoseAnalyzer: FrameAnalyzer, @unchecked Sendable {
             let centers = [hand[.wrist].cgPoint, hand.palmCenter]
             let squares = centers.map { CGRect(x: $0.x - side / 2, y: $0.y - side / 2, width: side, height: side) }
             result.hands[index].depth = depth.medianMeters(in: squares)
+            let tipSide = max(hand.palmSize(aspect: aspect) / 6, minimumSide)
+            let tips = [HandPose.Joint.indexTip, .middleTip, .ringTip, .littleTip].map { hand[$0] }.filter(\.isFound)
+            let tipSquares = tips.map { CGRect(x: $0.x - tipSide / 2, y: $0.y - tipSide / 2, width: tipSide, height: tipSide) }
+            result.hands[index].tipDepth = tipSquares.isEmpty ? nil : depth.medianMeters(in: tipSquares)
+            result.hands[index].palmPlane = palmPlane(of: hand, depth: depth, side: tipSide)
         }
         if let torso = result.body?.torso {
             result.body?.depth = depth.percentileMeters(in: [torso.insetBy(dx: torso.width * 0.1, dy: 0)],
@@ -198,6 +205,20 @@ private extension HandPoseAnalyzer {
         return HandPose(points: points, confidence: Double(observation.confidence), chirality: chirality)
     }
 
+    /// Глубина запястья и костяшек указательного и мизинца — медиана в квадрате со стороной `side` вокруг каждой.
+    static func palmPlane(of hand: HandPose, depth: DepthFrame, side: Double) -> PalmPlaneDepth? {
+        func around(_ joint: HandPose.Joint) -> Double? {
+            let point = hand[joint]
+            guard point.isFound else {
+                return nil
+            }
+            return depth.medianMeters(in: CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side))
+        }
+        let plane = PalmPlaneDepth(wrist: around(.wrist), indexKnuckle: around(.indexMCP),
+                                   littleKnuckle: around(.littleMCP))
+        return plane == PalmPlaneDepth() ? nil : plane
+    }
+
     static func body(from observation: VNHumanBodyPoseObservation) -> BodyAnchors? {
         guard let recognized = try? observation.recognizedPoints(.all) else {
             return nil
@@ -208,8 +229,10 @@ private extension HandPoseAnalyzer {
             }
             return framePoint(point.location, confidence: Double(point.confidence))
         }
+        let arms = BodyArms(leftWrist: point(.leftWrist), rightWrist: point(.rightWrist),
+                            leftElbow: point(.leftElbow), rightElbow: point(.rightElbow))
         let body = BodyAnchors(leftShoulder: point(.leftShoulder), rightShoulder: point(.rightShoulder),
-                               neck: point(.neck), nose: point(.nose))
+                               neck: point(.neck), nose: point(.nose), arms: arms)
         return body.center == nil ? nil : body
     }
 

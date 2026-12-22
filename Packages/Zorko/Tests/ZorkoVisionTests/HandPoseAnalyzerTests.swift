@@ -73,6 +73,46 @@ import ZorkoTestSupport
         #expect(oneShoulder.torso == nil)
     }
 
+    /// Глубина кончиков пальцев — у кончиков: пальцы, направленные к камере, ближе ладони.
+    @Test func fingertipDepth() {
+        let hand = SyntheticHands.palm(wrist: CGPoint(x: 0.45, y: 0.75), size: 0.12)
+        let palm = hand.palmCenter
+        let tips = [HandPose.Joint.indexTip, .middleTip, .ringTip, .littleTip].map { hand[$0] }
+        let top = tips.map(\.y).min() ?? 0, bottom = tips.map(\.y).max() ?? 0
+        let frame = depth([
+            (CGRect(x: palm.x - 0.08, y: palm.y - 0.1, width: 0.16, height: 0.25), 700),
+            (CGRect(x: 0.3, y: top - 0.03, width: 0.3, height: bottom - top + 0.06), 620),
+        ])
+        let detection = HandPoseAnalyzer.withDepth(.init(hands: [hand], body: nil), depth: frame, aspect: 4.0 / 3)
+        #expect(detection.hands[0].depth == 0.7)
+        #expect(detection.hands[0].tipDepth == 0.62)
+        let noDepth = HandPoseAnalyzer.withDepth(.init(hands: [hand], body: nil), depth: nil, aspect: 4.0 / 3)
+        #expect(noDepth.hands[0].tipDepth == nil)
+    }
+
+    /// Плоскость ладони — глубина у запястья и костяшек: ладонь, наклонённая от камеры к пальцам, дальше у костяшек.
+    @Test func palmPlaneDepth() throws {
+        let hand = SyntheticHands.palm(wrist: CGPoint(x: 0.45, y: 0.75), size: 0.2)
+        // Глубина растёт снизу вверх по кадру: 1 м внизу, 2 м вверху.
+        let width = 64, height = 48
+        let mm = (0 ..< width * height).map { UInt16(2000 - 1000 * (Double($0 / width) + 0.5) / Double(height)) }
+        let frame = DepthFrame(width: width, height: height, millimeters: mm)
+        let detection = HandPoseAnalyzer.withDepth(.init(hands: [hand], body: nil), depth: frame, aspect: 4.0 / 3)
+        let plane = try #require(detection.hands[0].palmPlane)
+        let wrist = try #require(plane.wrist), index = try #require(plane.indexKnuckle)
+        let little = try #require(plane.littleKnuckle)
+        #expect(abs(wrist - (2 - hand[.wrist].y)) < 0.03)
+        #expect(abs(index - (2 - hand[.indexMCP].y)) < 0.03)
+        #expect(index > wrist + 0.05 && little > wrist + 0.05)
+        let noDepth = HandPoseAnalyzer.withDepth(.init(hands: [hand], body: nil), depth: nil, aspect: 4.0 / 3)
+        #expect(noDepth.hands[0].palmPlane == nil)
+        // Запись до этого поля читается: плоскости нет.
+        var json = try #require(String(data: JSONEncoder().encode(hand), encoding: .utf8))
+        json = json.replacingOccurrences(of: ",\"palmPlane\":null", with: "")
+        let old = try JSONDecoder().decode(HandPose.self, from: Data(json.utf8))
+        #expect(old.palmPlane == nil)
+    }
+
     /// Без `.hands` (жесты выключены) Vision не запускается; с ними — не чаще 15 раз в секунду по подставным часам,
     /// результат прикладывается к кадру и уходит в `onObservation`.
     @Test func runsOnlyWhenRequestedAndRateLimited() throws {

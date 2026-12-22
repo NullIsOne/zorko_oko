@@ -78,8 +78,11 @@ public struct GestureStep: Sendable, Equatable {
     public var holdProgress: Double = 0
     /// Почему поза сейчас не срабатывает; nil — поза сработала или позы нет.
     public var block: GestureBlock?
-    /// Сработавший жест, который всё ещё держат.
+    /// Сработавший жест, который всё ещё держат (место и размер — из этого кадра).
     public var held: GestureCandidate?
+    /// Почему раскрытая ладонь, лежащая почти горизонтально, — не «предмет на ладони»: тыльная сторона вверх
+    /// или наклонена. nil — такой ладони нет или она годится.
+    public var palmBlock: GestureBlock?
     public var events: [GestureEvent] = []
     /// Позы, отсечённые к этому кадру (поза кончилась, а жест не сработал).
     public var rejections: [GestureRejection] = []
@@ -122,6 +125,10 @@ public struct GestureRecognizer: Sendable {
     public static let maximumHoldDrift = 0.15
     /// Пауза после свайпа в любую сторону, с: обратный ход руки после свайпа — не свайп назад.
     public static let swipeCooldown = 1.0
+    /// Зазор бургера до срабатывания поменялся больше этого (доли высоты кадра, около половины ладони) — руки ещё
+    /// сходятся или идут к хлопку: удержание начинается заново. Середина между руками при этом стоит на месте,
+    /// и `maximumHoldDrift` такого не видит.
+    public static let maximumBurgerChange = 0.075
 
     public var configuration: GestureConfiguration
     public let zone: any ActiveZone
@@ -161,10 +168,19 @@ public struct GestureRecognizer: Sendable {
         step.pose = Self.candidate(Self.shown(step.hands).filter { $0.shape != nil }, configuration: configuration,
                                    aspect: observation.aspect)
         step.candidate = Self.candidate(step.hands.filter(\.counts), configuration: configuration, aspect: observation.aspect)
+        let shown = Self.shown(step.hands)
+        if configuration.enabled.contains(.palmItem), shown.count == 1,
+           case .rejected(let reason) = Self.palmUp(shown[0], aspect: observation.aspect) {
+            step.palmBlock = reason
+        }
+        // Рука в зоне, но не понять, лежит ладонь или стоит (или Vision потерял её точки): кадр удержание не продолжает
+        // и не рвёт — в долю кадров с позой не идёт. Внизу кадра так бывает через кадр (запись 16:53).
+        let inZone = step.hands.filter { $0.zone.isInside }
+        let neutral = step.candidate == nil && !inZone.isEmpty && inZone.allSatisfy { Self.isUnclear($0, aspect: observation.aspect) }
         if step.candidate == nil, step.pose != nil {
             step.block = Self.outsideBlock(step.hands)
         }
-        updateHold(&step, aspect: observation.aspect)
+        updateHold(&step, aspect: observation.aspect, neutral: neutral)
         updateSwipe(&step, aspect: observation.aspect)
         updateEpisode(&step)
         return step
@@ -181,6 +197,8 @@ private extension GestureRecognizer {
         var fired = false
         /// Где поза была в начале удержания и насколько от него отходила (доли высоты кадра).
         var origin: CGPoint
+        /// Зазор бургера в начале удержания.
+        var originSize: Double?
         var drift = 0.0
         /// Кадров с начала удержания и в скольких из них поза была.
         var frames = 1
@@ -279,17 +297,21 @@ private extension GestureRecognizer {
         return .notHeld
     }
 
-    mutating func updateHold(_ step: inout GestureStep, aspect: Double) {
+    /// Позы в кадре нет: пропуск дольше `dropoutGrace` кончает удержание; кадр, где не понять, лежит ладонь или стоит,
+    /// в долю кадров не идёт.
+    mutating func missed(at time: Double, neutral: Bool) {
+        if let current = hold, time - current.lastSeen > Self.dropoutGrace {
+            hold = nil
+        } else if !neutral {
+            hold?.frames += 1
+        }
+    }
+
+    mutating func updateHold(_ step: inout GestureStep, aspect: Double, neutral: Bool) {
         let time = step.time
         if let candidate = step.candidate {
-            if var current = hold, current.candidate.isSame(as: candidate) {
-                current.lastSeen = time
-                current.candidate.position = candidate.position
-                current.drift = max(current.drift, candidate.position.distance(to: current.origin, aspect: aspect))
-                current.frames += 1
-                current.seen += 1
-                current.pending = nil
-                hold = current
+            if let current = hold, current.candidate.isSame(as: candidate) {
+                hold = Self.continued(current, with: candidate, time: time, aspect: aspect)
             } else if var current = hold, time - current.lastSeen <= Self.dropoutGrace {
                 // Другая поза на кадр-другой — мигание распознавания, как пропуск: удержание (и сработавший
                 // жест) не сбрасывается. Иначе после паузы тот же жест срабатывает второй раз (запись 22.12:
@@ -300,12 +322,11 @@ private extension GestureRecognizer {
                 hold = current
             } else {
                 let start = hold?.pending.flatMap { $0.candidate.isSame(as: candidate) ? $0.start : nil } ?? time
-                hold = Hold(candidate: candidate, start: start, lastSeen: time, origin: candidate.position)
+                hold = Hold(candidate: candidate, start: start, lastSeen: time, origin: candidate.position,
+                            originSize: candidate.size)
             }
-        } else if let current = hold, time - current.lastSeen > Self.dropoutGrace {
-            hold = nil
         } else {
-            hold?.frames += 1
+            missed(at: time, neutral: neutral)
         }
         guard var current = hold else {
             return
@@ -361,6 +382,35 @@ private extension GestureRecognizer {
         step.block = nil
     }
 
+    /// Та же поза ещё кадр: место, размер, отход от начала.
+    static func continued(_ hold: Hold, with candidate: GestureCandidate, time: Double, aspect: Double) -> Hold {
+        var current = hold
+        current.lastSeen = time
+        current.candidate.position = candidate.position
+        current.candidate.size = candidate.size
+        current.drift = max(current.drift, candidate.position.distance(to: current.origin, aspect: aspect))
+        let palmMoved = !current.fired && candidate.gesture == .palmItem && current.drift > maximumHoldDrift
+        if burgerResizing(current, candidate) || palmMoved {
+            // Зазор меняется — руки ещё сходятся (или идут к хлопку): удержание заново с этого кадра. Ладонь вверх
+            // ушла с места — тоже: иначе удержание, начатое на ходу, так и висело «рука движется» и предмет не
+            // появлялся, даже когда рука останавливалась (запись 17:03).
+            current = Hold(candidate: candidate, start: time, lastSeen: time, origin: candidate.position,
+                           originSize: candidate.size)
+        }
+        current.frames += 1
+        current.seen += 1
+        current.pending = nil
+        return current
+    }
+
+    /// Бургер ещё не сработал, а зазор между ладонями ушёл от начального больше `maximumBurgerChange`.
+    static func burgerResizing(_ hold: Hold, _ candidate: GestureCandidate) -> Bool {
+        guard !hold.fired, candidate.gesture == .burger, let size = candidate.size, let origin = hold.originSize else {
+            return false
+        }
+        return abs(size - origin) > maximumBurgerChange
+    }
+
     mutating func updateEpisode(_ step: inout GestureStep) {
         let time = step.time
         if var current = episode, let pose = step.pose, current.candidate.isSame(as: pose) {
@@ -400,7 +450,7 @@ private extension GestureRecognizer {
         func rank(_ block: GestureBlock?) -> Int {
             switch block {
             case .cooldown: 4
-            case .notHeld, .moving: 3
+            case .notHeld, .moving, .backUp, .tilted: 3
             case .handTooSmall: 2
             case .outOfZone: 1
             case nil: 0
@@ -420,6 +470,12 @@ private extension GestureRecognizer {
         if hands.count == 2, enabled.contains(.heart), let heart = heartPosition(hands[0].pose, hands[1].pose, aspect: aspect) {
             return GestureCandidate(gesture: .heart, position: heart)
         }
+        if hands.count == 2, enabled.contains(.burger), let burger = burger(hands[0].pose, hands[1].pose, aspect: aspect) {
+            return GestureCandidate(gesture: .burger, position: burger.center, size: burger.span)
+        }
+        if hands.count == 1, enabled.contains(.palmItem), case .palmUp(let center, let size) = palmUp(hands[0], aspect: aspect) {
+            return GestureCandidate(gesture: .palmItem, position: center, size: size)
+        }
         let named = shapes.map { namedGesture($0.kind) }
         if let gesture = named[0], named.allSatisfy({ $0 == gesture }), enabled.contains(gesture) {
             let knucklesLeft = gesture == .thumbsUp ? knucklesLeft(hands[0].pose) : nil
@@ -433,10 +489,32 @@ private extension GestureRecognizer {
         let edgeOn = hands.contains { hand in
             HandShape.palmFacing(hand.pose, aspect: aspect).map { abs($0) < edgeOnFacing } ?? false
         }
-        guard enabled.contains(.count), count > 0, !thumbsOnly, !edgeOn else {
+        // Цифры — только стоящая рука: лежащая ладонь вверх или вниз — не счёт (запись 16:53: «4» на лежащей ладони).
+        // Кулак с большим пальцем (👍 в «6») лежит на боку, но палец смотрит вверх — его не проверяем.
+        let upright = hands.allSatisfy { hand in
+            guard hand.shape?.extended.dropFirst().contains(true) == true else {
+                return true
+            }
+            return PalmOrientation.of(hand, aspect: aspect) == .standing
+        }
+        guard enabled.contains(.count), count > 0, !thumbsOnly, !edgeOn, upright else {
             return nil
         }
         return GestureCandidate(gesture: .count, count: count, position: position)
+    }
+
+    /// Не понять, лежит ладонь или стоит: формы нет, рука с пальцами ни лежит, ни стоит (или наклонена).
+    static func isUnclear(_ hand: HandReading, aspect: Double) -> Bool {
+        guard let shape = hand.shape else {
+            return true
+        }
+        if shape.extended.dropFirst().contains(true), !PalmOrientation.of(hand, aspect: aspect).isClear {
+            return true
+        }
+        switch palmUp(hand, aspect: aspect) {
+        case .unclear, .rejected(.tilted): return true
+        default: return false
+        }
     }
 
     /// Основание среднего пальца левее запястья.
@@ -477,6 +555,84 @@ private extension GestureRecognizer {
         }
         return first.palmCenter.midpoint(with: second.palmCenter)
     }
+
+    /// Ладонь вверх — что решили по руке.
+    enum PalmUp {
+        case palmUp(center: CGPoint, size: Double)
+        case rejected(GestureBlock)
+        /// Не раскрытая или стоит — к «предмету на ладони» отношения не имеет.
+        case notFlat
+        /// Лежит, но не понять, ладонь вверх или тыльная сторона.
+        case unclear
+    }
+
+    /// «Предмет на ладони»: пальцы (не меньше трёх кроме большого) разогнуты, ладонь лежит горизонтально
+    /// (`PalmOrientation`, с глубиной Kinect — по нормали плоскости ладони). Какая это рука и какая сторона вверх —
+    /// не важно. Стоящая ладонь (счёт «5») сюда не попадает; наклонённая — отказ «наклонена».
+    static func palmUp(_ hand: HandReading, aspect: Double) -> PalmUp {
+        guard let shape = hand.shape, shape.extended[1...].filter({ $0 }).count >= 3 else {
+            return .notFlat
+        }
+        switch PalmOrientation.of(hand, aspect: aspect) {
+        case .standing, .sideways: return .notFlat
+        case .tilted: return .rejected(.tilted)
+        case .unknown: return .unclear
+        case .lying: break
+        }
+        let found = PalmUp.palmUp(center: hand.pose.palmCenter, size: hand.pose.palmSize(aspect: aspect))
+        if PalmOrientation.normalTilt(hand.pose, aspect: aspect) != nil {
+            return found
+        }
+        // Без плоскости по глубине ладонь «лежит» по кадру. Видна во всю площадь — это может быть и ладонь к камере
+        // пальцами вбок (если пальцы не к камере): не понять. Сторону (ладонь или тыльная) не смотрим — её знак
+        // зависит от того, какой рукой Vision посчитал руку, а он путает это у лежащей ладони.
+        guard let facing = HandShape.palmFacing(hand.pose, aspect: aspect) else {
+            return .unclear
+        }
+        let towardCamera = both(hand.pose.depth, hand.pose.tipDepth).map {
+            (palmUpTowardCamera ... PalmOrientation.maximumDepthSpread).contains($0 - $1)
+        } ?? false
+        return abs(facing) > palmUpMaximumFacing && !towardCamera ? .notFlat : found
+    }
+
+    /// Без плоскости по глубине: `palmFacing` по модулю больше этого — ладонь видна во всю площадь, лежит ли она,
+    /// по кадру не понять. Ладонь к камере перед свайпом на записи 15:28 — 0,65–0,69 при пальцах вбок-вверх на 30°.
+    static var palmUpMaximumFacing: Double { 0.6 }
+    /// Кончики ближе ладони на столько, м, — пальцы направлены к камере.
+    static var palmUpTowardCamera: Double { 0.04 }
+
+    /// «Бургер»: две ладони на одной высоте с зазором — не меньше `burgerMinimumSpan` и не больше
+    /// `burgerMaximumSpan` ладоней по горизонтали, обе ребром к камере (ладони смотрят друг на друга), руки
+    /// разные, кончики указательных не сведены (иначе это сердечко). Середина и расстояние между ладонями.
+    static func burger(_ first: HandPose, _ second: HandPose, aspect: Double) -> (center: CGPoint, span: Double)? {
+        let palm = (first.palmSize(aspect: aspect) + second.palmSize(aspect: aspect)) / 2
+        let apart = abs(first.palmCenter.x - second.palmCenter.x) * aspect
+        let level = abs(first.palmCenter.y - second.palmCenter.y)
+        guard palm > 0, (palm * burgerMinimumSpan ... palm * burgerMaximumSpan).contains(apart), level <= palm * 0.8 else {
+            return nil
+        }
+        if first.chirality != .unknown, first.chirality == second.chirality {
+            return nil
+        }
+        let edgeOn = [first, second].allSatisfy { hand in
+            HandShape.palmFacing(hand, aspect: aspect).map { abs($0) <= burgerFacing } ?? false
+        }
+        let indexes = (first[.indexTip], second[.indexTip])
+        let touching = indexes.0.isFound && indexes.1.isFound
+            && indexes.0.cgPoint.distance(to: indexes.1.cgPoint, aspect: aspect) < palm * burgerGap
+        guard edgeOn, !touching else {
+            return nil
+        }
+        return (first.palmCenter.midpoint(with: second.palmCenter), apart)
+    }
+
+    /// Расстояние между ладонями бургера, в ладонях.
+    static var burgerMinimumSpan: Double { 0.9 }
+    static var burgerMaximumSpan: Double { 3 }
+    /// Ладонь «ребром», если `palmFacing` по модулю не больше этого.
+    static var burgerFacing: Double { 0.35 }
+    /// Кончики указательных ближе этого (в ладонях) — сведены, это сердечко.
+    static var burgerGap: Double { 0.6 }
 
     /// Рука ребром к камере, если `HandShape.palmFacing` по модулю меньше этого.
     static var edgeOnFacing: Double { 0.15 }
