@@ -1,8 +1,9 @@
+import AppKit
 import SwiftUI
 import ZorkoApp
 
 /// Раздел «Жесты» окна «Эффекты»: включить жесты и чувствительность (время удержания).
-/// В отладочной сборке — счётчик срабатываний и отказов за сеанс.
+/// В отладочной сборке — «Запись жестов для разбора» и счётчик срабатываний и отказов за сеанс.
 struct GesturesSection: View {
     @Bindable var viewModel: GesturesViewModel
 
@@ -35,8 +36,32 @@ struct GesturesSection: View {
 // MARK: - Private
 
 private extension GesturesSection {
+    /// Запись только чисел (позы рук, тело, глубина, решения) в JSON в выбранную папку; видео не пишется.
     @ViewBuilder
     var debugRows: some View {
+        HStack {
+            Text(viewModel.recordingStatus ?? "Запись жестов для разбора")
+                .monospacedDigit()
+            Spacer()
+            if viewModel.isRecording {
+                Button("Стоп") {
+                    viewModel.stopRecording()
+                    chooseFolder()
+                }
+            } else {
+                Button("Записать") { viewModel.startRecording() }
+                    .disabled(!viewModel.canRecord)
+                if viewModel.pendingRecording != nil {
+                    Button("Сохранить…") { chooseFolder() }
+                }
+            }
+        }
+        if let message = viewModel.recordingMessage {
+            Text(message)
+                .font(.caption)
+                .textSelection(.enabled)
+                .foregroundStyle(.secondary)
+        }
         DisclosureGroup("Счётчик сеанса") {
             if viewModel.tallyLines.isEmpty {
                 Text("Пока ничего")
@@ -49,5 +74,18 @@ private extension GesturesSection {
             }
             Button("Сбросить") { viewModel.resetTallies() }
         }
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = "Папка для записи жестов (не в репозитории)"
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        viewModel.savePendingRecording(to: url)
     }
 }

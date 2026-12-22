@@ -40,6 +40,8 @@ public final class GestureController {
     public private(set) var lastStep: GestureStep?
     /// Срабатывания и отказы по жестам за сеанс, ключ — `GestureCandidate.label`.
     public private(set) var tallies: [String: GestureTally] = [:]
+    /// Идёт «Запись жестов для разбора»: сколько секунд записано; nil — не идёт.
+    public private(set) var recordedSeconds: Double?
 
     /// Жест сработал.
     @ObservationIgnored public var onEvent: ((GestureEvent) -> Void)?
@@ -50,6 +52,7 @@ public final class GestureController {
     @ObservationIgnored private let analyzer: HandPoseAnalyzer?
     @ObservationIgnored private var recognizer: GestureRecognizer
     @ObservationIgnored private var lastTimingLogAt: TimeInterval = -.infinity
+    @ObservationIgnored private var recorder: GestureRecorder?
 
     /// `analyzer` — nil в тестах (наблюдения подаются через `observe`).
     public init(store: SettingsStore, analyzer: HandPoseAnalyzer?) {
@@ -78,6 +81,13 @@ public final class GestureController {
         }
         let step = recognizer.process(observation)
         lastStep = step
+        if recorder != nil {
+            recorder?.append(observation, step: step)
+            recordedSeconds = recorder?.recording.duration
+            if recorder?.isFull == true {
+                Self.log.notice("gesture recording reached limit")
+            }
+        }
         for event in step.events {
             tallies[event.candidate.label, default: GestureTally(label: event.candidate.label)].fired += 1
             let position = String(format: "%.2f, %.2f", event.candidate.position.x, event.candidate.position.y)
@@ -100,6 +110,35 @@ public final class GestureController {
     public func resetTallies() {
         tallies = [:]
     }
+
+    /// Начать «Запись жестов для разбора» (только числа, без видео). Пишется, пока жесты включены.
+    public func startRecording() {
+        recorder = GestureRecorder(configuration: settings.configuration)
+        recordedSeconds = 0
+        Self.log.notice("gesture recording started")
+    }
+
+    /// Закончить запись; nil — запись не шла.
+    public func stopRecording() -> GestureRecording? {
+        defer {
+            recorder = nil
+            recordedSeconds = nil
+        }
+        if let recording = recorder?.recording {
+            Self.log.notice("gesture recording stopped, \(recording.frames.count) frames")
+        }
+        return recorder?.recording
+    }
+
+    /// Сохранить запись в папку (вне репозитория) как gestures-ГГГГММДД-ЧЧММСС.json; возвращает путь.
+    public nonisolated static func save(_ recording: GestureRecording, to folder: URL) throws -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let url = folder.appendingPathComponent("gestures-\(formatter.string(from: recording.created)).json")
+        try recording.encoded().write(to: url, options: .atomic)
+        return url
+    }
 }
 
 // MARK: - Private
@@ -111,6 +150,9 @@ private extension GestureController {
         recognizer.configuration = settings.configuration
         if !settings.enabled {
             lastStep = nil
+            if recorder != nil {
+                Self.log.notice("gestures off during recording, frames kept")
+            }
             recognizer = GestureRecognizer(configuration: settings.configuration)
         }
         onNeedsHandsChange?(needsHands)

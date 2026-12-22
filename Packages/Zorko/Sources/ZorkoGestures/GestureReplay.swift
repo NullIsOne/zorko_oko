@@ -1,0 +1,93 @@
+import Foundation
+import ZorkoCore
+
+/// Офлайн-прогон распознавателя по «Записи жестов для разбора»: тот же код, что вживую, с порогами записи
+/// или своими. Считает срабатывания по жестам и отказы по причинам; на записи обычного разговора
+/// срабатываний должно быть 0, на записи жестов — не меньше 9 из 10.
+public enum GestureReplay {
+    /// Отказ с подробностями для отчёта: сколько держалась поза и насколько ладонь была ближе тела.
+    public struct NearMiss: Sendable, Equatable {
+        public var rejection: GestureRejection
+        /// Самое большое «ладонь ближе тела» за позу, м; nil — глубины не было.
+        public var maximumAhead: Double?
+    }
+
+    public struct Report: Sendable, Equatable {
+        public var frames = 0
+        public var duration = 0.0
+        /// Время первого кадра: в отчёте время отказов — от начала записи.
+        public var start = 0.0
+        /// Сработавшие жесты по `GestureCandidate.label`.
+        public var fired: [String: Int] = [:]
+        public var events: [GestureEvent] = []
+        public var nearMisses: [NearMiss] = []
+
+        /// Отказы по жесту и причине.
+        public var rejected: [String: [GestureBlock: Int]] {
+            nearMisses.reduce(into: [:]) { result, miss in
+                result[miss.rejection.candidate.label, default: [:]][miss.rejection.reason, default: 0] += 1
+            }
+        }
+
+        public var firedTotal: Int { fired.values.reduce(0, +) }
+    }
+
+    public static func run(_ recording: GestureRecording, configuration: GestureConfiguration? = nil,
+                           zone: any ActiveZone = DepthActiveZone()) -> Report {
+        var recognizer = GestureRecognizer(configuration: configuration ?? recording.configuration, zone: zone)
+        var report = Report(frames: recording.frames.count, duration: recording.duration,
+                            start: recording.frames.first?.observation.time ?? 0)
+        var episode: (label: String, ahead: Double?)?
+        var closedAhead: Double?
+        for frame in recording.frames {
+            let step = recognizer.process(frame.observation)
+            let label = step.pose?.label
+            let ahead = step.hands.filter { $0.shape != nil }.compactMap(\.ahead).max()
+            if let current = episode, current.label == label {
+                episode = (current.label, [current.ahead, ahead].compactMap { $0 }.max())
+            } else {
+                // Отказ по позе приходит, когда поза кончилась (иногда через несколько кадров), — с её глубиной.
+                if let current = episode {
+                    closedAhead = current.ahead
+                }
+                episode = label.map { ($0, ahead) }
+            }
+            for event in step.events {
+                report.fired[event.candidate.label, default: 0] += 1
+                report.events.append(event)
+            }
+            report.nearMisses += step.rejections.map { NearMiss(rejection: $0, maximumAhead: closedAhead) }
+        }
+        return report
+    }
+
+    /// Отчёт текстом: срабатывания, отказы по причинам и самые близкие к срабатыванию позы.
+    public static func text(_ report: Report, title: String, holdTime: Double = GestureConfiguration.defaultHoldTime) -> String {
+        var lines = ["## \(title)", String(format: "%d кадров, %.0f с", report.frames, report.duration)]
+        lines.append("Сработало: \(report.firedTotal)" + (report.fired.isEmpty ? "" : " — " + format(report.fired)))
+        for (label, reasons) in report.rejected.sorted(by: { $0.key < $1.key }) {
+            let parts = reasons.sorted { $0.value > $1.value }.map { "\($0.key.label) \($0.value)" }
+            lines.append("Отсечено \(label): \(parts.joined(separator: ", "))")
+        }
+        let close = report.nearMisses.filter { $0.rejection.duration >= holdTime }
+            .sorted { ($0.maximumAhead ?? -1) > ($1.maximumAhead ?? -1) }.prefix(10)
+        if !close.isEmpty {
+            lines.append("Почти дотянули (поза держалась не меньше удержания):")
+            for miss in close {
+                let ahead = miss.maximumAhead.map { String(format: ", ладонь ближе тела на %.0f см", $0 * 100) } ?? ""
+                let timing = String(format: "%.1f с: ", miss.rejection.time - report.start)
+                let duration = String(format: " %.2f с — ", miss.rejection.duration)
+                lines.append("  " + timing + miss.rejection.candidate.label + duration + miss.rejection.reason.label + ahead)
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+// MARK: - Private
+
+private extension GestureReplay {
+    static func format(_ counts: [String: Int]) -> String {
+        counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+    }
+}

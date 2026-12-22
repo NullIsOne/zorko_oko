@@ -10,6 +10,10 @@ public final class GesturesViewModel {
 
     /// Превью «Скелет»: руки, тело и зона поверх превью (только в окне, в звонок не идёт).
     public var showsSkeleton = false
+    /// Остановленная, но ещё не сохранённая «Запись жестов для разбора».
+    public private(set) var pendingRecording: GestureRecording?
+    /// Что с записью: сколько записано, куда сохранено или почему не сохранилось.
+    public private(set) var recordingMessage: String?
 
     @ObservationIgnored private let gestures: GestureController
     @ObservationIgnored private let effects: EffectsController
@@ -68,6 +72,47 @@ public final class GesturesViewModel {
 
     public func resetTallies() {
         gestures.resetTallies()
+    }
+
+    // MARK: - Запись жестов для разбора
+
+    public var isRecording: Bool { gestures.recordedSeconds != nil }
+
+    /// Писать можно, пока жесты включены и источник — Kinect.
+    public var canRecord: Bool { enabled && available && !isRecording }
+
+    /// «Запись 1:05» во время записи.
+    public var recordingStatus: String? {
+        gestures.recordedSeconds.map { seconds in
+            String(format: "Запись %d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+        }
+    }
+
+    public func startRecording() {
+        pendingRecording = nil
+        recordingMessage = nil
+        gestures.startRecording()
+    }
+
+    /// Остановить запись; дальше — выбор папки и `savePendingRecording`.
+    public func stopRecording() {
+        pendingRecording = gestures.stopRecording()
+        if let recording = pendingRecording {
+            recordingMessage = String(format: "Записано %.0f с, %d кадров — выберите папку", recording.duration,
+                                      recording.frames.count)
+        }
+    }
+
+    public func savePendingRecording(to folder: URL) {
+        guard let recording = pendingRecording else {
+            return
+        }
+        do {
+            recordingMessage = "Сохранено: \(try GestureController.save(recording, to: folder).path)"
+            pendingRecording = nil
+        } catch {
+            recordingMessage = "Не сохранилось: \(error.localizedDescription)"
+        }
     }
 
     /// «поза ✌️ · пальцев 2 · 0,20/0,30 с · не удержан» — для «Скелета». Поза первой: она и сработает,

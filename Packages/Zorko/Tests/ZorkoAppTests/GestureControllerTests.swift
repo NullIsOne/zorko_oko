@@ -118,3 +118,39 @@ final class GesturesFixture {
             == "поза 5 · пальцев 5 · вне зоны: рука не вынесена вперёд · тело 100 см")
     }
 }
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct GestureRecordingTests {
+    /// Запись идёт, пока её не остановят; сохраняется в выбранную папку только числами (JSON).
+    @Test func recordAndSave() throws {
+        let fixture = GesturesFixture()
+        let gestures = fixture.gestures
+        let viewModel = GesturesViewModel(gestures: gestures, effects: fixture.effects.effects,
+                                          output: OutputController(pipeline: FramePipeline(sink: FakeFrameSink()),
+                                                                   settings: fixture.effects.store))
+        fixture.effects.effects.sourceChanged(hasDepth: true, isInfrared: false)
+        #expect(!viewModel.canRecord)
+        viewModel.enabled = true
+        #expect(viewModel.canRecord)
+        viewModel.startRecording()
+        #expect(viewModel.isRecording)
+        fixture.feed([SyntheticHands.thumbsUp(depth: 0.7)], seconds: 1)
+        #expect(viewModel.recordingStatus == "Запись 0:00")
+        viewModel.stopRecording()
+        #expect(!viewModel.isRecording)
+        let recording = try #require(viewModel.pendingRecording)
+        #expect(recording.frames.count == 15)
+        #expect(recording.frames.flatMap(\.decision.events).map(\.candidate.label) == ["👍"])
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zorko-gestures-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        viewModel.savePendingRecording(to: folder)
+        #expect(viewModel.pendingRecording == nil)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(files.count == 1)
+        #expect(files.first?.lastPathComponent.hasPrefix("gestures-") == true)
+        let saved = try GestureRecording.decode(try Data(contentsOf: try #require(files.first)))
+        #expect(saved.frames.count == 15)
+    }
+}
