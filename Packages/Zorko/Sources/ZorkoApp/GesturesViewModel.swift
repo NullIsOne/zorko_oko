@@ -89,6 +89,7 @@ public final class GesturesViewModel {
         case .swipeLeft: "⬅️ Свайп влево"
         case .swipeRight: "➡️ Свайп вправо"
         case .burger: "🍔 Бургер в руках"
+        case .clap: "👏 Хлопок"
         case .palmItem: "🫴 Что-то на ладошке"
         }
     }
@@ -263,6 +264,9 @@ public final class GesturesViewModel {
         }
         if let palm = step.palmBlock {
             parts.append("🫴 " + palm.label)
+        }
+        if let clap = step.clapBlock {
+            parts.append("👏 " + clap.label)
         }
         if let depth = step.body?.depth {
             parts.append(String(format: "тело %.0f см", depth * 100))

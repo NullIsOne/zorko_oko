@@ -84,7 +84,9 @@ public final class AppContainer {
         self.placeholders = placeholders
         let presence = PresenceController(target: pipeline, placeholders: placeholders, detector: detector)
         self.presence = presence
-        let gestures = GestureController(store: settings, analyzer: hands)
+        let gestures = GestureController(store: settings, analyzer: hands) { [audio] in
+            audio.sources.state == .running
+        }
         self.gestures = gestures
         // Руки от Vision (и глубина Kinect для зоны) — только пока включены жесты. При вебке Kinect работает
         // датчиком жестов в фоне: его кадры только распознаются.
@@ -214,6 +216,10 @@ private extension AppContainer {
         let framePipeline = pipeline
         audio.controller.onLevel = { level in
             framePipeline.setAudioLevel(level)
+        }
+        // Хлопок ладонями подтверждается пиком звука.
+        audio.controller.onOnset = { [weak self] time in
+            self?.gestures.noteSoundOnset(time)
         }
         output.onBrightness = { [weak self] brightness in
             self?.effects.brightnessChanged(brightness)

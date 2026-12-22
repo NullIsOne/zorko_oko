@@ -16,6 +16,8 @@ public enum Gesture: String, Sendable, Codable, CaseIterable, Hashable {
     case burger
     /// «Что-то на ладошке»: ладонь вверх, параллельно полу — над ней выбранный эмодзи или картинка.
     case palmItem
+    /// Хлопок ладонями: руки быстро сошлись и разошлись (с микрофоном — и громкий пик звука).
+    case clap
 }
 
 /// Распознанный жест: что, сколько пальцев (для счёта) и где.
@@ -56,6 +58,7 @@ public struct GestureCandidate: Sendable, Equatable, Codable {
         case .swipeRight: "➡️"
         case .burger: "🍔"
         case .palmItem: "🫴"
+        case .clap: "👏"
         }
     }
 }
@@ -89,6 +92,12 @@ public enum GestureBlock: Sendable, Hashable, Codable {
     case backUp
     /// Ладонь наклонена: для «предмета на ладони» она должна лежать параллельно полу.
     case tilted
+    /// Руки сошлись, но медленно — не хлопок.
+    case slowClap
+    /// Руки сошлись и не разошлись — не хлопок (сложили ладони).
+    case notApart
+    /// Микрофон работает, а пика звука у касания нет.
+    case noClapSound
 
     /// Для журнала и превью.
     public var label: String {
@@ -103,6 +112,9 @@ public enum GestureBlock: Sendable, Hashable, Codable {
         case .moving: "рука движется"
         case .backUp: "тыльная сторона вверх"
         case .tilted: "ладонь наклонена"
+        case .slowClap: "сошлись медленно"
+        case .notApart: "ладони не разошлись"
+        case .noClapSound: "нет звука хлопка"
         }
     }
 }

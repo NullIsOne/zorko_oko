@@ -166,12 +166,15 @@ public struct HandsObservation: Sendable, Equatable, Codable {
     public var body: BodyAnchors?
     /// Ширина к высоте кадра — чтобы расстояния по x и y сравнивались в одной мере.
     public var aspect: Double
+    /// Звук для хлопка; nil — микрофон не работает (или запись до этого поля).
+    public var sound: SoundCue?
 
-    public init(time: Double, hands: [HandPose], body: BodyAnchors?, aspect: Double) {
+    public init(time: Double, hands: [HandPose], body: BodyAnchors?, aspect: Double, sound: SoundCue? = nil) {
         self.time = time
         self.hands = hands
         self.body = body
         self.aspect = aspect
+        self.sound = sound
     }
 }
 
@@ -201,5 +204,15 @@ public struct PalmPlaneDepth: Sendable, Equatable, Codable {
         self.wrist = wrist
         self.indexKnuckle = indexKnuckle
         self.littleKnuckle = littleKnuckle
+    }
+}
+
+/// Резкие пики громкости микрофона (хлопок, стук) за последние секунды — чтобы подтвердить хлопок звуком.
+public struct SoundCue: Sendable, Equatable, Codable {
+    /// Когда начинались пики, по часам хоста (как `HandsObservation.time`), с.
+    public var onsets: [Double]
+
+    public init(onsets: [Double] = []) {
+        self.onsets = onsets
     }
 }

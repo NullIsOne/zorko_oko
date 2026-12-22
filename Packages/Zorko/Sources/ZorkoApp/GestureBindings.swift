@@ -4,12 +4,13 @@ import ZorkoProcessing
 /// Что делает жест. Список расширяемый: в 0.6 добавятся микрофон, видео и слайды. Хранится строкой;
 /// незнакомое значение (настройки из более новой версии) читается как своя анимация.
 public enum GestureAction: String, Codable, CaseIterable, Sendable {
-    /// Своя анимация жеста: 👍, конфетти у ✌️, сердца у сердечка, цифра у счёта, 👈 или 👉 у свайпа;
-    /// у бургера и предмета на ладони — то, что держится в кадре, пока держат жест.
+    /// Своя анимация жеста: 👍, конфетти у ✌️, сердца у сердечка, цифра у счёта, 👈 или 👉 у свайпа, салют
+    /// у хлопка; у бургера и предмета на ладони — то, что держится в кадре, пока держат жест.
     case ownAnimation
     case thumbsUp
     case confetti
     case hearts
+    case fireworks
     case nextCamera
     case previousCamera
     /// Следующий эффект фона по кругу: выкл → размытие → замена → удаление.
@@ -28,6 +29,7 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .thumbsUp: "Анимация 👍"
         case .confetti: "Конфетти"
         case .hearts: "Сердца"
+        case .fireworks: "Салют"
         case .nextCamera: "Следующая камера"
         case .previousCamera: "Предыдущая камера"
         case .nextEffect: "Следующий эффект"
@@ -45,6 +47,7 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .thumbsUp: .thumbsUp
         case .confetti: .confetti
         case .hearts: .hearts
+        case .fireworks: .fireworks
         case .nextCamera, .previousCamera, .nextEffect, .away, .drawing, .clearDrawing, .nothing: nil
         }
     }
@@ -59,6 +62,7 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         // Свайп вправо (у пользователя) в кадре идёт влево.
         case .swipeLeft: .swipe(leftInFrame: false)
         case .swipeRight: .swipe(leftInFrame: true)
+        case .clap: .fireworks
         case .burger, .palmItem: nil
         }
     }
@@ -121,7 +125,7 @@ public struct GestureBindings: Codable, Equatable, Sendable {
         switch gesture {
         case .swipeLeft: GestureBinding(action: .previousCamera)
         case .swipeRight: GestureBinding(action: .nextCamera)
-        case .thumbsUp, .victory, .heart, .count, .burger, .palmItem: GestureBinding()
+        case .thumbsUp, .victory, .heart, .count, .burger, .palmItem, .clap: GestureBinding()
         }
     }
 

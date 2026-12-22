@@ -83,6 +83,8 @@ public struct GestureStep: Sendable, Equatable {
     /// Почему раскрытая ладонь, лежащая почти горизонтально, — не «предмет на ладони»: тыльная сторона вверх
     /// или наклонена. nil — такой ладони нет или она годится.
     public var palmBlock: GestureBlock?
+    /// Почему последний хлопок не засчитан (держится `clapBlockTime` после отказа); nil — отказа не было.
+    public var clapBlock: GestureBlock?
     public var events: [GestureEvent] = []
     /// Позы, отсечённые к этому кадру (поза кончилась, а жест не сработал).
     public var rejections: [GestureRejection] = []
@@ -125,10 +127,17 @@ public struct GestureRecognizer: Sendable {
     public static let maximumHoldDrift = 0.15
     /// Пауза после свайпа в любую сторону, с: обратный ход руки после свайпа — не свайп назад.
     public static let swipeCooldown = 1.0
+    /// Свайп — жест одной руки: пока обе руки в зоне и ещё столько после, с (самый долгий свайп), свайп не
+    /// засчитывается. На записи 16:17 руки разводились между хлопками, и одна из них дала ➡️.
+    public static let swipeTwoHandsGuard = SwipeDetector.durationRange.upperBound
     /// Зазор бургера до срабатывания поменялся больше этого (доли высоты кадра, около половины ладони) — руки ещё
     /// сходятся или идут к хлопку: удержание начинается заново. Середина между руками при этом стоит на месте,
     /// и `maximumHoldDrift` такого не видит.
     public static let maximumBurgerChange = 0.075
+    /// Пауза после хлопка, с; свайпа после хлопка — столько же.
+    public static let clapCooldown = 1.5
+    /// Сколько показывать в превью, почему хлопок не засчитан, с.
+    public static let clapBlockTime = 2.0
 
     public var configuration: GestureConfiguration
     public let zone: any ActiveZone
@@ -140,6 +149,11 @@ public struct GestureRecognizer: Sendable {
     private var hold: Hold?
     private var swipe = SwipeDetector()
     private var lastSwipe: Double?
+    /// Когда в зоне последний раз были обе руки.
+    private var lastTwoHands: Double?
+    private var clap = ClapDetector()
+    private var lastClap: Double?
+    private var lastClapBlock: (reason: GestureBlock, time: Double)?
     private var episode: Episode?
     /// Когда жест (с числом пальцев) срабатывал в последний раз.
     private var lastFired: [String: Double] = [:]
@@ -182,6 +196,7 @@ public struct GestureRecognizer: Sendable {
         }
         updateHold(&step, aspect: observation.aspect, neutral: neutral)
         updateSwipe(&step, aspect: observation.aspect)
+        updateClap(&step, aspect: observation.aspect, sound: observation.sound)
         updateEpisode(&step)
         return step
     }
@@ -368,6 +383,16 @@ private extension GestureRecognizer {
 
     /// Свайп раскрытой ладонью в зоне; сработавший свайп сбрасывает удержание «5».
     mutating func updateSwipe(_ step: inout GestureStep, aspect: Double) {
+        if step.hands.filter({ $0.zone.isInside }).count >= 2 {
+            lastTwoHands = step.time
+        }
+        let twoHands = lastTwoHands.map { step.time - $0 <= Self.swipeTwoHandsGuard } ?? false
+        let afterClap = lastClap.map { step.time - $0 < Self.clapCooldown } ?? false
+        guard !twoHands, !afterClap else {
+            // Руки сходятся к хлопку, разводятся после него или держат жест двумя руками — путь начинается заново.
+            swipe.reset()
+            return
+        }
         guard let candidate = swipe.process(step.hands, time: step.time, aspect: aspect),
               configuration.enabled.contains(candidate.gesture) else {
             return
@@ -411,6 +436,32 @@ private extension GestureRecognizer {
         return abs(size - origin) > maximumBurgerChange
     }
 
+    mutating func updateClap(_ step: inout GestureStep, aspect: Double, sound: SoundCue?) {
+        guard configuration.enabled.contains(.clap) else {
+            return
+        }
+        switch clap.process(step.hands, time: step.time, aspect: aspect, sound: sound) {
+        case .clap(let candidate):
+            if let last = lastClap, step.time - last < Self.clapCooldown {
+                step.rejections.append(GestureRejection(candidate: candidate, reason: .cooldown, duration: 0, time: step.time))
+            } else {
+                lastClap = step.time
+                step.events.append(GestureEvent(candidate: candidate, time: step.time))
+                hold = nil
+                step.holdProgress = 0
+                step.block = nil
+            }
+        case .rejected(let candidate, let reason, let duration):
+            step.rejections.append(GestureRejection(candidate: candidate, reason: reason, duration: duration, time: step.time))
+            lastClapBlock = (reason, step.time)
+        case nil:
+            break
+        }
+        if let block = lastClapBlock, step.time - block.time <= Self.clapBlockTime {
+            step.clapBlock = block.reason
+        }
+    }
+
     mutating func updateEpisode(_ step: inout GestureStep) {
         let time = step.time
         if var current = episode, let pose = step.pose, current.candidate.isSame(as: pose) {
@@ -450,7 +501,7 @@ private extension GestureRecognizer {
         func rank(_ block: GestureBlock?) -> Int {
             switch block {
             case .cooldown: 4
-            case .notHeld, .moving, .backUp, .tilted: 3
+            case .notHeld, .moving, .backUp, .tilted, .slowClap, .notApart, .noClapSound: 3
             case .handTooSmall: 2
             case .outOfZone: 1
             case nil: 0

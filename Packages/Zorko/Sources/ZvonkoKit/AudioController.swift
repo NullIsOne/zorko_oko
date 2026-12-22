@@ -57,6 +57,8 @@ public final class AudioController {
     public private(set) var direction: SoundDirection?
     /// Куда смотрит луч, °; nil — луча нет.
     public private(set) var beam: Double?
+    /// Последний резкий пик (часы хоста).
+    @ObservationIgnored private var lastOnset: TimeInterval?
 
     /// Положение головы для луча «за мной»; задаёт приложение с картинкой (Zorko Oko).
     public var headDirection: (any HeadDirectionProvider)? {
@@ -66,6 +68,8 @@ public final class AudioController {
     /// Громкость после чистки и автоусиления — для приватности в такт речи (шаг 7): уровень речи у любого
     /// источника одинаковый, Kinect с −58 dBFS тоже пульсирует. На главном потоке.
     @ObservationIgnored public var onLevel: ((AudioLevel) -> Void)?
+    /// Резкий пик громкости (хлопок, стук) — время начала по часам хоста; для хлопка ладонями. На главном потоке.
+    @ObservationIgnored public var onOnset: ((TimeInterval) -> Void)?
 
     @ObservationIgnored public let processor: AudioProcessor
 
@@ -108,6 +112,10 @@ private extension AudioController {
         }
         if levels.beam != beam {
             beam = levels.beam
+        }
+        if let onset = levels.onset, onset != lastOnset {
+            lastOnset = onset
+            onOnset?(onset)
         }
         onLevel?(levels.speech)
     }

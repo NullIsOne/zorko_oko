@@ -93,7 +93,7 @@ public final class GestureActions {
         case .drawing: drawing?.toggleDrawing()
         case .clearDrawing: drawing?.clearDrawing()
         // Бургер и предмет на ладони держатся в кадре — это `update`.
-        case .ownAnimation, .thumbsUp, .confetti, .hearts, .nothing: break
+        case .ownAnimation, .thumbsUp, .confetti, .hearts, .fireworks, .nothing: break
         }
     }
 }

@@ -116,6 +116,29 @@ final class GesturesFixture {
                                                           aspect: 4.0 / 3))
         #expect(GesturesViewModel.status(outside, holdTime: 0.3)
             == "поза 5 · пальцев 5 · вне зоны: рука не вынесена вперёд · тело 100 см")
+        var fresh = GestureRecognizer()
+        var clap = fresh.process(HandsObservation(time: 0, hands: [], body: nil, aspect: 4.0 / 3))
+        clap.clapBlock = GestureBlock.noClapSound
+        #expect(GesturesViewModel.status(clap, holdTime: 0.3) == "рук нет · 👏 нет звука хлопка")
+    }
+
+    /// Пики звука прикладываются к наблюдениям, только пока микрофон работает, старые забываются, и всё это
+    /// попадает в запись жестов.
+    @Test func soundOnsetsForClap() throws {
+        let effects = EffectsFixture()
+        let microphone = Box(true)
+        let gestures = GestureController(store: effects.store, analyzer: nil) { microphone.value }
+        gestures.settings.enabled = true
+        gestures.startRecording()
+        let body = SyntheticHands.body(depth: 1.0)
+        gestures.noteSoundOnset(0.05)
+        gestures.observe(HandsObservation(time: 0.1, hands: [], body: body, aspect: 4.0 / 3))
+        gestures.noteSoundOnset(3)
+        gestures.observe(HandsObservation(time: 3.1, hands: [], body: body, aspect: 4.0 / 3))
+        microphone.value = false
+        gestures.observe(HandsObservation(time: 3.2, hands: [], body: body, aspect: 4.0 / 3))
+        let recording = try #require(gestures.stopRecording())
+        #expect(recording.frames.map(\.observation.sound) == [SoundCue(onsets: [0.05]), SoundCue(onsets: [3]), nil])
     }
 }
 

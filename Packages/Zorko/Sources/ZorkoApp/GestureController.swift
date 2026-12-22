@@ -52,16 +52,24 @@ public final class GestureController {
 
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored private let analyzer: HandPoseAnalyzer?
+    /// Работает ли микрофон: тогда хлопок подтверждается пиком звука.
+    @ObservationIgnored private let soundAvailable: () -> Bool
+    /// Резкие пики звука (часы хоста) за последние `soundMemory` секунд.
+    @ObservationIgnored private var soundOnsets: [Double] = []
     @ObservationIgnored private var recognizer: GestureRecognizer
     @ObservationIgnored private var lastTimingLogAt: TimeInterval = -.infinity
     @ObservationIgnored private var recorder: GestureRecorder?
     /// Ладонь лежит, но не годится для предмета: с какого момента, почему и записано ли в журнал.
     @ObservationIgnored private var palmBlock: (reason: GestureBlock, start: Double, logged: Bool)?
 
-    /// `analyzer` — nil в тестах (наблюдения подаются через `observe`).
-    public init(store: SettingsStore, analyzer: HandPoseAnalyzer?) {
+    /// Сколько помнить пики звука, с.
+    public static let soundMemory = 2.0
+
+    /// `analyzer` — nil в тестах (наблюдения подаются через `observe`); `soundAvailable` — работает ли микрофон.
+    public init(store: SettingsStore, analyzer: HandPoseAnalyzer?, soundAvailable: @escaping () -> Bool = { false }) {
         self.store = store
         self.analyzer = analyzer
+        self.soundAvailable = soundAvailable
         let settings = store.gestures
         self.settings = settings
         recognizer = GestureRecognizer(configuration: settings.configuration)
@@ -78,10 +86,21 @@ public final class GestureController {
     /// Нужны ли руки от Vision.
     public var needsHands: Bool { settings.enabled }
 
-    /// Результат распознавания рук (с очереди анализатора — уже на главном).
+    /// Резкий пик звука (хлопок, стук) от микрофона — время начала по часам хоста.
+    public func noteSoundOnset(_ time: TimeInterval) {
+        soundOnsets.append(time)
+        soundOnsets.removeAll { time - $0 > Self.soundMemory }
+    }
+
+    /// Результат распознавания рук (с очереди анализатора — уже на главном). Пики звука прикладываются к наблюдению
+    /// (и попадают в запись жестов), если микрофон работает.
     public func observe(_ observation: HandsObservation) {
         guard settings.enabled else {
             return
+        }
+        var observation = observation
+        if observation.sound == nil, soundAvailable() {
+            observation.sound = SoundCue(onsets: soundOnsets.filter { abs(observation.time - $0) <= Self.soundMemory })
         }
         let step = recognizer.process(observation)
         lastStep = step
