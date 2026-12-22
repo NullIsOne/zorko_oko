@@ -160,6 +160,15 @@ public final class EffectsController {
     }
 }
 
+extension EffectsController: EffectSwitching {
+    /// Следующий эффект фона по кругу (жестом): выкл → размытие → замена → удаление → выкл.
+    public func nextEffect() {
+        let all = EffectSettings.Background.allCases
+        let index = all.firstIndex(of: settings.background) ?? 0
+        settings.background = all[(index + 1) % all.count]
+    }
+}
+
 // MARK: - Private
 
 private extension EffectsController {

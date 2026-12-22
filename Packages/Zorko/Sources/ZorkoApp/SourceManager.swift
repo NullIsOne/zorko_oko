@@ -9,6 +9,8 @@ import ZorkoProcessing
 public protocol SourceOutput: AnyObject, Sendable {
     func push(_ frame: VideoFrame)
     func setPlaceholder(_ placeholder: FramePipeline.Placeholder?)
+    /// Затемнить кадр (смена источника жестом) или вернуть.
+    func setDimmed(_ dimmed: Bool)
 }
 
 extension FramePipeline: SourceOutput {}
@@ -39,17 +41,22 @@ public final class SourceManager {
     @ObservationIgnored private let makeCamera: (String) -> any VideoSource
     @ObservationIgnored private let listCameras: () -> [CameraInfo]
     @ObservationIgnored private let output: any SourceOutput
+    @ObservationIgnored private let schedule: (TimeInterval, @escaping @MainActor () -> Void) -> Void
     @ObservationIgnored private var source: (any VideoSource)?
+    /// Смена жестом: кадр затемнён, ждём новый источник.
+    @ObservationIgnored private var switchingDimmed = false
     @ObservationIgnored private var deviceObservers: [NSObjectProtocol] = []
 
     public init(settings: SettingsStore,
                 kinect: any KinectDevice,
                 output: any SourceOutput,
                 makeCamera: @escaping (String) -> any VideoSource = { SystemCameraSource(cameraID: $0) },
-                listCameras: @escaping () -> [CameraInfo] = CameraList.available) {
+                listCameras: @escaping () -> [CameraInfo] = CameraList.available,
+                schedule: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = SourceManager.mainAfter) {
         self.settings = settings
         self.kinect = kinect
         self.output = output
+        self.schedule = schedule
         self.makeCamera = makeCamera
         self.listCameras = listCameras
         self.selection = settings.selection
@@ -89,6 +96,18 @@ public final class SourceManager {
         cameras = listCameras()
     }
 
+    /// Порядок смены жестом: Kinect, затем подключённые вебки.
+    public var switchOrder: [SourceSelection] {
+        [.kinect] + cameras.map { .camera(id: $0.id) }
+    }
+
+    /// Выполнить на главном потоке через `delay` секунд (по умолчанию для смены жестом).
+    nonisolated public static func mainAfter(_ delay: TimeInterval, _ action: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            MainActor.assumeIsolated(action)
+        }
+    }
+
     /// Строка статуса источника для панели.
     nonisolated public static func statusText(_ state: CaptureState, fps: Double) -> String {
         switch state {
@@ -113,6 +132,25 @@ public final class SourceManager {
             .init(title: "\(name) не работает", subtitle: message)
         case .stopped:
             .init(title: "Источник выключен", subtitle: "Выберите источник в панели Zorko Oko")
+        }
+    }
+}
+
+extension SourceManager: SourceSwitching {
+    /// Следующий или предыдущий источник по кругу (`switchOrder`) через затемнение: кадр гаснет, источник
+    /// меняется, новый появляется из темноты, когда даст кадры. В звонке камеру перевыбирать не нужно.
+    public func switchSource(by step: Int) {
+        let order = switchOrder
+        guard order.count > 1, !switchingDimmed else {
+            return
+        }
+        let index = order.firstIndex(of: selection) ?? 0
+        let target = order[((index + step) % order.count + order.count) % order.count]
+        Self.log.notice("gesture switch to \(String(describing: target), privacy: .public)")
+        switchingDimmed = true
+        output.setDimmed(true)
+        schedule(FramePipeline.awayTransition) { [weak self] in
+            self?.selection = target
         }
     }
 }
@@ -174,6 +212,11 @@ private extension SourceManager {
     }
 
     func stateDidChange() {
+        if switchingDimmed, state == .running {
+            // Новый источник даёт кадры — выводим из темноты.
+            switchingDimmed = false
+            output.setDimmed(false)
+        }
         output.setPlaceholder(Self.placeholder(for: state, sourceName: placeholderName))
         onStateChange?(state, selection)
     }

@@ -1,16 +1,37 @@
 import CoreGraphics
 import Foundation
+import os
 import ZorkoGestures
 import ZorkoProcessing
 
 /// Куда рисовать реакции: в приложении — `ReactionRenderer` конвейера, в тестах — фейк.
 public protocol ReactionTarget: AnyObject {
-    func trigger(_ kind: ReactionKind, at position: CGPoint?)
+    func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool)
 }
 
 extension ReactionRenderer: ReactionTarget {}
 
-/// Что делает сработавший жест. Сейчас у каждого жеста своя анимация в кадре.
+/// Смена источника жестом (`SourceManager`).
+@MainActor
+public protocol SourceSwitching: AnyObject {
+    /// Следующий (`step` 1) или предыдущий (−1) источник по кругу.
+    func switchSource(by step: Int)
+}
+
+/// Следующий эффект жестом (`EffectsController`).
+@MainActor
+public protocol EffectSwitching: AnyObject {
+    func nextEffect()
+}
+
+/// «Я отошёл / Я здесь» жестом (`PresenceController`).
+@MainActor
+public protocol AwayToggling: AnyObject {
+    func toggleManual()
+}
+
+/// Что делает сработавший жест — по связкам из настроек жестов: анимация в кадре, смена камеры, эффект,
+/// «Я отошёл / Я здесь» или ничего.
 @MainActor
 public final class GestureActions {
     /// Реакции рисуются в фиксированном месте (снизу по центру), а не у руки: в звонок идёт не Kinect,
@@ -18,22 +39,42 @@ public final class GestureActions {
     public var usesFixedPosition = false
 
     private let reactions: any ReactionTarget
+    private let bindings: () -> GestureBindings
+    private weak var sources: (any SourceSwitching)?
+    private weak var effects: (any EffectSwitching)?
+    private weak var presence: (any AwayToggling)?
 
-    public init(reactions: any ReactionTarget) {
+    public init(reactions: any ReactionTarget, bindings: @escaping () -> GestureBindings = { GestureBindings() },
+                sources: (any SourceSwitching)? = nil, effects: (any EffectSwitching)? = nil,
+                presence: (any AwayToggling)? = nil) {
         self.reactions = reactions
+        self.bindings = bindings
+        self.sources = sources
+        self.effects = effects
+        self.presence = presence
     }
 
     public func perform(_ event: GestureEvent) {
-        reactions.trigger(Self.reaction(for: event.candidate), at: usesFixedPosition ? nil : event.candidate.position)
-    }
-
-    /// Своя анимация жеста.
-    public nonisolated static func reaction(for candidate: GestureCandidate) -> ReactionKind {
-        switch candidate.gesture {
-        case .thumbsUp: .thumbsUp
-        case .victory: .confetti
-        case .heart: .hearts
-        case .count: .number(candidate.count ?? 0)
+        let action = bindings()[event.candidate.gesture].action
+        Self.log.notice("\(event.candidate.label, privacy: .public) → \(action.rawValue, privacy: .public)")
+        if let reaction = action.reaction(for: event.candidate) {
+            // Эмодзи 👍 нарисован пальцами вправо от запястья; рука пальцами влево — отражаем.
+            reactions.trigger(reaction, at: usesFixedPosition ? nil : event.candidate.position,
+                              mirrored: event.candidate.knucklesLeft == true)
+            return
+        }
+        switch action {
+        case .nextCamera: sources?.switchSource(by: 1)
+        case .previousCamera: sources?.switchSource(by: -1)
+        case .nextEffect: effects?.nextEffect()
+        case .away: presence?.toggleManual()
+        case .ownAnimation, .thumbsUp, .confetti, .hearts, .nothing: break
         }
     }
+}
+
+// MARK: - Private
+
+private extension GestureActions {
+    static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "gestures")
 }

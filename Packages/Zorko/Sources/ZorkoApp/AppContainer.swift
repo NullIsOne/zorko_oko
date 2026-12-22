@@ -66,8 +66,9 @@ public final class AppContainer {
             await MainActor.run { output.cameraConnected }
         }))
         self.kinect = KinectControls(device: kinectDevice, settings: settings)
-        self.sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
-                                     makeCamera: makeCamera, listCameras: listCameras)
+        let sources = SourceManager(settings: settings, kinect: kinectDevice, output: pipeline,
+                                    makeCamera: makeCamera, listCameras: listCameras)
+        self.sources = sources
         let effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                         backgroundsDirectory: backgroundsDirectory)
         self.effects = effects
@@ -82,7 +83,9 @@ public final class AppContainer {
         gestures.onNeedsHandsChange = { [weak effects] needsHands in
             effects?.gesturesNeedHands = needsHands
         }
-        let gestureActions = GestureActions(reactions: reactions)
+        let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
+            gestures?.settings.bindings ?? GestureBindings()
+        }, sources: sources, effects: effects, presence: presence)
         self.gestureActions = gestureActions
         gestures.onEvent = { [weak gestureActions] event in
             gestureActions?.perform(event)

@@ -9,11 +9,13 @@ public struct GestureSettings: Codable, Equatable, Sendable {
     public var enabled = false
     /// Сколько поза должна продержаться в активной зоне, с («чувствительность»).
     public var holdTime = GestureConfiguration.defaultHoldTime
+    /// Какие жесты включены и что делают.
+    public var bindings = GestureBindings()
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, holdTime
+        case enabled, holdTime, bindings
     }
 
     public init(from decoder: Decoder) throws {
@@ -21,10 +23,12 @@ public struct GestureSettings: Codable, Equatable, Sendable {
         let defaults = GestureSettings()
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
         holdTime = try container.decodeIfPresent(Double.self, forKey: .holdTime) ?? defaults.holdTime
+        bindings = try container.decodeIfPresent(GestureBindings.self, forKey: .bindings) ?? defaults.bindings
     }
 
     /// Пороги распознавателя по этим настройкам.
     public var configuration: GestureConfiguration {
-        GestureConfiguration(holdTime: min(max(holdTime, Self.holdTimeRange.lowerBound), Self.holdTimeRange.upperBound))
+        GestureConfiguration(holdTime: min(max(holdTime, Self.holdTimeRange.lowerBound), Self.holdTimeRange.upperBound),
+                             enabled: bindings.enabledGestures)
     }
 }

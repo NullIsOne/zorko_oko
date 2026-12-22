@@ -56,6 +56,32 @@ import ZorkoTestSupport
         }
     }
 
+    /// Отражённый 👍 — зеркальная копия обычного относительно руки (после вспышки частиц, на 1,5 с).
+    @Test func mirroredThumbsUp() async throws {
+        let time = Box<TimeInterval>(10)
+        let plain = ReactionRenderer(clock: { time.value }), mirrored = ReactionRenderer(clock: { time.value })
+        try await offPool("отражённый 👍") {
+            plain.trigger(.thumbsUp, at: CGPoint(x: 0.5, y: 0.5))
+            mirrored.trigger(.thumbsUp, at: CGPoint(x: 0.5, y: 0.5), mirrored: true)
+            time.value = 11.5
+            let first = try Self.frame(plain), second = try Self.frame(mirrored)
+            var lit = 0, flipped = 0, same = 0
+            for y in stride(from: 60, to: 300, by: 2) {
+                for x in stride(from: 160, to: 480, by: 2) {
+                    let a = try SyntheticFrames.pixel(first, x, y).max() ?? 0 > 40
+                    let b = try SyntheticFrames.pixel(second, 639 - x, y).max() ?? 0 > 40
+                    let c = try SyntheticFrames.pixel(second, x, y).max() ?? 0 > 40
+                    lit += a ? 1 : 0
+                    flipped += a != b ? 1 : 0
+                    same += a != c ? 1 : 0
+                }
+            }
+            #expect(lit > 300)
+            #expect(Double(flipped) < Double(lit) * 0.05)
+            #expect(Double(same) > Double(lit) * 0.1)
+        }
+    }
+
     /// Кадр анимации — функция времени: тот же момент даёт тот же кадр, другой момент — другой.
     @Test func framesFollowClock() async throws {
         let time = Box<TimeInterval>(0)

@@ -157,9 +157,11 @@ final class GesturesFixture {
 
 final class FakeReactions: ReactionTarget {
     var triggered: [(ReactionKind, CGPoint?)] = []
+    var mirrored: [Bool] = []
 
-    func trigger(_ kind: ReactionKind, at position: CGPoint?) {
+    func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool) {
         triggered.append((kind, position))
+        self.mirrored.append(mirrored)
     }
 }
 
@@ -177,12 +179,23 @@ final class FakeReactions: ReactionTarget {
         #expect(reactions.triggered.map(\.0) == [.thumbsUp, .number(5)])
         #expect(reactions.triggered.allSatisfy { $0.1 != nil })
         let point = CGPoint(x: 0.5, y: 0.5)
-        #expect(GestureActions.reaction(for: GestureCandidate(gesture: .victory, position: point)) == .confetti)
-        #expect(GestureActions.reaction(for: GestureCandidate(gesture: .heart, position: point)) == .hearts)
-        #expect(GestureActions.reaction(for: GestureCandidate(gesture: .count, count: 4, position: point)) == .number(4))
         // В звонке не Kinect — реакция снизу по центру.
         actions.usesFixedPosition = true
         actions.perform(GestureEvent(candidate: GestureCandidate(gesture: .thumbsUp, position: point), time: 0))
         #expect(reactions.triggered.last?.1 == nil)
+    }
+
+    /// Эмодзи 👍 нарисован пальцами вправо от запястья: 👍 пальцами влево рисуется отражённым, вправо — как есть.
+    @Test func thumbsUpFollowsHand() {
+        let reactions = FakeReactions()
+        let actions = GestureActions(reactions: reactions)
+        let fixture = GesturesFixture()
+        fixture.gestures.onEvent = { actions.perform($0) }
+        fixture.gestures.settings.enabled = true
+        fixture.feed([SyntheticHands.thumbsUp(depth: 0.7)], seconds: 0.6)
+        fixture.feed([], seconds: 0.5, start: 0.6)
+        fixture.feed([SyntheticHands.thumbsUp(mirrored: true, depth: 0.7)], seconds: 0.6, start: 3.2)
+        #expect(reactions.triggered.map(\.0) == [.thumbsUp, .thumbsUp])
+        #expect(reactions.mirrored == [true, false])
     }
 }

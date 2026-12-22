@@ -53,13 +53,14 @@ public final class ReactionRenderer: @unchecked Sendable {
         self.clock = clock
     }
 
-    /// Запустить реакцию; `position` — доли кадра источника (начало слева сверху), nil — снизу по центру.
-    /// С любого потока.
-    public func trigger(_ kind: ReactionKind, at position: CGPoint?) {
+    /// Запустить реакцию; `position` — доли кадра источника (начало слева сверху), nil — снизу по центру;
+    /// `mirrored` — эмодзи отражён по горизонтали (👍 под другую руку). С любого потока.
+    public func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool = false) {
         let now = clock()
         lock.withLock {
             reactions.removeAll { $0.isFinished(now: now) }
-            reactions.append(Reaction(kind: kind, position: position, start: now, seed: UInt64(reactions.count + 1)))
+            reactions.append(Reaction(kind: kind, position: position, mirrored: mirrored, start: now,
+                                      seed: UInt64(reactions.count + 1)))
         }
     }
 
@@ -106,6 +107,7 @@ private extension ReactionRenderer {
     struct Reaction {
         let kind: ReactionKind
         let position: CGPoint?
+        let mirrored: Bool
         let start: TimeInterval
         let seed: UInt64
 
@@ -162,6 +164,7 @@ private extension ReactionRenderer {
         let text: String
         let size: Double
         var outlined = false
+        var mirrored = false
     }
 
     static let confettiColors: [CGColor] = [
@@ -180,8 +183,8 @@ private extension ReactionRenderer {
         case .thumbsUp:
             drawSparks(moment, random: &random, in: context)
             let lift = CGPoint(x: center.x, y: center.y + unit * 0.05 * time)
-            drawSprite(Glyph(text: "👍", size: unit * 0.3), at: lift, scale: Self.popScale(time), alpha: moment.fadeOut,
-                       in: context)
+            drawSprite(Glyph(text: "👍", size: unit * 0.3, mirrored: reaction.mirrored), at: lift, scale: Self.popScale(time),
+                       alpha: moment.fadeOut, in: context)
         case .confetti:
             drawConfetti(moment, random: &random, in: context)
         case .hearts:
@@ -272,7 +275,11 @@ private extension ReactionRenderer {
         let width = Double(image.width) * factor, height = Double(image.height) * factor
         context.saveGState()
         context.setAlpha(alpha)
-        context.draw(image, in: CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height))
+        context.translateBy(x: point.x, y: point.y)
+        if glyph.mirrored {
+            context.scaleBy(x: -1, y: 1)
+        }
+        context.draw(image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
         context.restoreGState()
     }
 

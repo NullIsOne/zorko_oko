@@ -118,6 +118,9 @@ public final class FramePipeline: @unchecked Sendable {
     // Под `lock`: «Скоро вернусь» — заглушка, к которой идём, и начало перехода.
     private var awayTarget: PlaceholderMedia?
     private var awayChangedAt: TimeInterval = -.infinity
+    // Под `lock`: затемнение при смене источника жестом.
+    private var dimmed = false
+    private var dimChangedAt: TimeInterval = -.infinity
 
     /// `analyzer` — распознавание (Vision) для эффектов, которым нужна маска людей.
     /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
@@ -207,6 +210,20 @@ public final class FramePipeline: @unchecked Sendable {
             let progress = awayProgressLocked(now: now)
             awayChangedAt = now - (media == nil ? 1 - progress : progress) * Self.awayTransition
             awayTarget = media
+        }
+    }
+
+    /// Затемнить живой кадр (за `awayTransition`) или вернуть его из темноты — смена источника жестом идёт
+    /// через затемнение, как у заглушек.
+    public func setDimmed(_ dimmed: Bool) {
+        let now = clock()
+        lock.withLock {
+            guard dimmed != self.dimmed else {
+                return
+            }
+            let progress = dimProgressLocked(now: now)
+            dimChangedAt = now - (dimmed ? progress : 1 - progress) * Self.awayTransition
+            self.dimmed = dimmed
         }
     }
 
@@ -341,6 +358,10 @@ private extension FramePipeline {
         let reactionsStarted = ProcessInfo.processInfo.systemUptime
         let decorated = reactions?.render(rendered, sourceSize: CGSize(width: input.width, height: input.height)) ?? rendered
         let reactionsTime = ProcessInfo.processInfo.systemUptime - reactionsStarted
+        let dim = lock.withLock { dimProgressLocked(now: clock()) }
+        if dim > 0 {
+            FrameBlend.darken(decorated, amount: dim)
+        }
         let output = applyAway(to: decorated, format: format, now: clock())
         let stageTimes = effects.lastTimes
         let scaled = ProcessInfo.processInfo.systemUptime
@@ -359,6 +380,12 @@ private extension FramePipeline {
             timings.send += sent - scaled
             timings.preview += now - sent
         }
+    }
+
+    /// Под `lock`: затемнение сейчас (0 — живой кадр, 1 — чёрный).
+    func dimProgressLocked(now: TimeInterval) -> Double {
+        let elapsed = min(max((now - dimChangedAt) / Self.awayTransition, 0), 1)
+        return dimmed ? elapsed : 1 - elapsed
     }
 
     /// Под `lock`: доля «Скоро вернусь» в кадре сейчас (0 — живой кадр, 1 — заглушка).
