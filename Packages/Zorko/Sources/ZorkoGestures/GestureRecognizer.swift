@@ -63,6 +63,8 @@ public struct HandReading: Sendable, Equatable {
 /// Результат одного распознавания.
 public struct GestureStep: Sendable, Equatable {
     public var time: Double
+    /// Ширина кадра к высоте.
+    public var aspect = 4.0 / 3
     public var hands: [HandReading] = []
     /// Тело, по которому решала зона (может быть запомненным, если в этом кадре плеч не нашли).
     public var body: BodyAnchors?
@@ -142,6 +144,7 @@ public struct GestureRecognizer: Sendable {
     public mutating func process(_ observation: HandsObservation) -> GestureStep {
         let time = observation.time
         var step = GestureStep(time: time)
+        step.aspect = observation.aspect
         let body = body(for: observation)
         step.body = body
         step.zoneRegion = zone.region(body: body, aspect: observation.aspect)

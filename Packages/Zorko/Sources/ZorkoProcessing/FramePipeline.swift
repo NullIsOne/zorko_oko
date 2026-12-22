@@ -74,6 +74,8 @@ public final class FramePipeline: @unchecked Sendable {
     private let effects: EffectProcessor
     /// Реакции жестов поверх кадра после эффектов (nil — без реакций).
     private let reactions: ReactionRenderer?
+    /// Рисунок в воздухе поверх кадра после эффектов, под реакциями (nil — без рисования).
+    private let canvas: AirCanvas?
     private let timerQueue = DispatchQueue(label: "zorko.pipeline.timer")
     private let processingQueue = DispatchQueue(label: "zorko.pipeline.processing", qos: .userInteractive)
     /// Часы для частоты кадров, превью и заглушки; в тестах подставляются, чтобы не зависеть от скорости машины.
@@ -126,21 +128,22 @@ public final class FramePipeline: @unchecked Sendable {
     /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
     /// в месте вызова, и вызов `EffectProcessor()` в нём ломал инкрементальную сборку тестов при смене
     /// сигнатуры `EffectProcessor.init` (устаревший объектный файл ссылался на старый init).
-    /// `reactions` — анимации жестов поверх кадра после эффектов.
+    /// `reactions` — анимации жестов поверх кадра после эффектов, `canvas` — рисунок в воздухе под ними.
     public convenience init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil,
-                            reactions: ReactionRenderer? = nil) {
-        self.init(sink: sink, analyzer: analyzer, effects: effects, reactions: reactions) {
+                            reactions: ReactionRenderer? = nil, canvas: AirCanvas? = nil) {
+        self.init(sink: sink, analyzer: analyzer, effects: effects, reactions: reactions, canvas: canvas) {
             ProcessInfo.processInfo.systemUptime
         }
     }
 
     /// `clock` — время в секундах (как `systemUptime`); для тестов.
     init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil, reactions: ReactionRenderer? = nil,
-         clock: @escaping @Sendable () -> TimeInterval) {
+         canvas: AirCanvas? = nil, clock: @escaping @Sendable () -> TimeInterval) {
         self.sink = sink
         self.analyzer = analyzer
         self.effects = effects ?? EffectProcessor()
         self.reactions = reactions
+        self.canvas = canvas
         self.format = sink.formats[0]
         self.clock = clock
     }
@@ -354,9 +357,12 @@ private extension FramePipeline {
         guard let rendered = effects.render(frame, configuration: configuration, to: format) else {
             return
         }
-        // Реакции — поверх эффектов и приватности, но под «Скоро вернусь»: поверх заглушек их не видно.
+        // Рисунок и реакции — поверх эффектов и приватности, но под «Скоро вернусь»: поверх заглушек их не видно.
+        // Рисунок под реакциями: анимация жеста не прячется за линией.
         let reactionsStarted = ProcessInfo.processInfo.systemUptime
-        let decorated = reactions?.render(rendered, sourceSize: CGSize(width: input.width, height: input.height)) ?? rendered
+        let sourceSize = CGSize(width: input.width, height: input.height)
+        let drawn = canvas?.render(rendered, sourceSize: sourceSize) ?? rendered
+        let decorated = reactions?.render(drawn, sourceSize: sourceSize) ?? drawn
         let reactionsTime = ProcessInfo.processInfo.systemUptime - reactionsStarted
         let dim = lock.withLock { dimProgressLocked(now: clock()) }
         if dim > 0 {

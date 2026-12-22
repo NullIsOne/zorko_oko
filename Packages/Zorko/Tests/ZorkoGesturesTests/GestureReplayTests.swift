@@ -64,6 +64,7 @@ import ZorkoTestSupport
         let text = GestureReplay.text(report, title: "синтетика")
         #expect(text.contains("Сработало: 2"))
         #expect(text.contains("Почти дотянули"))
+        #expect(text.contains("При рисовании: линий 0, стираний 0"))
 
         // Другие пороги: удержание 1,2 с — ни 👍, ни ✌️ (держались по секунде).
         let strict = GestureReplay.run(decoded, configuration: GestureConfiguration(holdTime: 1.2))
@@ -115,6 +116,9 @@ import ZorkoTestSupport
         "gestures-20261222-124947.json": ["3", "4", "2", "3"],
     ]
 
+    /// Запись обычного разговора: при рисовании кулак у тела не должен стирать.
+    static let conversation = "gestures-20261222-102801.json"
+
     /// Прогон по записям владельца с текущими порогами по умолчанию (не с теми, что были при записи):
     /// срабатывания и отказы по каждой записи (в лог и /tmp); на известных записях — ожидаемые срабатывания.
     @Test(.enabled(if: !GestureReplayTests.recordings.isEmpty, "нужен путь к записям жестов"))
@@ -127,6 +131,9 @@ import ZorkoTestSupport
             report += "\n"
             if let expected = Self.expectedOnRecordings[url.lastPathComponent] {
                 #expect(result.events.map(\.candidate.label) == expected, "\(url.lastPathComponent)")
+            }
+            if url.lastPathComponent == Self.conversation {
+                #expect(result.erases == 0)
             }
         }
         print(report)

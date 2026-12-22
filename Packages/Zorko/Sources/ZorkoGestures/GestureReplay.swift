@@ -21,6 +21,10 @@ public enum GestureReplay {
         public var fired: [String: Int] = [:]
         public var events: [GestureEvent] = []
         public var nearMisses: [NearMiss] = []
+        /// Если бы всю запись шло рисование: сколько линий провело бы перо и сколько раз включался бы ластик
+        /// (кулак в зоне). На записи обычного разговора стираний должно быть 0.
+        public var penStrokes = 0
+        public var erases = 0
 
         /// Отказы по жесту и причине.
         public var rejected: [String: [GestureBlock: Int]] {
@@ -39,8 +43,20 @@ public enum GestureReplay {
                             start: recording.frames.first?.observation.time ?? 0)
         var episode: (label: String, ahead: Double?)?
         var closedAhead: Double?
+        var pen = AirPen()
+        var penWasDown = false
+        var erasing = false
         for frame in recording.frames {
             let step = recognizer.process(frame.observation)
+            _ = pen.process(step)
+            if pen.state.eraser != nil, !erasing {
+                report.erases += 1
+            }
+            erasing = pen.state.eraser != nil
+            if pen.state.isDown, !penWasDown {
+                report.penStrokes += 1
+            }
+            penWasDown = pen.state.isDown
             let label = step.pose?.label
             let ahead = step.hands.filter { $0.shape != nil }.compactMap(\.ahead).max()
             if let current = episode, current.label == label {
@@ -65,6 +81,7 @@ public enum GestureReplay {
     public static func text(_ report: Report, title: String, holdTime: Double = GestureConfiguration.defaultHoldTime) -> String {
         var lines = ["## \(title)", String(format: "%d кадров, %.0f с", report.frames, report.duration)]
         lines.append("Сработало: \(report.firedTotal)" + (report.fired.isEmpty ? "" : " — " + format(report.fired)))
+        lines.append("При рисовании: линий \(report.penStrokes), стираний \(report.erases)")
         for (label, reasons) in report.rejected.sorted(by: { $0.key < $1.key }) {
             // При равных счётах — по названию причины: отчёт одинаков от запуска к запуску.
             let parts = reasons.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.label < $1.key.label }
