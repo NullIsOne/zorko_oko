@@ -78,8 +78,11 @@ public struct GestureStep: Sendable, Equatable {
     public var holdProgress: Double = 0
     /// Почему поза сейчас не срабатывает; nil — поза сработала или позы нет.
     public var block: GestureBlock?
-    /// Сработавший жест, который всё ещё держат (место и размер — из этого кадра).
+    /// Сработавший жест, который всё ещё держат (место и размер — из этого кадра); предмет на ладони — пока
+    /// он на руке (`PalmCarrier`).
     public var held: GestureCandidate?
+    /// Предмет на ладони раздавлен кулаком в этом кадре (место и размер предмета).
+    public var crushed: GestureCandidate?
     /// Почему раскрытая ладонь, лежащая почти горизонтально, — не «предмет на ладони»: тыльная сторона вверх
     /// или наклонена. nil — такой ладони нет или она годится.
     public var palmBlock: GestureBlock?
@@ -141,6 +144,14 @@ public struct GestureRecognizer: Sendable {
 
     public var configuration: GestureConfiguration
     public let zone: any ActiveZone
+    /// Предмет на ладони прилипает к руке. Выключено (идёт рисование) — предмет не появляется, а прилипший убран.
+    public var carriesItems = true {
+        didSet {
+            if !carriesItems {
+                carrier.release()
+            }
+        }
+    }
 
     private var smoother = HandSmoother()
     private var previousHands: [(palm: CGPoint, inside: Bool, shape: HandShape?)] = []
@@ -157,6 +168,7 @@ public struct GestureRecognizer: Sendable {
     private var episode: Episode?
     /// Когда жест (с числом пальцев) срабатывал в последний раз.
     private var lastFired: [String: Double] = [:]
+    private var carrier = PalmCarrier()
 
     public init(configuration: GestureConfiguration = GestureConfiguration(), zone: any ActiveZone = DepthActiveZone()) {
         self.configuration = configuration
@@ -179,24 +191,28 @@ public struct GestureRecognizer: Sendable {
         step.zoneRegion = zone.region(body: body, aspect: observation.aspect)
         step.hands = read(smoother.smooth(observation.hands, time: time), body: body, aspect: observation.aspect)
         previousHands = step.hands.map { ($0.pose.palmCenter, $0.counts, $0.shape) }
-        step.pose = Self.candidate(Self.shown(step.hands).filter { $0.shape != nil }, configuration: configuration,
-                                   aspect: observation.aspect)
-        step.candidate = Self.candidate(step.hands.filter(\.counts), configuration: configuration, aspect: observation.aspect)
-        let shown = Self.shown(step.hands)
-        if configuration.enabled.contains(.palmItem), shown.count == 1,
+        // Рука с предметом на ладони не даёт других жестов (кроме кулака, который давит предмет); вторая — как обычно.
+        let free = carry(&step)
+        step.pose = withoutSecondItem(Self.candidate(Self.shown(free).filter { $0.shape != nil },
+                                                     configuration: configuration, aspect: observation.aspect))
+        step.candidate = withoutSecondItem(Self.candidate(free.filter(\.counts), configuration: configuration,
+                                                          aspect: observation.aspect))
+        let shown = Self.shown(free)
+        if configuration.enabled.contains(.palmItem), carrier.item == nil, shown.count == 1,
            case .rejected(let reason) = Self.palmUp(shown[0], aspect: observation.aspect) {
             step.palmBlock = reason
         }
         // Рука в зоне, но не понять, лежит ладонь или стоит (или Vision потерял её точки): кадр удержание не продолжает
         // и не рвёт — в долю кадров с позой не идёт. Внизу кадра так бывает через кадр (запись 16:53).
-        let inZone = step.hands.filter { $0.zone.isInside }
+        let inZone = free.filter { $0.zone.isInside }
         let neutral = step.candidate == nil && !inZone.isEmpty && inZone.allSatisfy { Self.isUnclear($0, aspect: observation.aspect) }
         if step.candidate == nil, step.pose != nil {
-            step.block = Self.outsideBlock(step.hands)
+            step.block = Self.outsideBlock(free)
         }
         updateHold(&step, aspect: observation.aspect, neutral: neutral)
-        updateSwipe(&step, aspect: observation.aspect)
-        updateClap(&step, aspect: observation.aspect, sound: observation.sound)
+        attachIfFired(&step)
+        updateSwipe(&step, hands: free, aspect: observation.aspect)
+        updateClap(&step, hands: free, aspect: observation.aspect, sound: observation.sound)
         updateEpisode(&step)
         return step
     }
@@ -381,9 +397,41 @@ private extension GestureRecognizer {
         step.block = nil
     }
 
+    /// Предмет на ладони следует за рукой; руки без неё — для остальных жестов.
+    mutating func carry(_ step: inout GestureStep) -> [HandReading] {
+        switch carrier.follow(step.hands, time: step.time, aspect: step.aspect) {
+        case .carried(let hand):
+            step.held = carrier.item
+            return hand.map { index in step.hands.enumerated().filter { $0.offset != index }.map(\.element) } ?? step.hands
+        case .crushed(let item):
+            step.crushed = item
+            return step.hands
+        case .empty, .dropped:
+            return step.hands
+        }
+    }
+
+    /// Пока предмет на руке, второй предмет не появляется.
+    func withoutSecondItem(_ candidate: GestureCandidate?) -> GestureCandidate? {
+        carrier.item != nil && candidate?.gesture == .palmItem ? nil : candidate
+    }
+
+    /// Предмет на ладони появился — прилипает к руке, удержание его больше не ведёт.
+    mutating func attachIfFired(_ step: inout GestureStep) {
+        guard carriesItems, let event = step.events.first(where: { $0.candidate.gesture == .palmItem }) else {
+            if carrier.item != nil {
+                step.held = carrier.item
+            }
+            return
+        }
+        carrier.attach(event.candidate, time: step.time)
+        hold = nil
+        step.held = carrier.item
+    }
+
     /// Свайп раскрытой ладонью в зоне; сработавший свайп сбрасывает удержание «5».
-    mutating func updateSwipe(_ step: inout GestureStep, aspect: Double) {
-        if step.hands.filter({ $0.zone.isInside }).count >= 2 {
+    mutating func updateSwipe(_ step: inout GestureStep, hands: [HandReading], aspect: Double) {
+        if hands.filter({ $0.zone.isInside }).count >= 2 {
             lastTwoHands = step.time
         }
         let twoHands = lastTwoHands.map { step.time - $0 <= Self.swipeTwoHandsGuard } ?? false
@@ -393,7 +441,7 @@ private extension GestureRecognizer {
             swipe.reset()
             return
         }
-        guard let candidate = swipe.process(step.hands, time: step.time, aspect: aspect),
+        guard let candidate = swipe.process(hands, time: step.time, aspect: aspect),
               configuration.enabled.contains(candidate.gesture) else {
             return
         }
@@ -436,11 +484,11 @@ private extension GestureRecognizer {
         return abs(size - origin) > maximumBurgerChange
     }
 
-    mutating func updateClap(_ step: inout GestureStep, aspect: Double, sound: SoundCue?) {
+    mutating func updateClap(_ step: inout GestureStep, hands: [HandReading], aspect: Double, sound: SoundCue?) {
         guard configuration.enabled.contains(.clap) else {
             return
         }
-        switch clap.process(step.hands, time: step.time, aspect: aspect, sound: sound) {
+        switch clap.process(hands, time: step.time, aspect: aspect, sound: sound) {
         case .clap(let candidate):
             if let last = lastClap, step.time - last < Self.clapCooldown {
                 step.rejections.append(GestureRejection(candidate: candidate, reason: .cooldown, duration: 0, time: step.time))

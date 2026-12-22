@@ -49,6 +49,8 @@ public final class GestureController {
     @ObservationIgnored public var onStep: ((GestureStep) -> Void)?
     /// Нужны ли руки от Vision (жесты включили или выключили).
     @ObservationIgnored public var onNeedsHandsChange: ((Bool) -> Void)?
+    /// Идёт ли рисование: тогда предмет на ладони не появляется.
+    @ObservationIgnored public var isDrawing: () -> Bool = { false }
 
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored private let analyzer: HandPoseAnalyzer?
@@ -102,6 +104,7 @@ public final class GestureController {
         if observation.sound == nil, soundAvailable() {
             observation.sound = SoundCue(onsets: soundOnsets.filter { abs(observation.time - $0) <= Self.soundMemory })
         }
+        recognizer.carriesItems = !isDrawing()
         let step = recognizer.process(observation)
         lastStep = step
         onStep?(step)

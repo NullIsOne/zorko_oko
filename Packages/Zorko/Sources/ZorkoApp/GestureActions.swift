@@ -10,6 +10,8 @@ public protocol ReactionTarget: AnyObject {
     /// Показать или подвинуть то, что держится в кадре; `size` — доля высоты кадра.
     func showSticker(_ sticker: Sticker, at position: CGPoint?, size: Double)
     func hideSticker()
+    /// То, что держится, раздавлено: сжимается и рассыпается искрами.
+    func crushSticker()
 }
 
 extension ReactionRenderer: ReactionTarget {}
@@ -104,10 +106,15 @@ public extension GestureActions {
         gesture == .burger ? .emoji("🍔") : nil
     }
 
-    /// Каждый шаг распознавания: пока держат бургер или ладонь с предметом (действие — своя анимация), 🍔 или
-    /// предмет следуют за руками; отпустили — гаснет. 🍔 — между ладонями размером с расстояние между ними,
+    /// Каждый шаг распознавания: пока держат бургер или предмет на руке (действие — своя анимация), 🍔 или
+    /// предмет следуют за руками; отпустили — гаснет, кулак раздавил предмет — рассыпается искрами. 🍔 — между ладонями размером с расстояние между ними,
     /// предмет — над ладонью размером в полторы ладони.
     func update(_ step: GestureStep) {
+        if step.crushed != nil, showsSticker {
+            reactions.crushSticker()
+            showsSticker = false
+            return
+        }
         guard let held = step.held, drawing?.isDrawing != true,
               bindings()[held.gesture] == GestureBinding(enabled: true, action: .ownAnimation),
               let sticker = stickers(held.gesture), let size = held.size else {

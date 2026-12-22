@@ -185,6 +185,7 @@ final class FakeReactions: ReactionTarget {
     /// Что держится в кадре сейчас (nil — ничего) и сколько раз прятали.
     var sticker: (sticker: Sticker, position: CGPoint?, size: Double)?
     var hides = 0
+    var crushes = 0
 
     func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool) {
         triggered.append((kind, position))
@@ -198,6 +199,11 @@ final class FakeReactions: ReactionTarget {
     func hideSticker() {
         sticker = nil
         hides += 1
+    }
+
+    func crushSticker() {
+        sticker = nil
+        crushes += 1
     }
 }
 

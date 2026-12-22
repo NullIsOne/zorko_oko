@@ -17,6 +17,8 @@ public enum ReactionKind: Sendable, Equatable {
     case swipe(leftInFrame: Bool)
     /// Салют из точки хлопка: три залпа разноцветных искр с хвостами, падают и гаснут.
     case fireworks
+    /// «Пуф»: вспышка искр там, где раздавили предмет на ладони.
+    case poof
 
     /// Сколько идёт анимация, с.
     public var duration: Double {
@@ -26,6 +28,7 @@ public enum ReactionKind: Sendable, Equatable {
         case .number: 1.5
         case .swipe: 0.9
         case .fireworks: 2.2
+        case .poof: 1.2
         }
     }
 }
@@ -90,6 +93,22 @@ public final class ReactionRenderer: @unchecked Sendable {
             if held?.hiddenAt == nil {
                 held?.hiddenAt = now
             }
+        }
+    }
+
+    /// То, что держится, раздавлено (кулак на предмете): сжимается за `stickerFade` и рассыпается искрами.
+    public func crushSticker() {
+        let now = clock()
+        lock.withLock {
+            guard var current = held, current.hiddenAt == nil else {
+                return
+            }
+            current.hiddenAt = now
+            current.crushed = true
+            held = current
+            reactions.removeAll { $0.isFinished(now: now) }
+            reactions.append(Reaction(kind: .poof, position: current.position, mirrored: false, start: now,
+                                      seed: UInt64(reactions.count + 1)))
         }
     }
 
@@ -191,6 +210,8 @@ private extension ReactionRenderer {
         let size: Double
         let shownAt: TimeInterval
         var hiddenAt: TimeInterval?
+        /// Раздавлено: не гаснет, а сжимается.
+        var crushed = false
 
         func isFinished(now: TimeInterval) -> Bool {
             hiddenAt.map { now - $0 >= ReactionRenderer.stickerFade } ?? false
@@ -284,6 +305,8 @@ private extension ReactionRenderer {
             drawHearts(moment, random: &random, in: context)
         case .fireworks:
             drawFireworks(moment, random: &random, in: context)
+        case .poof:
+            drawSparks(moment, random: &random, in: context)
         case .swipe(let leftInFrame):
             let progress = min(time / reaction.kind.duration, 1)
             let shift = unit * 0.3 * (1 - (1 - progress) * (1 - progress)) * (leftInFrame ? -1 : 1)
@@ -302,8 +325,10 @@ private extension ReactionRenderer {
     func draw(_ held: Held, now: TimeInterval, canvas: Canvas, in context: CGContext) {
         let center = canvas.point(held.position)
         let size = canvas.length(held.size)
-        let alpha = held.hiddenAt.map { 1 - min(max((now - $0) / Self.stickerFade, 0), 1) } ?? 1
-        let scale = Self.popScale(now - held.shownAt)
+        let gone = held.hiddenAt.map { 1 - min(max((now - $0) / Self.stickerFade, 0), 1) } ?? 1
+        // Раздавленное сжимается до точки, не теряя цвета; отпущенное гаснет.
+        let alpha = held.crushed ? (gone > 0 ? 1 : 0) : gone
+        let scale = Self.popScale(now - held.shownAt) * (held.crushed ? gone * gone : 1)
         switch held.sticker {
         case .emoji(let text):
             drawSprite(Glyph(text: text, size: size), at: center, scale: scale, alpha: alpha, in: context)

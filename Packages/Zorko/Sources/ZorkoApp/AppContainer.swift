@@ -117,6 +117,7 @@ public final class AppContainer {
             gesture == .palmItem ? palmItem?.sticker : GestureActions.defaultSticker(for: gesture)
         })
         self.gestureActions = gestureActions
+        gestures.isDrawing = { [weak drawing] in drawing?.isDrawing == true }
         gestures.onStep = { [weak drawing, weak gestureActions] step in
             drawing?.process(step)
             gestureActions?.update(step)

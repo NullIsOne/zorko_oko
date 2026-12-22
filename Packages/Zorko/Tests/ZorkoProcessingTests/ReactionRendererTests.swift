@@ -100,6 +100,27 @@ import ZorkoTestSupport
         }
     }
 
+    /// Раздавленное сжимается за 0,3 с, а на его месте вспыхивают искры.
+    @Test func crushedStickerShrinksWithSparks() async throws {
+        let time = Box<TimeInterval>(10)
+        let renderer = ReactionRenderer(clock: { time.value })
+        try await offPool("раздавлено") {
+            renderer.showSticker(.emoji("🍎"), at: CGPoint(x: 0.5, y: 0.5), size: 0.3)
+            time.value = 10.5
+            let whole = try Self.lit(Self.frame(renderer), Self.all)
+            renderer.crushSticker()
+            time.value = 10.65
+            let half = try Self.lit(Self.frame(renderer), CGRect(x: 230, y: 130, width: 180, height: 100))
+            #expect(half > 0)
+            #expect(half < whole)
+            time.value = 11
+            #expect(renderer.isActive)
+            #expect(try Self.lit(Self.frame(renderer), Self.all) > 0)
+            time.value = 12
+            #expect(!renderer.isActive)
+        }
+    }
+
     /// Отражённый 👍 — зеркальная копия обычного относительно руки (после вспышки частиц, на 1,5 с).
     @Test func mirroredThumbsUp() async throws {
         let time = Box<TimeInterval>(10)

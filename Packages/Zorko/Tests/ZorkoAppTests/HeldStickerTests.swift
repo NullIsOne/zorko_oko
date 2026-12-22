@@ -83,6 +83,30 @@ import ZorkoTestSupport
         #expect(abs(shown.size - 0.15 * 1.5) < 0.04)
     }
 
+    /// Предмет на руке: ладонь перевернули — держится; кулак — раздавлен (не просто гаснет); пока идёт рисование,
+    /// предмет не появляется.
+    @Test func palmItemCrushedByFist() {
+        let fixture = GesturesFixture()
+        let reactions = FakeReactions()
+        _ = setUp(fixture, reactions: reactions) { $0 == .palmItem ? .emoji("🐱") : nil }
+        fixture.feed([SyntheticHands.palmUp(depth: inZone)], seconds: 1)
+        fixture.feed([SyntheticHands.palm(wrist: CGPoint(x: 0.55, y: 0.75), depth: inZone)], seconds: 0.5, start: 1)
+        #expect(reactions.sticker != nil)
+        fixture.feed([SyntheticHands.fist(wrist: CGPoint(x: 0.55, y: 0.72), depth: inZone)], seconds: 0.5, start: 1.5)
+        #expect(reactions.sticker == nil)
+        #expect(reactions.crushes == 1)
+        #expect(reactions.hides == 0)
+
+        let drawingFixture = GesturesFixture()
+        let drawn = FakeReactions()
+        let drawing = FakeDrawing()
+        drawing.isDrawing = true
+        _ = setUp(drawingFixture, reactions: drawn, drawing: drawing) { $0 == .palmItem ? .emoji("🐱") : nil }
+        drawingFixture.gestures.isDrawing = { drawing.isDrawing }
+        drawingFixture.feed([SyntheticHands.palmUp(depth: inZone)], seconds: 1)
+        #expect(drawn.sticker == nil)
+    }
+
     /// Эмодзи — первый символ; своя картинка копируется в свою папку, прежняя копия удаляется, сброс — снова
     /// эмодзи; не картинка — ошибка, настройки не меняются.
     @Test func palmItemSettings() throws {
