@@ -154,3 +154,35 @@ final class GesturesFixture {
         #expect(saved.frames.count == 15)
     }
 }
+
+final class FakeReactions: ReactionTarget {
+    var triggered: [(ReactionKind, CGPoint?)] = []
+
+    func trigger(_ kind: ReactionKind, at position: CGPoint?) {
+        triggered.append((kind, position))
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct GestureActionsTests {
+    /// У каждого жеста своя анимация у руки: 👍, ладонь — цифра «5».
+    @Test func ownAnimations() {
+        let reactions = FakeReactions()
+        let actions = GestureActions(reactions: reactions)
+        let fixture = GesturesFixture()
+        fixture.gestures.onEvent = { actions.perform($0) }
+        fixture.gestures.settings.enabled = true
+        fixture.feed([SyntheticHands.thumbsUp(depth: 0.7)], seconds: 0.6)
+        fixture.feed([SyntheticHands.palm(depth: 0.7)], seconds: 1, start: 0.6)
+        #expect(reactions.triggered.map(\.0) == [.thumbsUp, .number(5)])
+        #expect(reactions.triggered.allSatisfy { $0.1 != nil })
+        let point = CGPoint(x: 0.5, y: 0.5)
+        #expect(GestureActions.reaction(for: GestureCandidate(gesture: .victory, position: point)) == .confetti)
+        #expect(GestureActions.reaction(for: GestureCandidate(gesture: .heart, position: point)) == .hearts)
+        #expect(GestureActions.reaction(for: GestureCandidate(gesture: .count, count: 4, position: point)) == .number(4))
+        // В звонке не Kinect — реакция снизу по центру.
+        actions.usesFixedPosition = true
+        actions.perform(GestureEvent(candidate: GestureCandidate(gesture: .thumbsUp, position: point), time: 0))
+        #expect(reactions.triggered.last?.1 == nil)
+    }
+}

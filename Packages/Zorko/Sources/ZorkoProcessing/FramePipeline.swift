@@ -72,6 +72,8 @@ public final class FramePipeline: @unchecked Sendable {
     private let lock = NSLock()
     private let analyzer: FrameAnalyzer?
     private let effects: EffectProcessor
+    /// Реакции жестов поверх кадра после эффектов (nil — без реакций).
+    private let reactions: ReactionRenderer?
     private let timerQueue = DispatchQueue(label: "zorko.pipeline.timer")
     private let processingQueue = DispatchQueue(label: "zorko.pipeline.processing", qos: .userInteractive)
     /// Часы для частоты кадров, превью и заглушки; в тестах подставляются, чтобы не зависеть от скорости машины.
@@ -121,16 +123,21 @@ public final class FramePipeline: @unchecked Sendable {
     /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
     /// в месте вызова, и вызов `EffectProcessor()` в нём ломал инкрементальную сборку тестов при смене
     /// сигнатуры `EffectProcessor.init` (устаревший объектный файл ссылался на старый init).
-    public convenience init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil) {
-        self.init(sink: sink, analyzer: analyzer, effects: effects) { ProcessInfo.processInfo.systemUptime }
+    /// `reactions` — анимации жестов поверх кадра после эффектов.
+    public convenience init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil,
+                            reactions: ReactionRenderer? = nil) {
+        self.init(sink: sink, analyzer: analyzer, effects: effects, reactions: reactions) {
+            ProcessInfo.processInfo.systemUptime
+        }
     }
 
     /// `clock` — время в секундах (как `systemUptime`); для тестов.
-    init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil,
+    init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil, reactions: ReactionRenderer? = nil,
          clock: @escaping @Sendable () -> TimeInterval) {
         self.sink = sink
         self.analyzer = analyzer
         self.effects = effects ?? EffectProcessor()
+        self.reactions = reactions
         self.format = sink.formats[0]
         self.clock = clock
     }
@@ -287,6 +294,7 @@ private extension FramePipeline {
         var analyze: TimeInterval = 0
         var mask: TimeInterval = 0
         var composite: TimeInterval = 0
+        var reactions: TimeInterval = 0
         var send: TimeInterval = 0
         var preview: TimeInterval = 0
     }
@@ -329,7 +337,11 @@ private extension FramePipeline {
         guard let rendered = effects.render(frame, configuration: configuration, to: format) else {
             return
         }
-        let output = applyAway(to: rendered, format: format, now: clock())
+        // Реакции — поверх эффектов и приватности, но под «Скоро вернусь»: поверх заглушек их не видно.
+        let reactionsStarted = ProcessInfo.processInfo.systemUptime
+        let decorated = reactions?.render(rendered, sourceSize: CGSize(width: input.width, height: input.height)) ?? rendered
+        let reactionsTime = ProcessInfo.processInfo.systemUptime - reactionsStarted
+        let output = applyAway(to: decorated, format: format, now: clock())
         let stageTimes = effects.lastTimes
         let scaled = ProcessInfo.processInfo.systemUptime
         sink.send(output, time: frame.time)
@@ -343,6 +355,7 @@ private extension FramePipeline {
             timings.analyze += analyzed - started
             timings.mask += stageTimes.mask
             timings.composite += stageTimes.composite
+            timings.reactions += reactionsTime
             timings.send += sent - scaled
             timings.preview += now - sent
         }
@@ -406,9 +419,9 @@ private extension FramePipeline {
         }
         let message = String(
             format: "in %.0f fps, out %.0f fps, dropped %d, vision %.1f ms, mask %.1f ms, render %.1f ms, "
-                + "send %.1f ms, preview %.1f ms",
+                + "reactions %.1f ms, send %.1f ms, preview %.1f ms",
             stats.fps, stats.outputFps, timings.dropped, ms(timings.analyze), ms(timings.mask),
-            ms(timings.composite), ms(timings.send), ms(timings.preview)
+            ms(timings.composite), ms(timings.reactions), ms(timings.send), ms(timings.preview)
         )
         pipelineLog.notice("""
         \(message, privacy: .public), background \(background.rawValue, privacy: .public), \

@@ -32,6 +32,8 @@ public final class AppContainer {
     public let obs: ObsInstaller
     /// Жесты в кадре: руки, активная зона, распознавание.
     public let gestures: GestureController
+    /// Что делают сработавшие жесты.
+    public let gestureActions: GestureActions
 
     private let pipeline: FramePipeline
 
@@ -50,8 +52,10 @@ public final class AppContainer {
         // (только пока включены жесты).
         let hands = HandPoseAnalyzer(next: analyzer)
         let detector = PresenceDetector(next: hands)
-        // Маска глубины считается на своей очереди: кадр её не ждёт.
-        let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true))
+        // Маска глубины считается на своей очереди: кадр её не ждёт. Реакции жестов — поверх эффектов.
+        let reactions = ReactionRenderer()
+        let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true),
+                                     reactions: reactions)
         self.settings = settings
         self.permissions = permissions
         self.audio = audio
@@ -77,6 +81,11 @@ public final class AppContainer {
         effects.gesturesNeedHands = gestures.needsHands
         gestures.onNeedsHandsChange = { [weak effects] needsHands in
             effects?.gesturesNeedHands = needsHands
+        }
+        let gestureActions = GestureActions(reactions: reactions)
+        self.gestureActions = gestureActions
+        gestures.onEvent = { [weak gestureActions] event in
+            gestureActions?.perform(event)
         }
         // Глубина Kinect для порога расстояния детектора — только пока включена автоматика.
         effects.presenceNeedsDepth = placeholders.settings.autoAway
