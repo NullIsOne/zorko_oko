@@ -20,16 +20,21 @@ public enum SyntheticHands {
     /// - `wrist`: запястье в долях кадра (начало слева сверху);
     /// - `size`: длина ладони в долях высоты кадра;
     /// - `rotation`: поворот, градусы; 0 — пальцы вверх, −90 — пальцы влево (большой палец вверх);
-    /// - `aspect`: ширина кадра к высоте.
+    /// - `aspect`: ширина кадра к высоте;
+    /// - `mirrored`: рука отражена по своей оси пальцев (большой палец с другой стороны) — та же рука другой
+    ///   стороной к камере. Правая рука без отражения повёрнута к камере ладонью, левая — тыльной стороной.
     public static func hand(fingers: [Bool], thumb: Thumb, wrist: CGPoint = CGPoint(x: 0.5, y: 0.7),
                             size: Double = 0.15, rotation: Double = 0, aspect: Double = 4.0 / 3,
-                            chirality: HandPose.Chirality = .unknown, depth: Double? = nil,
+                            chirality: HandPose.Chirality = .unknown, mirrored: Bool = false, depth: Double? = nil,
                             confidence: Double = 0.9) -> HandPose {
         precondition(fingers.count == 4, "четыре пальца кроме большого")
         var local: [CGPoint] = [CGPoint(x: 0, y: 0)]
         local += thumbPoints(thumb)
         for (index, base) in fingerBases.enumerated() {
             local += fingerPoints(base: base, lengths: fingerLengths[index], extended: fingers[index])
+        }
+        if mirrored {
+            local = local.map { CGPoint(x: -$0.x, y: $0.y) }
         }
         let angle = rotation * .pi / 180
         // Ось пальцев и ось большого пальца в кадре (y вниз).
@@ -42,16 +47,19 @@ public enum SyntheticHands {
         return HandPose(points: points, confidence: confidence, chirality: chirality, depth: depth)
     }
 
+    /// 👍: пальцы влево от запястья; `mirrored` — вправо.
     public static func thumbsUp(wrist: CGPoint = CGPoint(x: 0.5, y: 0.7), size: Double = 0.15, tilt: Double = 0,
-                                aspect: Double = 4.0 / 3, depth: Double? = nil) -> HandPose {
-        hand(fingers: [false, false, false, false], thumb: .side, wrist: wrist, size: size, rotation: -90 + tilt,
-             aspect: aspect, depth: depth)
+                                aspect: Double = 4.0 / 3, mirrored: Bool = false, depth: Double? = nil) -> HandPose {
+        hand(fingers: [false, false, false, false], thumb: .side, wrist: wrist, size: size,
+             rotation: mirrored ? 90 - tilt : -90 + tilt, aspect: aspect, mirrored: mirrored, depth: depth)
     }
 
+    /// ✌️; по умолчанию сторона руки неизвестна (`chirality` .unknown) и считается ладонью к камере.
     public static func victory(wrist: CGPoint = CGPoint(x: 0.5, y: 0.7), size: Double = 0.15, rotation: Double = 0,
-                               aspect: Double = 4.0 / 3, depth: Double? = nil) -> HandPose {
+                               aspect: Double = 4.0 / 3, chirality: HandPose.Chirality = .unknown,
+                               mirrored: Bool = false, depth: Double? = nil) -> HandPose {
         hand(fingers: [true, true, false, false], thumb: .folded, wrist: wrist, size: size, rotation: rotation,
-             aspect: aspect, depth: depth)
+             aspect: aspect, chirality: chirality, mirrored: mirrored, depth: depth)
     }
 
     public static func palm(wrist: CGPoint = CGPoint(x: 0.5, y: 0.7), size: Double = 0.15, rotation: Double = 0,
