@@ -97,11 +97,10 @@ private extension HandSmoother {
         let candidates = tracks.indices.filter { index in
             let track = tracks[index]
             let sameSide = hand.chirality == .unknown || track.chirality == .unknown || track.chirality == hand.chirality
-            return sameSide && hypot(track.palm.x - palm.x, track.palm.y - palm.y) <= maximumJump
+            return sameSide && track.palm.distance(to: palm) <= maximumJump
         }
         guard let best = candidates.min(by: { lhs, rhs in
-            hypot(tracks[lhs].palm.x - palm.x, tracks[lhs].palm.y - palm.y)
-                < hypot(tracks[rhs].palm.x - palm.x, tracks[rhs].palm.y - palm.y)
+            tracks[lhs].palm.distance(to: palm) < tracks[rhs].palm.distance(to: palm)
         }) else {
             return nil
         }

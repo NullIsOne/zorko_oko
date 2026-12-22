@@ -234,12 +234,12 @@ private extension GestureRecognizer {
         hands.map { pose in
             let palm = pose.palmCenter
             let wasInside = previousHands.contains { previous in
-                previous.inside && hypot(previous.palm.x - palm.x, previous.palm.y - palm.y) <= Self.sameHandDistance
+                previous.inside && previous.palm.distance(to: palm) <= Self.sameHandDistance
             }
             let previousShape = previousHands.min { lhs, rhs in
-                hypot(lhs.palm.x - palm.x, lhs.palm.y - palm.y) < hypot(rhs.palm.x - palm.x, rhs.palm.y - palm.y)
+                lhs.palm.distance(to: palm) < rhs.palm.distance(to: palm)
             }.flatMap { previous in
-                hypot(previous.palm.x - palm.x, previous.palm.y - palm.y) <= Self.sameHandDistance ? previous.shape : nil
+                previous.palm.distance(to: palm) <= Self.sameHandDistance ? previous.shape : nil
             }
             let tooSmall = pose.palmSize(aspect: aspect) < configuration.minimumPalm
                 || pose.confidence < configuration.minimumConfidence
@@ -380,7 +380,7 @@ private extension GestureRecognizer {
         guard !shapes.isEmpty, shapes.count == hands.count else {
             return nil
         }
-        let position = hands.count == 1 ? hands[0].pose.palmCenter : midpoint(hands[0].pose.palmCenter, hands[1].pose.palmCenter)
+        let position = hands.count == 1 ? hands[0].pose.palmCenter : hands[0].pose.palmCenter.midpoint(with: hands[1].pose.palmCenter)
         if hands.count == 2, enabled.contains(.heart), let heart = heartPosition(hands[0].pose, hands[1].pose, aspect: aspect) {
             return GestureCandidate(gesture: .heart, position: heart)
         }
@@ -430,7 +430,7 @@ private extension GestureRecognizer {
             return nil
         }
         func distance(_ a: BodyPoint, _ b: BodyPoint) -> Double {
-            hypot((a.x - b.x) * aspect, a.y - b.y)
+            a.cgPoint.distance(to: b.cgPoint, aspect: aspect)
         }
         let apart = abs(first.palmCenter.x - second.palmCenter.x) * aspect
         let level = abs(first.palmCenter.y - second.palmCenter.y)
@@ -439,7 +439,7 @@ private extension GestureRecognizer {
               distance(indexes.0, indexes.1) <= palm * heartTouch else {
             return nil
         }
-        return midpoint(first.palmCenter, second.palmCenter)
+        return first.palmCenter.midpoint(with: second.palmCenter)
     }
 
     /// Рука ребром к камере, если `HandShape.palmFacing` по модулю меньше этого.
@@ -451,10 +451,6 @@ private extension GestureRecognizer {
     static var heartThumbs: Double { 1.0 }
     /// Ладони не дальше этого (в ладонях) по горизонтали.
     static var heartSpan: Double { 2.2 }
-
-    static func midpoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
-        CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-    }
 }
 
 private func both(_ lhs: Double?, _ rhs: Double?) -> (Double, Double)? {

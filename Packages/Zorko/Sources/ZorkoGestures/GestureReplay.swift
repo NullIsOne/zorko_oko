@@ -66,7 +66,9 @@ public enum GestureReplay {
         var lines = ["## \(title)", String(format: "%d кадров, %.0f с", report.frames, report.duration)]
         lines.append("Сработало: \(report.firedTotal)" + (report.fired.isEmpty ? "" : " — " + format(report.fired)))
         for (label, reasons) in report.rejected.sorted(by: { $0.key < $1.key }) {
-            let parts = reasons.sorted { $0.value > $1.value }.map { "\($0.key.label) \($0.value)" }
+            // При равных счётах — по названию причины: отчёт одинаков от запуска к запуску.
+            let parts = reasons.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.label < $1.key.label }
+                .map { "\($0.key.label) \($0.value)" }
             lines.append("Отсечено \(label): \(parts.joined(separator: ", "))")
         }
         let close = report.nearMisses.filter { $0.rejection.duration >= holdTime }
