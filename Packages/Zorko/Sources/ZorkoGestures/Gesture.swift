@@ -9,6 +9,9 @@ public enum Gesture: String, Sendable, Codable, CaseIterable, Hashable {
     case heart
     /// Счёт на пальцах, 1…10.
     case count
+    /// Свайп раскрытой ладонью влево или вправо — как видит пользователь (кадр камеры не зеркальный).
+    case swipeLeft
+    case swipeRight
 }
 
 /// Распознанный жест: что, сколько пальцев (для счёта) и где.
@@ -41,6 +44,8 @@ public struct GestureCandidate: Sendable, Equatable, Codable {
         case .victory: "✌️"
         case .heart: "🫶"
         case .count: "\(count ?? 0)"
+        case .swipeLeft: "⬅️"
+        case .swipeRight: "➡️"
         }
     }
 }
@@ -67,6 +72,8 @@ public enum GestureBlock: Sendable, Hashable, Codable {
     case handTooSmall
     /// Тот же жест только что сработал: пауза.
     case cooldown
+    /// Рука движется: поза не стоит на месте (например, ладонь на свайпе — не «5»).
+    case moving
 
     /// Для журнала и превью.
     public var label: String {
@@ -78,6 +85,7 @@ public enum GestureBlock: Sendable, Hashable, Codable {
         case .notHeld: "не удержан"
         case .handTooSmall: "рука мала"
         case .cooldown: "пауза после прошлого"
+        case .moving: "рука движется"
         }
     }
 }

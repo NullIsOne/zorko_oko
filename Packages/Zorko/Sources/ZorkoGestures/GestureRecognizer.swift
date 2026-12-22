@@ -116,6 +116,12 @@ public struct GestureRecognizer: Sendable {
     public static let minimumRejectionDuration = 0.15
     /// Рука ближе этого (доли кадра) к прошлой — та же рука (для гистерезиса зоны).
     static let sameHandDistance = 0.25
+    /// Поза срабатывает, только если за удержание сдвинулась не больше чем на столько (доли высоты кадра):
+    /// ладонь на свайпе проходит четверть кадра и не должна давать «5». На записях 22.12 сердечко двумя руками
+    /// уходит до 0,08–0,12, медленный свайп за 0,4 с — на 0,2 и больше.
+    public static let maximumHoldDrift = 0.15
+    /// Пауза после свайпа в любую сторону, с: обратный ход руки после свайпа — не свайп назад.
+    public static let swipeCooldown = 1.0
 
     public var configuration: GestureConfiguration
     public let zone: any ActiveZone
@@ -125,6 +131,8 @@ public struct GestureRecognizer: Sendable {
     private var rememberedBody: (body: BodyAnchors, time: Double)?
     private var bodyDepths: [(depth: Double, time: Double)] = []
     private var hold: Hold?
+    private var swipe = SwipeDetector()
+    private var lastSwipe: Double?
     private var episode: Episode?
     /// Когда жест (с числом пальцев) срабатывал в последний раз.
     private var lastFired: [String: Double] = [:]
@@ -156,7 +164,8 @@ public struct GestureRecognizer: Sendable {
         if step.candidate == nil, step.pose != nil {
             step.block = Self.outsideBlock(step.hands)
         }
-        updateHold(&step)
+        updateHold(&step, aspect: observation.aspect)
+        updateSwipe(&step, aspect: observation.aspect)
         updateEpisode(&step)
         return step
     }
@@ -170,6 +179,9 @@ private extension GestureRecognizer {
         var start: Double
         var lastSeen: Double
         var fired = false
+        /// Где поза была в начале удержания и насколько от него отходила (доли высоты кадра).
+        var origin: CGPoint
+        var drift = 0.0
         /// Кадров с начала удержания и в скольких из них поза была.
         var frames = 1
         var seen = 1
@@ -267,12 +279,13 @@ private extension GestureRecognizer {
         return .notHeld
     }
 
-    mutating func updateHold(_ step: inout GestureStep) {
+    mutating func updateHold(_ step: inout GestureStep, aspect: Double) {
         let time = step.time
         if let candidate = step.candidate {
             if var current = hold, current.candidate.isSame(as: candidate) {
                 current.lastSeen = time
                 current.candidate.position = candidate.position
+                current.drift = max(current.drift, candidate.position.distance(to: current.origin, aspect: aspect))
                 current.frames += 1
                 current.seen += 1
                 current.pending = nil
@@ -287,7 +300,7 @@ private extension GestureRecognizer {
                 hold = current
             } else {
                 let start = hold?.pending.flatMap { $0.candidate.isSame(as: candidate) ? $0.start : nil } ?? time
-                hold = Hold(candidate: candidate, start: start, lastSeen: time)
+                hold = Hold(candidate: candidate, start: start, lastSeen: time, origin: candidate.position)
             }
         } else if let current = hold, time - current.lastSeen > Self.dropoutGrace {
             hold = nil
@@ -312,7 +325,11 @@ private extension GestureRecognizer {
         guard time - current.start >= configuration.holdTime,
               Double(current.seen) >= Double(current.frames) * Self.minimumSeenShare
         else {
-            step.block = .notHeld
+            step.block = current.drift > Self.maximumHoldDrift ? .moving : .notHeld
+            return
+        }
+        guard current.drift <= Self.maximumHoldDrift else {
+            step.block = .moving
             return
         }
         let key = Self.key(current.candidate)
@@ -325,6 +342,22 @@ private extension GestureRecognizer {
         lastFired[key] = time
         step.events.append(GestureEvent(candidate: current.candidate, time: time))
         step.held = current.candidate
+        step.block = nil
+    }
+
+    /// Свайп раскрытой ладонью в зоне; сработавший свайп сбрасывает удержание «5».
+    mutating func updateSwipe(_ step: inout GestureStep, aspect: Double) {
+        guard let candidate = swipe.process(step.hands, time: step.time, aspect: aspect),
+              configuration.enabled.contains(candidate.gesture) else {
+            return
+        }
+        if let last = lastSwipe, step.time - last < Self.swipeCooldown {
+            return
+        }
+        lastSwipe = step.time
+        step.events.append(GestureEvent(candidate: candidate, time: step.time))
+        hold = nil
+        step.holdProgress = 0
         step.block = nil
     }
 
@@ -367,7 +400,7 @@ private extension GestureRecognizer {
         func rank(_ block: GestureBlock?) -> Int {
             switch block {
             case .cooldown: 4
-            case .notHeld: 3
+            case .notHeld, .moving: 3
             case .handTooSmall: 2
             case .outOfZone: 1
             case nil: 0

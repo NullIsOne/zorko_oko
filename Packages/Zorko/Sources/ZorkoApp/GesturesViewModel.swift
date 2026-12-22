@@ -83,6 +83,8 @@ public final class GesturesViewModel {
         case .victory: "✌️ Победа"
         case .heart: "🫶 Сердечко"
         case .count: "1–10 Счёт на пальцах"
+        case .swipeLeft: "⬅️ Свайп влево"
+        case .swipeRight: "➡️ Свайп вправо"
         }
     }
 

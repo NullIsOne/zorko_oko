@@ -13,6 +13,8 @@ public enum ReactionKind: Sendable, Equatable {
     case hearts
     /// Крупная цифра (счёт на пальцах).
     case number(Int)
+    /// Свайп: 👈 или 👉 уезжает вслед за рукой; `leftInFrame` — рука ушла в кадре влево.
+    case swipe(leftInFrame: Bool)
 
     /// Сколько идёт анимация, с.
     public var duration: Double {
@@ -20,6 +22,7 @@ public enum ReactionKind: Sendable, Equatable {
         case .thumbsUp, .confetti: 2.5
         case .hearts: 3
         case .number: 1.5
+        case .swipe: 0.9
         }
     }
 }
@@ -189,6 +192,11 @@ private extension ReactionRenderer {
             drawConfetti(moment, random: &random, in: context)
         case .hearts:
             drawHearts(moment, random: &random, in: context)
+        case .swipe(let leftInFrame):
+            let progress = min(time / reaction.kind.duration, 1)
+            let shift = unit * 0.3 * (1 - (1 - progress) * (1 - progress)) * (leftInFrame ? -1 : 1)
+            drawSprite(Glyph(text: leftInFrame ? "👈" : "👉", size: unit * 0.22), at: CGPoint(x: center.x + shift, y: center.y),
+                       scale: Self.popScale(time), alpha: moment.fadeOut, in: context)
         case .number(let value):
             let alpha = min(max((reaction.kind.duration - time) / 0.4, 0), 1)
             drawSprite(Glyph(text: "\(value)", size: unit * 0.32, outlined: true), at: center, scale: Self.popScale(time),
