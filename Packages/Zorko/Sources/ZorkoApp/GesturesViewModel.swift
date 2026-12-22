@@ -29,14 +29,16 @@ public final class GesturesViewModel {
     @ObservationIgnored private let output: OutputController
     @ObservationIgnored private let sources: SourceManager?
     @ObservationIgnored private let sensor: SensorPreview?
+    @ObservationIgnored private let drawing: DrawingController?
 
     public init(gestures: GestureController, effects: EffectsController, output: OutputController,
-                sources: SourceManager? = nil, sensor: SensorPreview? = nil) {
+                sources: SourceManager? = nil, sensor: SensorPreview? = nil, drawing: DrawingController? = nil) {
         self.gestures = gestures
         self.effects = effects
         self.output = output
         self.sources = sources
         self.sensor = sensor
+        self.drawing = drawing
     }
 
     public var enabled: Bool {
@@ -100,6 +102,9 @@ public final class GesturesViewModel {
         CGSize(width: output.stats.inputWidth, height: output.stats.inputHeight)
     }
 
+    /// Превью зеркальное — скелет и врезка Kinect отражаются вместе с ним (подписи — нет).
+    public var mirrorsPreview: Bool { output.mirrorsPreview }
+
     /// Строка состояния «Скелета»: сколько пальцев, какая поза, удержание и почему не сработало.
     public var skeletonStatus: String {
         guard enabled else {
@@ -108,7 +113,46 @@ public final class GesturesViewModel {
         guard let step else {
             return "Ищем руки…"
         }
-        return Self.status(step, holdTime: gestures.settings.configuration.holdTime)
+        let status = Self.status(step, holdTime: gestures.settings.configuration.holdTime)
+        return drawing?.status.map { $0 + " · " + status } ?? status
+    }
+
+    // MARK: - Рисование
+
+    /// Идёт рисование (кнопка в панели); включается, только пока включены жесты.
+    public var isDrawing: Bool {
+        get { drawing?.isOn ?? false }
+        set { drawing?.setOn(newValue && enabled) }
+    }
+
+    /// Рисовать можно, пока включены жесты.
+    public var canDraw: Bool { enabled && drawing != nil }
+
+    public var drawingColor: DrawingColor {
+        get { gestures.settings.drawing.color }
+        set { updateDrawing { $0.color = newValue } }
+    }
+
+    /// Толщина линии — доля высоты кадра.
+    public var drawingWidth: Double {
+        get { gestures.settings.drawing.width }
+        set { updateDrawing { $0.width = newValue } }
+    }
+
+    public var drawingWidthRange: ClosedRange<Double> { DrawingSettings.widthRange }
+
+    /// Задержка подъёма пера, с.
+    public var penLiftDelay: Double {
+        get { gestures.settings.drawing.liftDelay }
+        set { updateDrawing { $0.liftDelay = newValue } }
+    }
+
+    public var penLiftDelayRange: ClosedRange<Double> { DrawingSettings.liftDelayRange }
+
+    /// Рисунок отражается, чтобы собеседник читал надписи (линия тогда уходит от пальца).
+    public var mirroredForViewer: Bool {
+        get { gestures.settings.drawing.mirroredForViewer }
+        set { updateDrawing { $0.mirroredForViewer = newValue } }
     }
 
     /// Счётчик сеанса (Debug): по строке на жест.
@@ -217,6 +261,11 @@ public final class GesturesViewModel {
 // MARK: - Private
 
 private extension GesturesViewModel {
+    func updateDrawing(_ change: (inout DrawingSettings) -> Void) {
+        change(&gestures.settings.drawing)
+        drawing?.apply(gestures.settings.drawing)
+    }
+
     static func line(_ tally: GestureTally) -> String {
         guard tally.rejectedTotal > 0 else {
             return "\(tally.label): сработал \(tally.fired)"

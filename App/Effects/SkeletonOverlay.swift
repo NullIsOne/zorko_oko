@@ -8,7 +8,8 @@ import ZorkoGestures
 /// жест не сработал. Рука в зоне — зелёная, вне зоны — оранжевая, слишком маленькая — серая.
 ///
 /// Пока в звонок идёт вебка, руки видит Kinect, и его точки с превью вебки не совпадают: тогда скелет рисуется
-/// во врезке в углу — на уменьшенном кадре самого Kinect.
+/// во врезке в углу — на уменьшенном кадре самого Kinect. У зеркального превью скелет и врезка отражены,
+/// подписи — нет.
 struct SkeletonOverlay: View {
     let viewModel: GesturesViewModel
 
@@ -20,7 +21,8 @@ struct SkeletonOverlay: View {
                         .padding(6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 } else {
-                    skeleton(crop: PreviewCrop(inputSize: viewModel.inputSize), size: geometry.size)
+                    skeleton(crop: PreviewCrop(inputSize: viewModel.inputSize, mirrored: viewModel.mirrorsPreview),
+                             size: geometry.size)
                 }
                 Text(viewModel.skeletonStatus)
                     .font(.caption2.monospacedDigit())
@@ -71,10 +73,11 @@ private extension SkeletonOverlay {
                 Image(decorative: image, scale: 1)
                     .resizable()
                     .frame(width: size.width, height: size.height)
+                    .scaleEffect(x: viewModel.mirrorsPreview ? -1 : 1, y: 1)
             } else {
                 Color.black
             }
-            skeleton(crop: PreviewCrop(inputSize: .zero), size: size)
+            skeleton(crop: PreviewCrop(inputSize: .zero, mirrored: viewModel.mirrorsPreview), size: size)
         }
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 4))

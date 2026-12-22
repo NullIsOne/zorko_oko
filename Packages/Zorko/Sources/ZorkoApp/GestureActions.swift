@@ -30,8 +30,17 @@ public protocol AwayToggling: AnyObject {
     func toggleManual()
 }
 
+/// Рисование в воздухе жестом (`DrawingController`).
+@MainActor
+public protocol DrawingToggling: AnyObject {
+    var isDrawing: Bool { get }
+    func toggleDrawing()
+    func clearDrawing()
+}
+
 /// Что делает сработавший жест — по связкам из настроек жестов: анимация в кадре, смена камеры, эффект,
-/// «Я отошёл / Я здесь» или ничего.
+/// «Я отошёл / Я здесь», рисование или ничего. Пока идёт рисование, срабатывают только жесты «Рисовать / Хватит»
+/// и «Стереть всё»: указательный палец при письме — это счёт «1», а цифры и анимации поверх надписи мешают.
 @MainActor
 public final class GestureActions {
     /// Реакции рисуются в фиксированном месте (снизу по центру), а не у руки: в звонок идёт не Kinect,
@@ -43,19 +52,25 @@ public final class GestureActions {
     private weak var sources: (any SourceSwitching)?
     private weak var effects: (any EffectSwitching)?
     private weak var presence: (any AwayToggling)?
+    private weak var drawing: (any DrawingToggling)?
 
     public init(reactions: any ReactionTarget, bindings: @escaping () -> GestureBindings = { GestureBindings() },
                 sources: (any SourceSwitching)? = nil, effects: (any EffectSwitching)? = nil,
-                presence: (any AwayToggling)? = nil) {
+                presence: (any AwayToggling)? = nil, drawing: (any DrawingToggling)? = nil) {
         self.reactions = reactions
         self.bindings = bindings
         self.sources = sources
         self.effects = effects
         self.presence = presence
+        self.drawing = drawing
     }
 
     public func perform(_ event: GestureEvent) {
         let action = bindings()[event.candidate.gesture].action
+        if drawing?.isDrawing == true, action != .drawing, action != .clearDrawing {
+            Self.log.notice("\(event.candidate.label, privacy: .public) skipped while drawing")
+            return
+        }
         Self.log.notice("\(event.candidate.label, privacy: .public) → \(action.rawValue, privacy: .public)")
         if let reaction = action.reaction(for: event.candidate) {
             // Эмодзи 👍 нарисован пальцами вправо от запястья; рука пальцами влево — отражаем.
@@ -68,6 +83,8 @@ public final class GestureActions {
         case .previousCamera: sources?.switchSource(by: -1)
         case .nextEffect: effects?.nextEffect()
         case .away: presence?.toggleManual()
+        case .drawing: drawing?.toggleDrawing()
+        case .clearDrawing: drawing?.clearDrawing()
         case .ownAnimation, .thumbsUp, .confetti, .hearts, .nothing: break
         }
     }

@@ -11,11 +11,13 @@ public struct GestureSettings: Codable, Equatable, Sendable {
     public var holdTime = GestureConfiguration.defaultHoldTime
     /// Какие жесты включены и что делают.
     public var bindings = GestureBindings()
+    /// Рисование в воздухе: цвет, толщина, отражение для собеседника.
+    public var drawing = DrawingSettings()
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, holdTime, bindings
+        case enabled, holdTime, bindings, drawing
     }
 
     public init(from decoder: Decoder) throws {
@@ -24,6 +26,7 @@ public struct GestureSettings: Codable, Equatable, Sendable {
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? defaults.enabled
         holdTime = try container.decodeIfPresent(Double.self, forKey: .holdTime) ?? defaults.holdTime
         bindings = try container.decodeIfPresent(GestureBindings.self, forKey: .bindings) ?? defaults.bindings
+        drawing = try container.decodeIfPresent(DrawingSettings.self, forKey: .drawing) ?? defaults.drawing
     }
 
     /// Пороги распознавателя по этим настройкам.

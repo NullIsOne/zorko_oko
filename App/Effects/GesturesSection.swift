@@ -26,6 +26,8 @@ struct GesturesSection: View {
                 bindingRow(gesture)
             }
             .disabled(!viewModel.enabled)
+            drawingRows
+                .disabled(!viewModel.enabled)
             #if DEBUG
             debugRows
             #endif
@@ -65,6 +67,34 @@ private extension GesturesSection {
                 .disabled(!viewModel.binding(for: gesture).enabled)
             }
         }
+    }
+
+    /// Рисование в воздухе: кнопка, цвет, толщина и отражение для собеседника.
+    @ViewBuilder
+    var drawingRows: some View {
+        Toggle("✏️ Рисовать в воздухе", isOn: $viewModel.isDrawing)
+            .help("Указательный палец в зоне — перо опущено, отвёл руку назад — поднято; кулак — ластик")
+        Picker("Цвет линии", selection: $viewModel.drawingColor) {
+            ForEach(DrawingColor.allCases, id: \.self) { color in
+                Text(color.title).tag(color)
+            }
+        }
+        LabeledContent("Толщина") {
+            Slider(value: $viewModel.drawingWidth, in: viewModel.drawingWidthRange)
+        }
+        LabeledContent("Перо ждёт палец") {
+            HStack {
+                Slider(value: $viewModel.penLiftDelay, in: viewModel.penLiftDelayRange)
+                Text(viewModel.penLiftDelay, format: .number.precision(.fractionLength(2)))
+                    .monospacedDigit()
+                Text("с")
+            }
+        }
+        .help("Палец ненадолго пропал или вышел из зоны — перо остаётся опущенным столько секунд, "
+            + "и линия продолжается, когда палец вернулся рядом. Отведённая к телу рука поднимает перо сразу")
+        Toggle("Надписи читаются собеседником", isOn: $viewModel.mirroredForViewer)
+            .help("Отразить рисунок: кадр камеры не зеркальный, и без отражения надпись у собеседника выходит "
+                + "задом наперёд. С отражением линия уходит от пальца в зеркальную сторону")
     }
 
     /// Запись только чисел (позы рук, тело, глубина, решения) в JSON в выбранную папку; видео не пишется.

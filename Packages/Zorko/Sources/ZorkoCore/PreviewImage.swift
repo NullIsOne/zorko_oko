@@ -6,7 +6,8 @@ import CoreVideo
 /// Не обёртка над IOSurface-буфером: тот же буфер уходит в камеру и переиспользуется пулом,
 /// пока панель рисует превью.
 public enum PreviewImage {
-    public static func make(from buffer: CVPixelBuffer, width: Int, height: Int) -> CGImage? {
+    /// `mirrored` — отразить по горизонтали (зеркальное превью: себя человек привык видеть в зеркале).
+    public static func make(from buffer: CVPixelBuffer, width: Int, height: Int, mirrored: Bool = false) -> CGImage? {
         guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
               let context = CGContext(
                   data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -29,6 +30,9 @@ public enum PreviewImage {
         var dst = vImage_Buffer(data: destination, height: vImagePixelCount(height),
                                 width: vImagePixelCount(width), rowBytes: context.bytesPerRow)
         guard vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageDoNotTile)) == kvImageNoError else {
+            return nil
+        }
+        if mirrored, vImageHorizontalReflect_ARGB8888(&dst, &dst, vImage_Flags(kvImageDoNotTile)) != kvImageNoError {
             return nil
         }
         return context.makeImage()

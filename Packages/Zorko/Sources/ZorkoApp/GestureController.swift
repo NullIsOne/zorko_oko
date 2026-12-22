@@ -45,6 +45,8 @@ public final class GestureController {
 
     /// Жест сработал.
     @ObservationIgnored public var onEvent: ((GestureEvent) -> Void)?
+    /// Каждый шаг распознавания — для рисования и предмета на ладони.
+    @ObservationIgnored public var onStep: ((GestureStep) -> Void)?
     /// Нужны ли руки от Vision (жесты включили или выключили).
     @ObservationIgnored public var onNeedsHandsChange: ((Bool) -> Void)?
 
@@ -81,6 +83,7 @@ public final class GestureController {
         }
         let step = recognizer.process(observation)
         lastStep = step
+        onStep?(step)
         if recorder != nil {
             recorder?.append(observation, step: step)
             recordedSeconds = recorder?.recording.duration

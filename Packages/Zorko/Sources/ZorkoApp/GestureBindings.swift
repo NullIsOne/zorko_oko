@@ -15,6 +15,10 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
     case nextEffect
     /// «Я отошёл / Я здесь».
     case away
+    /// Включить или выключить рисование в воздухе.
+    case drawing
+    /// Стереть весь рисунок (рисование продолжается).
+    case clearDrawing
     case nothing
 
     public var title: String {
@@ -27,6 +31,8 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .previousCamera: "Предыдущая камера"
         case .nextEffect: "Следующий эффект"
         case .away: "Я отошёл / Я здесь"
+        case .drawing: "Рисовать / Хватит"
+        case .clearDrawing: "Стереть всё"
         case .nothing: "Ничего"
         }
     }
@@ -38,7 +44,7 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .thumbsUp: .thumbsUp
         case .confetti: .confetti
         case .hearts: .hearts
-        case .nextCamera, .previousCamera, .nextEffect, .away, .nothing: nil
+        case .nextCamera, .previousCamera, .nextEffect, .away, .drawing, .clearDrawing, .nothing: nil
         }
     }
 

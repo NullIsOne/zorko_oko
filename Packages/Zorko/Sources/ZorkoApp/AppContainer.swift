@@ -36,6 +36,8 @@ public final class AppContainer {
     public let gestureActions: GestureActions
     /// Кадр Kinect-датчика для врезки «Скелета» при вебке.
     public let sensorPreview: SensorPreview
+    /// Рисование в воздухе.
+    public let drawing: DrawingController
 
     private let pipeline: FramePipeline
 
@@ -54,10 +56,11 @@ public final class AppContainer {
         // (только пока включены жесты).
         let hands = HandPoseAnalyzer(next: analyzer)
         let detector = PresenceDetector(next: hands)
-        // Маска глубины считается на своей очереди: кадр её не ждёт. Реакции жестов — поверх эффектов.
+        // Маска глубины считается на своей очереди: кадр её не ждёт. Рисунок и реакции жестов — поверх эффектов.
         let reactions = ReactionRenderer()
+        let canvas = AirCanvas()
         let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true),
-                                     reactions: reactions)
+                                     reactions: reactions, canvas: canvas)
         self.settings = settings
         self.permissions = permissions
         self.audio = audio
@@ -90,13 +93,23 @@ public final class AppContainer {
             sensorPreview.offer(frame)
         }
         sources.kinectSensorWanted = gestures.needsHands
-        gestures.onNeedsHandsChange = { [weak effects, weak sources] needsHands in
+        let drawing = DrawingController(canvas: canvas)
+        drawing.apply(gestures.settings.drawing)
+        self.drawing = drawing
+        gestures.onStep = { [weak drawing] step in
+            drawing?.process(step)
+        }
+        gestures.onNeedsHandsChange = { [weak effects, weak sources, weak drawing] needsHands in
             effects?.gesturesNeedHands = needsHands
             sources?.kinectSensorWanted = needsHands
+            // Без рук перо не видно: рисование выключается вместе с жестами.
+            if !needsHands {
+                drawing?.setOn(false)
+            }
         }
         let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
             gestures?.settings.bindings ?? GestureBindings()
-        }, sources: sources, effects: effects, presence: presence)
+        }, sources: sources, effects: effects, presence: presence, drawing: drawing)
         self.gestureActions = gestureActions
         gestures.onEvent = { [weak gestureActions] event in
             gestureActions?.perform(event)

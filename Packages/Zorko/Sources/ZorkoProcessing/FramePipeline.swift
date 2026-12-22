@@ -66,6 +66,12 @@ public final class FramePipeline: @unchecked Sendable {
         set { lock.withLock { lockedWantsPreview = newValue } }
     }
 
+    /// Превью отражено по горизонтали (как зеркало); кадр в камеру не меняется.
+    public var mirrorsPreview: Bool {
+        get { lock.withLock { lockedMirrorsPreview } }
+        set { lock.withLock { lockedMirrorsPreview = newValue } }
+    }
+
     /// Через сколько обработанных кадров мерить яркость.
     static let brightnessInterval = 15
 
@@ -91,6 +97,7 @@ public final class FramePipeline: @unchecked Sendable {
     private var lastFrameAt: TimeInterval = 0
     private var lastPreviewAt: TimeInterval = 0
     private var lockedWantsPreview = true
+    private var lockedMirrorsPreview = false
     /// Таймеры запущены (`start()`); в тестах — нет, кадры по вызову.
     private var timersStarted = false
     private var frameTimes: [TimeInterval] = []
@@ -567,17 +574,18 @@ private extension FramePipeline {
     }
 
     func emitPreviewIfDue(_ buffer: CVPixelBuffer, now: TimeInterval, interval: TimeInterval) {
-        let isDue = lock.withLock { () -> Bool in
+        let due = lock.withLock { () -> (Bool, mirrored: Bool) in
             guard lockedWantsPreview, now - lastPreviewAt >= interval else {
-                return false
+                return (false, false)
             }
             lastPreviewAt = now
-            return true
+            return (true, lockedMirrorsPreview)
         }
-        guard isDue, let onPreview else {
+        guard due.0, let onPreview else {
             return
         }
-        guard let image = PreviewImage.make(from: buffer, width: Self.previewWidth, height: Self.previewHeight) else {
+        guard let image = PreviewImage.make(from: buffer, width: Self.previewWidth, height: Self.previewHeight,
+                                            mirrored: due.mirrored) else {
             previewLog.error("preview image failed")
             return
         }

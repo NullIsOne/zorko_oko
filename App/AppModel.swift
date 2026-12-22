@@ -35,7 +35,7 @@ final class AppModel {
         self.audio = AudioViewModel(audio: container.audio)
         self.gestures = GesturesViewModel(gestures: container.gestures, effects: container.effects,
                                           output: container.output, sources: container.sources,
-                                          sensor: container.sensorPreview)
+                                          sensor: container.sensorPreview, drawing: container.drawing)
     }
 
     var permissions: PermissionsService { container.permissions }

@@ -30,6 +30,11 @@ struct EffectsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Toggle("Зеркальное превью", isOn: $viewModel.mirrorsPreview)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .help("Превью в панели и этом окне как в зеркале: рука вправо от себя идёт вправо. "
+                        + "Собеседник видит кадр без отражения")
                 Toggle("Скелет", isOn: $gestures.showsSkeleton)
                     .toggleStyle(.checkbox)
                     .font(.caption)
