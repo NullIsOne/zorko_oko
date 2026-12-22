@@ -15,6 +15,8 @@ public struct FrameRequirements: OptionSet, Sendable, Hashable {
     public static let largestPersonOnly = FrameRequirements(rawValue: 1 << 2)
     /// Глаза и рот (`VideoFrame.face`) для мягкой приватности.
     public static let faceLandmarks = FrameRequirements(rawValue: 1 << 3)
+    /// Руки и плечи (`VideoFrame.hands`, `VideoFrame.body`) для жестов.
+    public static let hands = FrameRequirements(rawValue: 1 << 4)
 }
 
 /// Шаг конвейера до обработки: добавляет к кадру то, что требуют эффекты (маску Vision).

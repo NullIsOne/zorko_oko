@@ -103,11 +103,6 @@ public final class PersonMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
 
 private extension PersonMaskAnalyzer {
     static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "vision")
-    /// Сегментация Vision одновременно из нескольких анализаторов небезопасна: при первом запуске в процессе
-    /// `+[VNGenerateSemanticSegmentationCompoundRequest detectorTypeForSemanticSegmentationRequest]` гоняется
-    /// между потоками и падает с EXC_BAD_ACCESS (крэш xctest на CI 21.12, прогон 50744460314). В приложении
-    /// анализатор один, лок не мешает; в тестах их несколько параллельно.
-    static let performLock = NSLock()
 
     func reset() {
         lock.withLock {
@@ -163,7 +158,7 @@ private extension PersonMaskAnalyzer {
               quality: VNGeneratePersonSegmentationRequest.QualityLevel) -> CVPixelBuffer? {
         let segmentation = quality == .fast ? fastSegmentation : balancedSegmentation
         do {
-            try Self.performLock.withLock {
+            try VisionLock.perform.withLock {
                 try sequence.perform(largestOnly ? [segmentation, instances] : [segmentation], on: pixelBuffer)
             }
         } catch {

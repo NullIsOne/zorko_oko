@@ -43,8 +43,10 @@ public final class AppContainer {
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
-        // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»).
-        let detector = PresenceDetector(next: analyzer)
+        // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»), за ним руки
+        // (только пока включены жесты).
+        let hands = HandPoseAnalyzer(next: analyzer)
+        let detector = PresenceDetector(next: hands)
         // Маска глубины считается на своей очереди: кадр её не ждёт.
         let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true))
         self.settings = settings
