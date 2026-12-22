@@ -33,8 +33,26 @@ public final class SourceManager {
         }
     }
 
+    /// Kinect — датчик жестов в фоне, пока выбрана вебка (иначе свайпом на вебку уйти можно, а вернуться нельзя).
+    /// Включается, пока жесты включены; кадры Kinect тогда идут в `onSensorFrame`, а не в звонок.
+    public var kinectSensorWanted = false {
+        didSet {
+            if kinectSensorWanted != oldValue {
+                updateSensor()
+            }
+        }
+    }
+    /// Kinect сейчас работает датчиком жестов.
+    public private(set) var isKinectSensing = false
+    /// Датчик терял Kinect, пока работает вебка: так бывает, когда вебка и Kinect на одном USB-хабе и глубине
+    /// не хватает полосы (журнал 22.12: глубина встаёт, как только запускается вебка). Сбрасывается, когда
+    /// датчик выключают.
+    public private(set) var sensorLosesKinect = false
+
     /// Смена состояния текущего источника (уже на главном потоке).
     @ObservationIgnored public var onStateChange: ((CaptureState, SourceSelection) -> Void)?
+    /// Кадр Kinect-датчика (на потоке устройства).
+    @ObservationIgnored public var onSensorFrame: (@Sendable (VideoFrame) -> Void)?
 
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let kinect: any KinectDevice
@@ -45,6 +63,8 @@ public final class SourceManager {
     @ObservationIgnored private var source: (any VideoSource)?
     /// Смена жестом: кадр затемнён, ждём новый источник.
     @ObservationIgnored private var switchingDimmed = false
+    /// Датчик в этот раз уже давал кадры.
+    @ObservationIgnored private var sensorRan = false
     @ObservationIgnored private var deviceObservers: [NSObjectProtocol] = []
 
     public init(settings: SettingsStore,
@@ -174,9 +194,20 @@ private extension SourceManager {
         }
     }
 
+    /// Kinect между источником и датчиком не останавливается: устройство остаётся открытым, меняется только,
+    /// куда идут его кадры (`start` с новым обработчиком). Иначе закрытие и тут же открытие Kinect — гонка,
+    /// а глубина каждый раз запускается заново.
     func restart() {
         Self.log.notice("switch source to \(String(describing: self.selection), privacy: .public)")
-        source?.stop()
+        let kinectBecomesSensor = source === kinect && kinectSensorWanted && selection != .kinect
+        if !kinectBecomesSensor {
+            source?.stop()
+        }
+        if selection == .kinect, isKinectSensing {
+            // Kinect из датчика становится источником: обработчик заменится ниже, устройство не трогаем.
+            isKinectSensing = false
+            sensorLosesKinect = false
+        }
         state = .stopped
         let newSource: any VideoSource = switch selection {
         case .kinect:
@@ -198,6 +229,42 @@ private extension SourceManager {
         )
         stateDidChange()
         newSource.start(handler: handler)
+        updateSensor()
+    }
+
+    /// Kinect-датчик нужен, пока жесты включены и источник — вебка.
+    func updateSensor() {
+        let wanted = kinectSensorWanted && selection != .kinect
+        guard wanted != isKinectSensing else {
+            return
+        }
+        isKinectSensing = wanted
+        Self.log.notice("kinect gesture sensor \(wanted ? "on" : "off", privacy: .public)")
+        guard wanted else {
+            sensorLosesKinect = false
+            kinect.stop()
+            return
+        }
+        let sensor = onSensorFrame
+        sensorRan = false
+        kinect.start(handler: CaptureHandler(frame: { frame in sensor?(frame) }, state: { [weak self] state in
+            Task { @MainActor in
+                self?.sensorStateChanged(state)
+            }
+        }))
+    }
+
+    /// Датчик был запущен и снова запускается — Kinect потерян (обычно глубине не хватило полосы USB).
+    func sensorStateChanged(_ state: CaptureState) {
+        guard isKinectSensing else {
+            return
+        }
+        if state == .running {
+            sensorRan = true
+        } else if sensorRan, !sensorLosesKinect {
+            Self.log.notice("kinect gesture sensor lost: \(String(describing: state), privacy: .public)")
+            sensorLosesKinect = true
+        }
     }
 
     /// Состояние от прежнего источника (пришло после переключения) не перебивает текущее.

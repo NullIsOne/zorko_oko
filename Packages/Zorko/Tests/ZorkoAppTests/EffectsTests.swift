@@ -167,5 +167,17 @@ final class EffectsFixture {
 
         container.placeholders.settings.autoAway = false
         #expect(!kinect.depthEnabled)
+
+        // Жесты при вебке: Kinect — датчик с глубиной, реакции снизу по центру; на Kinect — у руки.
+        container.sources.selection = .camera(id: "cam")
+        container.gestures.settings.enabled = true
+        #expect(kinect.depthEnabled)
+        #expect(container.sources.isKinectSensing)
+        #expect(container.gestureActions.usesFixedPosition)
+        container.sources.selection = .kinect
+        #expect(!container.sources.isKinectSensing)
+        #expect(!container.gestureActions.usesFixedPosition)
+        container.gestures.settings.enabled = false
+        #expect(!kinect.depthEnabled)
     }
 }

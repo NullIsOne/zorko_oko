@@ -212,7 +212,8 @@ private extension EffectsController {
         configuration.settings = settings
         target.effectsConfiguration = configuration
         let requirements = configuration.requirements
-        kinect.depthEnabled = requirements.contains(.depth) || requirements.contains(.hands)
+        // Жесты включены — глубина Kinect нужна зоне и когда он источник, и когда он датчик жестов при вебке.
+        kinect.depthEnabled = requirements.contains(.depth) || gesturesNeedHands
             || (presenceNeedsDepth && configuration.sourceHasDepth)
         if let brightness = settings.irBrightness {
             kinect.irBrightness = brightness

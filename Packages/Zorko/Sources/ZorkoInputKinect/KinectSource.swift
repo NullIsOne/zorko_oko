@@ -28,6 +28,8 @@ public final class KinectSource: KinectDevice, KinectClient, @unchecked Sendable
 
     // Под `lock`.
     private var handler: CaptureHandler?
+    /// Обработчик заменили на ходу (Kinect из источника стал датчиком или наоборот): новому сообщить `.running`.
+    private var handlerReplaced = false
     private var desiredMode: VideoMode
     private var desiredDepth = false
     private var desiredIRBrightness: Int?
@@ -110,8 +112,12 @@ public final class KinectSource: KinectDevice, KinectClient, @unchecked Sendable
         connection.retryMotor()
     }
 
+    /// Уже запущенный Kinect не переоткрывается: кадры просто пойдут новому обработчику.
     public func start(handler: CaptureHandler) {
-        lock.withLock { self.handler = handler }
+        lock.withLock {
+            self.handler = handler
+            handlerReplaced = true
+        }
         connection.attach(self)
     }
 
@@ -434,7 +440,11 @@ private extension KinectSource {
             }
             return
         }
-        if !reportedRunning {
+        let replaced = lock.withLock {
+            defer { handlerReplaced = false }
+            return handlerReplaced
+        }
+        if !reportedRunning || replaced {
             reportedRunning = true
             emit(.running)
         }

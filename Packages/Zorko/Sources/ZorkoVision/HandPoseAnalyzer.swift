@@ -97,6 +97,12 @@ public final class HandPoseAnalyzer: FrameAnalyzer, @unchecked Sendable {
         return next?.analyze(result, requirements: requirements) ?? result
     }
 
+    /// Кадр датчика жестов (Kinect в фоне, пока в звонок идёт вебка): только распознавание с той же частотой,
+    /// результат уходит в `onObservation`; дальше по цепочке кадр не идёт. С потока устройства.
+    public func analyzeInBackground(_ frame: VideoFrame) {
+        startIfDue(frame)
+    }
+
     /// Сколько раз запускалось распознавание (для тестов).
     var runCount: Int {
         lock.withLock { runs }

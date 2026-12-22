@@ -125,6 +125,83 @@ final class SourceManagerFixture {
         #expect(fixture.settings.selection == .camera(id: "cam-2"))
     }
 
+    /// Жесты включены, а в звонок идёт вебка — Kinect работает датчиком: его кадры уходят в `onSensorFrame`,
+    /// не в звонок. Выбрали Kinect — он источник (датчик отпущен); жесты выключили — датчик остановлен.
+    @Test func kinectSensorWhileCameraSelected() throws {
+        let fixture = SourceManagerFixture()
+        let sensed = Box<Int>(0)
+        fixture.settings.selection = .camera(id: "cam-1")
+        fixture.manager.onSensorFrame = { _ in sensed.value += 1 }
+        fixture.manager.start()
+        #expect(fixture.kinect.calls.isEmpty)
+        fixture.manager.kinectSensorWanted = true
+        #expect(fixture.manager.isKinectSensing)
+        #expect(fixture.kinect.calls == [.start])
+        let frame = VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 64, height: 48))
+        fixture.kinect.emit(frame)
+        #expect(sensed.value == 1)
+        #expect(fixture.output.frameCount == 0)
+
+        // Датчик → источник: устройство не останавливается, кадры просто идут в звонок.
+        fixture.manager.selection = .kinect
+        #expect(!fixture.manager.isKinectSensing)
+        #expect(fixture.kinect.calls == [.start, .start])
+        fixture.kinect.emit(frame)
+        #expect(sensed.value == 1)
+        #expect(fixture.output.frameCount == 1)
+
+        fixture.manager.selection = .camera(id: "cam-1")
+        #expect(fixture.manager.isKinectSensing)
+        #expect(fixture.kinect.calls == [.start, .start, .start])
+        fixture.kinect.emit(frame)
+        #expect(sensed.value == 2)
+        #expect(fixture.output.frameCount == 1)
+        fixture.manager.kinectSensorWanted = false
+        #expect(!fixture.manager.isKinectSensing)
+        #expect(fixture.kinect.calls.last == .stop)
+    }
+
+    /// Kinect → вебка → Kinect при включённых жестах: Kinect ни разу не останавливается (не закрывается и не
+    /// открывается заново), меняется только, куда идут его кадры. Без жестов Kinect при вебке отпускается.
+    @Test func kinectStaysOpenBetweenSourceAndSensor() throws {
+        let fixture = SourceManagerFixture()
+        let sensed = Box<Int>(0)
+        fixture.manager.onSensorFrame = { _ in sensed.value += 1 }
+        fixture.manager.kinectSensorWanted = true
+        fixture.manager.start()
+        let frame = VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 64, height: 48))
+        fixture.kinect.emit(frame)
+        fixture.manager.selection = .camera(id: "cam-1")
+        fixture.kinect.emit(frame)
+        fixture.manager.selection = .kinect
+        fixture.kinect.emit(frame)
+        #expect(!fixture.kinect.calls.contains(.stop))
+        #expect(sensed.value == 1)
+        #expect(fixture.output.frameCount == 2)
+
+        fixture.manager.kinectSensorWanted = false
+        fixture.manager.selection = .camera(id: "cam-1")
+        #expect(fixture.kinect.calls.last == .stop)
+        #expect(!fixture.manager.isKinectSensing)
+    }
+
+    /// Датчик дал кадры, а потом Kinect снова запускается — потерян (вебка забрала полосу USB): признак для
+    /// подсказки в окне. Выключили датчик — признак снят.
+    @Test func sensorLosingKinectIsReported() async throws {
+        let fixture = SourceManagerFixture()
+        fixture.settings.selection = .camera(id: "cam-1")
+        fixture.manager.start()
+        fixture.manager.kinectSensorWanted = true
+        fixture.kinect.emit(.starting(attempt: 1))
+        fixture.kinect.emit(.running)
+        #expect(!(await eventually(timeout: 0.3) { fixture.manager.sensorLosesKinect }))
+        fixture.kinect.emit(.starting(attempt: 1))
+        #expect(await eventually { fixture.manager.sensorLosesKinect })
+
+        fixture.manager.kinectSensorWanted = false
+        #expect(!fixture.manager.sensorLosesKinect)
+    }
+
     /// Источник один (вебок нет) — жест смены ничего не делает.
     @Test func gestureSwitchWithSingleSource() {
         let fixture = SourceManagerFixture()

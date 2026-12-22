@@ -105,6 +105,27 @@ import ZorkoTestSupport
         #expect(analyzer.analyze(frame, requirements: [.hands]).hands.isEmpty)
     }
 
+    /// Kinect-датчик при вебке: его кадры только распознаются (в `onObservation`), а кадры вебки без `.hands`
+    /// результаты датчика не сбрасывают.
+    @Test func backgroundSensorFrames() throws {
+        let time = Box<TimeInterval>(0)
+        let observations = Box<Int>(0)
+        let analyzer = HandPoseAnalyzer(next: nil, minimumInterval: HandPoseAnalyzer.defaultMinimumInterval,
+                                        recognize: { _ in .init(hands: [SyntheticHands.fist()], body: nil) },
+                                        clock: { time.value })
+        analyzer.onObservation = { _ in observations.update { $0 += 1 } }
+        let frame = VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 64, height: 48))
+        for step in 0 ..< 10 {
+            time.value = Double(step) * 0.1
+            analyzer.analyzeInBackground(frame)
+            let webcam = analyzer.analyze(frame, requirements: [])
+            #expect(webcam.hands.isEmpty)
+            analyzer.waitUntilIdle()
+        }
+        #expect(analyzer.runCount == 10)
+        #expect(observations.value == 10)
+    }
+
     /// Пока прошлый запрос идёт, кадры не ждут и Vision не запускается второй раз.
     @Test func skipsWhileBusy() throws {
         let time = Box<TimeInterval>(0)

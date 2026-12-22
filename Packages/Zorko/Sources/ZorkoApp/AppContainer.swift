@@ -78,10 +78,16 @@ public final class AppContainer {
         self.presence = presence
         let gestures = GestureController(store: settings, analyzer: hands)
         self.gestures = gestures
-        // Руки от Vision (и глубина Kinect для зоны) — только пока включены жесты.
+        // Руки от Vision (и глубина Kinect для зоны) — только пока включены жесты. При вебке Kinect работает
+        // датчиком жестов в фоне: его кадры только распознаются.
         effects.gesturesNeedHands = gestures.needsHands
-        gestures.onNeedsHandsChange = { [weak effects] needsHands in
+        sources.onSensorFrame = { [hands] frame in
+            hands.analyzeInBackground(frame)
+        }
+        sources.kinectSensorWanted = gestures.needsHands
+        gestures.onNeedsHandsChange = { [weak effects, weak sources] needsHands in
             effects?.gesturesNeedHands = needsHands
+            sources?.kinectSensorWanted = needsHands
         }
         let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
             gestures?.settings.bindings ?? GestureBindings()
@@ -203,6 +209,8 @@ private extension AppContainer {
     /// Глубина есть только у Kinect; в ИК края маски только по глубине.
     func updateEffectsSource() {
         let isKinect = sources.selection == .kinect
+        // В звонок идёт вебка, а руки видит Kinect — реакции снизу по центру, а не у руки.
+        gestureActions.usesFixedPosition = !isKinect
         effects.sourceChanged(hasDepth: isKinect, isInfrared: isKinect && kinect.mode == .infrared)
     }
 }
