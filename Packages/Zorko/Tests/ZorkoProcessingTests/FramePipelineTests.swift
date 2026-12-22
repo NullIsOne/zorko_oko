@@ -101,6 +101,51 @@ import ZorkoTestSupport
         #expect(try Self.brightness(previews[1], x: 60) < 50 && Self.brightness(previews[1], x: 420) > 200)
     }
 
+    /// Зеркальное превью с реакцией: кадр выхода тот же; цифра в превью — на отражённом месте и читается как
+    /// обычно (совпадает с цифрой обычного превью сдвигом, а не отражением).
+    @Test func mirroredPreviewKeepsReactionsReadable() throws {
+        let frame = try SyntheticFrames.make(width: 640, height: 360) { _, _ in (0, 0, 0) }
+        var outputs: [Data] = []
+        var previews: [CGImage] = []
+        for mirrored in [false, true] {
+            let time = Box<TimeInterval>(0)
+            let reactions = ReactionRenderer(clock: { time.value })
+            reactions.trigger(.number(7), at: CGPoint(x: 0.25, y: 0.5))
+            time.value = 0.5
+            let sink = FakeFrameSink(formats: [.hd720])
+            let pipeline = FramePipeline(sink: sink, reactions: reactions)
+            pipeline.outputFormat = .hd720
+            pipeline.mirrorsPreview = mirrored
+            let preview = Box<CGImage?>(nil)
+            pipeline.onPreview = { image in preview.value = image }
+            pipeline.push(VideoFrame(pixelBuffer: frame))
+            pipeline.waitUntilIdle()
+            outputs.append(try Self.bytes(#require(sink.lastBuffer)))
+            previews.append(try #require(preview.value))
+        }
+        #expect(outputs[0] == outputs[1])
+        let plain = try Self.green(previews[0]), flipped = try Self.green(previews[1])
+        // Цифра у 0,25 ширины: в превью 480×270 — около x = 120, в зеркальном — около x = 360.
+        var lit = 0, shifted = 0, reflected = 0
+        for y in 60 ..< 210 {
+            for x in 40 ..< 200 {
+                let value = plain(x, y)
+                lit += value > 128 ? 1 : 0
+                shifted += abs(value - flipped(x + 240, y))
+                reflected += abs(value - flipped(479 - x, y))
+            }
+        }
+        #expect(lit > 300)
+        #expect(shifted * 3 < reflected)
+    }
+
+    /// Зелёный канал пикселя картинки превью.
+    static func green(_ image: CGImage) throws -> (Int, Int) -> Int {
+        let data = try #require(image.dataProvider?.data as Data?)
+        let row = image.bytesPerRow
+        return { x, y in Int(data[y * row + x * 4 + 1]) }
+    }
+
     /// Пиксели кадра без отступов в конце строк.
     static func bytes(_ buffer: CVPixelBuffer) throws -> Data {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)

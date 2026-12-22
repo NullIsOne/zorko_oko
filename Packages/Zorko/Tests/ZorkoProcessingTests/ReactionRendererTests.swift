@@ -56,6 +56,29 @@ import ZorkoTestSupport
         }
     }
 
+    /// Салют из точки хлопка: искры вокруг неё, потом второй и третий залп выше по сторонам; через 2,2 с — чисто.
+    @Test func fireworksAroundClap() async throws {
+        let time = Box<TimeInterval>(0)
+        let renderer = ReactionRenderer(clock: { time.value })
+        try await offPool("салют") {
+            // Хлопок в середине источника → (320, 180) в выходе 640×360.
+            renderer.trigger(.fireworks, at: CGPoint(x: 0.5, y: 0.5))
+            time.value = 0.3
+            let first = try Self.frame(renderer)
+            #expect(try Self.lit(first, CGRect(x: 200, y: 60, width: 240, height: 240)) > 40)
+            #expect(try Self.lit(first, CGRect(x: 0, y: 0, width: 120, height: 360)) == 0)
+            time.value = 1.0
+            let later = try Self.frame(renderer)
+            // Второй залп — выше и левее (0,22 высоты кадра = 79 px), третий — выше и правее.
+            #expect(try Self.lit(later, CGRect(x: 160, y: 40, width: 120, height: 120)) > 20)
+            #expect(try Self.lit(later, CGRect(x: 360, y: 30, width: 120, height: 120)) > 20)
+            time.value = 2.3
+            #expect(!renderer.isActive)
+            let after = try Self.lit(Self.frame(renderer), Self.all)
+            #expect(after == 0)
+        }
+    }
+
     /// То, что держится: 🍔 виден у места, двигается вслед за ним и гаснет за 0,3 с после отпускания.
     @Test func stickerHoldsAndFades() async throws {
         let time = Box<TimeInterval>(10)
@@ -148,6 +171,7 @@ import ZorkoTestSupport
             renderer.trigger(.thumbsUp, at: CGPoint(x: 0.3, y: 0.5))
             renderer.trigger(.confetti, at: CGPoint(x: 0.6, y: 0.5))
             renderer.trigger(.hearts, at: CGPoint(x: 0.5, y: 0.6))
+            renderer.trigger(.fireworks, at: CGPoint(x: 0.4, y: 0.5))
             renderer.trigger(.number(8), at: nil)
             time.value = 0.6
             // Первые кадры рисуют эмодзи в кеш.

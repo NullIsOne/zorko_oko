@@ -369,6 +369,10 @@ private extension FramePipeline {
         let reactionsStarted = ProcessInfo.processInfo.systemUptime
         let sourceSize = CGSize(width: input.width, height: input.height)
         let drawn = canvas?.render(rendered, sourceSize: sourceSize) ?? rendered
+        let preview = previewSlot(now: clock(), interval: 0.1)
+        // Зеркальное превью с реакциями: кадр без реакций отражается, реакции рисуются поверх — цифры и эмодзи
+        // читаются. Снимается до реакций: они рисуются в тот же буфер.
+        let mirroredPreview = preview == true ? mirroredPreviewWithReactions(drawn, sourceSize: sourceSize) : nil
         let decorated = reactions?.render(drawn, sourceSize: sourceSize) ?? drawn
         let reactionsTime = ProcessInfo.processInfo.systemUptime - reactionsStarted
         let dim = lock.withLock { dimProgressLocked(now: clock()) }
@@ -381,7 +385,11 @@ private extension FramePipeline {
         sink.send(output, time: frame.time)
         let sent = ProcessInfo.processInfo.systemUptime
         let sentAt = clock()
-        emitPreviewIfDue(output, now: sentAt, interval: 0.1)
+        if let mirroredPreview {
+            onPreview?(mirroredPreview)
+        } else if let preview {
+            emitPreview(output, mirrored: preview)
+        }
         let now = ProcessInfo.processInfo.systemUptime
         lock.withLock {
             outputTimes.append(sentAt)
@@ -574,21 +582,45 @@ private extension FramePipeline {
     }
 
     func emitPreviewIfDue(_ buffer: CVPixelBuffer, now: TimeInterval, interval: TimeInterval) {
-        let due = lock.withLock { () -> (Bool, mirrored: Bool) in
-            guard lockedWantsPreview, now - lastPreviewAt >= interval else {
-                return (false, false)
+        if let mirrored = previewSlot(now: now, interval: interval) {
+            emitPreview(buffer, mirrored: mirrored)
+        }
+    }
+
+    /// Пора ли превью: nil — нет, иначе зеркальное ли оно. Занимает слот.
+    func previewSlot(now: TimeInterval, interval: TimeInterval) -> Bool? {
+        lock.withLock { () -> Bool? in
+            guard lockedWantsPreview, onPreview != nil, now - lastPreviewAt >= interval else {
+                return nil
             }
             lastPreviewAt = now
-            return (true, lockedMirrorsPreview)
+            return lockedMirrorsPreview
         }
-        guard due.0, let onPreview else {
+    }
+
+    func emitPreview(_ buffer: CVPixelBuffer, mirrored: Bool) {
+        guard let onPreview else {
             return
         }
         guard let image = PreviewImage.make(from: buffer, width: Self.previewWidth, height: Self.previewHeight,
-                                            mirrored: due.mirrored) else {
+                                            mirrored: mirrored) else {
             previewLog.error("preview image failed")
             return
         }
         onPreview(image)
+    }
+
+    /// Зеркальное превью из кадра до реакций с реакциями поверх; nil — реакций нет или кадр затемняется или
+    /// уходит в «Скоро вернусь» (тогда превью — отражённый кадр выхода целиком).
+    func mirroredPreviewWithReactions(_ buffer: CVPixelBuffer, sourceSize: CGSize) -> CGImage? {
+        let now = clock()
+        let live = lock.withLock { dimProgressLocked(now: now) == 0 && awayTarget == nil && awayProgressLocked(now: now) == 0 }
+        guard live, let reactions, reactions.isActive else {
+            return nil
+        }
+        let outputSize = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        return PreviewImage.make(from: buffer, width: Self.previewWidth, height: Self.previewHeight, mirrored: true) { context in
+            reactions.renderMirrored(in: context, outputSize: outputSize, sourceSize: sourceSize)
+        }
     }
 }

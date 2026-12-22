@@ -15,6 +15,8 @@ public enum ReactionKind: Sendable, Equatable {
     case number(Int)
     /// Свайп: 👈 или 👉 уезжает вслед за рукой; `leftInFrame` — рука ушла в кадре влево.
     case swipe(leftInFrame: Bool)
+    /// Салют из точки хлопка: три залпа разноцветных искр с хвостами, падают и гаснут.
+    case fireworks
 
     /// Сколько идёт анимация, с.
     public var duration: Double {
@@ -23,6 +25,7 @@ public enum ReactionKind: Sendable, Equatable {
         case .hearts: 3
         case .number: 1.5
         case .swipe: 0.9
+        case .fireworks: 2.2
         }
     }
 }
@@ -44,6 +47,8 @@ public final class ReactionRenderer: @unchecked Sendable {
     private let clock: @Sendable () -> TimeInterval
     // Только на потоке обработки.
     private var images: [String: CGImage] = [:]
+    /// Рисуем в зеркальное превью: надписи и эмодзи отражаются ещё раз, чтобы читались. Только на потоке обработки.
+    private var counterMirrored = false
     // Под `lock`.
     private var reactions: [Reaction] = []
     private var held: Held?
@@ -102,13 +107,7 @@ public final class ReactionRenderer: @unchecked Sendable {
     @discardableResult
     public func render(_ buffer: CVPixelBuffer, sourceSize: CGSize) -> CVPixelBuffer {
         let now = clock()
-        let (current, sticker) = lock.withLock { () -> ([Reaction], Held?) in
-            reactions.removeAll { $0.isFinished(now: now) }
-            if held?.isFinished(now: now) == true {
-                held = nil
-            }
-            return (reactions, held)
-        }
+        let (current, sticker) = snapshot(now: now)
         guard !current.isEmpty || sticker != nil else {
             return buffer
         }
@@ -132,11 +131,47 @@ public final class ReactionRenderer: @unchecked Sendable {
         }
         return buffer
     }
+
+    /// Реакции в зеркальное превью: `context` — уже отражённая уменьшенная копия кадра выхода размера `outputSize`.
+    /// Места, разлёт частиц и движение отражены вместе с кадром, а цифры, эмодзи и картинки на ладони читаются
+    /// как обычно; 👍 повторяет руку (отражён вместе с ней), 👈/👉 показывает, куда рука ушла в превью.
+    /// Кадр выхода не трогается. Только на потоке обработки.
+    public func renderMirrored(in context: CGContext, outputSize: CGSize, sourceSize: CGSize) {
+        let now = clock()
+        let (current, sticker) = snapshot(now: now)
+        guard !current.isEmpty || sticker != nil, outputSize.width > 0, outputSize.height > 0 else {
+            return
+        }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.translateBy(x: Double(context.width), y: 0)
+        context.scaleBy(x: -Double(context.width) / outputSize.width, y: Double(context.height) / outputSize.height)
+        counterMirrored = true
+        defer { counterMirrored = false }
+        let canvas = Canvas(width: outputSize.width, height: outputSize.height, sourceSize: sourceSize)
+        if let sticker {
+            draw(sticker, now: now, canvas: canvas, in: context)
+        }
+        for reaction in current {
+            draw(reaction, time: now - reaction.start, canvas: canvas, in: context)
+        }
+    }
 }
 
 // MARK: - Private
 
 private extension ReactionRenderer {
+    /// Идущие реакции и то, что держится в кадре; закончившиеся убираются.
+    func snapshot(now: TimeInterval) -> ([Reaction], Held?) {
+        lock.withLock { () -> ([Reaction], Held?) in
+            reactions.removeAll { $0.isFinished(now: now) }
+            if held?.isFinished(now: now) == true {
+                held = nil
+            }
+            return (reactions, held)
+        }
+    }
+
     struct Reaction {
         let kind: ReactionKind
         let position: CGPoint?
@@ -239,16 +274,22 @@ private extension ReactionRenderer {
         case .thumbsUp:
             drawSparks(moment, random: &random, in: context)
             let lift = CGPoint(x: center.x, y: center.y + unit * 0.05 * time)
-            drawSprite(Glyph(text: "👍", size: unit * 0.3, mirrored: reaction.mirrored), at: lift, scale: Self.popScale(time),
+            // В зеркальном превью 👍 отражается вместе с рукой: без встречного отражения.
+            drawSprite(Glyph(text: "👍", size: unit * 0.3, mirrored: reaction.mirrored != counterMirrored), at: lift,
+                       scale: Self.popScale(time),
                        alpha: moment.fadeOut, in: context)
         case .confetti:
             drawConfetti(moment, random: &random, in: context)
         case .hearts:
             drawHearts(moment, random: &random, in: context)
+        case .fireworks:
+            drawFireworks(moment, random: &random, in: context)
         case .swipe(let leftInFrame):
             let progress = min(time / reaction.kind.duration, 1)
             let shift = unit * 0.3 * (1 - (1 - progress) * (1 - progress)) * (leftInFrame ? -1 : 1)
-            drawSprite(Glyph(text: leftInFrame ? "👈" : "👉", size: unit * 0.22), at: CGPoint(x: center.x + shift, y: center.y),
+            // В зеркальном превью рука ушла в другую сторону — и палец показывает туда.
+            let pointsLeft = leftInFrame != counterMirrored
+            drawSprite(Glyph(text: pointsLeft ? "👈" : "👉", size: unit * 0.22), at: CGPoint(x: center.x + shift, y: center.y),
                        scale: Self.popScale(time), alpha: moment.fadeOut, in: context)
         case .number(let value):
             let alpha = min(max((reaction.kind.duration - time) / 0.4, 0), 1)
@@ -274,7 +315,11 @@ private extension ReactionRenderer {
             let width = Double(sticker.image.width) * fit, height = Double(sticker.image.height) * fit
             context.saveGState()
             context.setAlpha(alpha)
-            context.draw(sticker.image, in: CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height))
+            context.translateBy(x: center.x, y: center.y)
+            if counterMirrored {
+                context.scaleBy(x: -1, y: 1)
+            }
+            context.draw(sticker.image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
             context.restoreGState()
         }
     }
@@ -301,6 +346,39 @@ private extension ReactionRenderer {
             let size = unit * random.next(0.008 ... 0.016)
             context.fillEllipse(in: CGRect(x: center.x + cos(angle) * distance - size / 2,
                                            y: center.y + sin(angle) * distance - size / 2, width: size, height: size))
+        }
+    }
+
+    /// Салют: залпы в 0; 0,35 и 0,7 с — первый из точки хлопка, следующие выше слева и справа. Каждый залп —
+    /// 28 искр одного цвета по кругу, тормозят, падают и гаснут за 1,3 с; за искрой — хвост из двух точек.
+    func drawFireworks(_ moment: Moment, random: inout Random, in context: CGContext) {
+        let unit = moment.unit
+        let shells: [(delay: Double, offset: CGVector)] = [(0, CGVector(dx: 0, dy: 0)), (0.35, CGVector(dx: -0.22, dy: 0.18)),
+                                                           (0.7, CGVector(dx: 0.22, dy: 0.22))]
+        let life = 1.3
+        for (shell, burst) in shells.enumerated() {
+            let colorIndex = Int(random.next() * Double(Self.confettiColors.count)) % Self.confettiColors.count
+            let speeds = (0 ..< 28).map { _ in random.next(0.6 ... 1) }
+            let time = moment.time - burst.delay
+            guard time >= 0, time < life else {
+                continue
+            }
+            let center = CGPoint(x: moment.center.x + burst.offset.dx * unit, y: moment.center.y + burst.offset.dy * unit)
+            let alpha = (1 - time / life) * moment.fadeOut
+            context.setFillColor(Self.confettiColors[(colorIndex + shell) % Self.confettiColors.count].copy(alpha: alpha)
+                ?? Self.confettiColors[0])
+            for (index, speed) in speeds.enumerated() {
+                let angle = Double(index) / Double(speeds.count) * 2 * .pi
+                for (step, lag) in [0.0, 0.06, 0.12].enumerated() {
+                    let at = max(time - lag, 0)
+                    // Разлёт с торможением и падение.
+                    let distance: Double = unit * 0.32 * speed * (1 - exp(-at * 3))
+                    let fall: Double = unit * 0.12 * at * at
+                    let point = CGPoint(x: center.x + cos(angle) * distance, y: center.y + sin(angle) * distance - fall)
+                    let size = unit * 0.012 * (1 - Double(step) * 0.3)
+                    context.fillEllipse(in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
+                }
+            }
         }
     }
 
@@ -359,7 +437,7 @@ private extension ReactionRenderer {
         context.saveGState()
         context.setAlpha(alpha)
         context.translateBy(x: point.x, y: point.y)
-        if glyph.mirrored {
+        if glyph.mirrored != counterMirrored {
             context.scaleBy(x: -1, y: 1)
         }
         context.draw(image, in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
