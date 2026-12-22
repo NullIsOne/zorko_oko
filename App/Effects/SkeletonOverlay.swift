@@ -6,28 +6,21 @@ import ZorkoGestures
 /// Превью «Скелет» для отладки жестов (только в окне, в звонок не идёт): кости и точки рук, плечи, шея и нос,
 /// рамка активной зоны, у каждой руки — форма, пальцы, уверенность и глубина, внизу — удержание и почему
 /// жест не сработал. Рука в зоне — зелёная, вне зоны — оранжевая, слишком маленькая — серая.
+///
+/// Пока в звонок идёт вебка, руки видит Kinect, и его точки с превью вебки не совпадают: тогда скелет рисуется
+/// во врезке в углу — на уменьшенном кадре самого Kinect.
 struct SkeletonOverlay: View {
     let viewModel: GesturesViewModel
 
     var body: some View {
         GeometryReader { geometry in
-            let crop = PreviewCrop(inputSize: viewModel.inputSize)
-            let size = geometry.size
             ZStack(alignment: .topLeading) {
-                if let step = viewModel.step {
-                    if let region = step.zoneRegion.map(crop.rect) {
-                        Rectangle()
-                            .stroke(Color.cyan.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .frame(width: region.width * size.width, height: region.height * size.height)
-                            .offset(x: region.minX * size.width, y: region.minY * size.height)
-                    }
-                    if let body = step.body {
-                        bodyPath(body, crop: crop, size: size)
-                            .stroke(Color.cyan, lineWidth: 1.5)
-                    }
-                    ForEach(step.hands.indices, id: \.self) { index in
-                        hand(step.hands[index], crop: crop, size: size)
-                    }
+                if viewModel.showsSensorInset {
+                    sensorInset(width: geometry.size.width * 0.38)
+                        .padding(6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                } else {
+                    skeleton(crop: PreviewCrop(inputSize: viewModel.inputSize), size: geometry.size)
                 }
                 Text(viewModel.skeletonStatus)
                     .font(.caption2.monospacedDigit())
@@ -47,6 +40,46 @@ private extension SkeletonOverlay {
     /// Кости руки: от запястья по каждому пальцу и поперёк ладони.
     static let bones: [[HandPose.Joint]] = HandPose.Finger.allCases.map { [.wrist] + $0.joints }
         + [[.indexMCP, .middleMCP, .ringMCP, .littleMCP]]
+
+    /// Зона, тело и руки; `crop` — перевод из долей кадра Kinect в доли того, на чём рисуем.
+    func skeleton(crop: PreviewCrop, size: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            if let step = viewModel.step {
+                if let region = step.zoneRegion.map(crop.rect) {
+                    Rectangle()
+                        .stroke(Color.cyan.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .frame(width: region.width * size.width, height: region.height * size.height)
+                        .offset(x: region.minX * size.width, y: region.minY * size.height)
+                }
+                if let body = step.body {
+                    bodyPath(body, crop: crop, size: size)
+                        .stroke(Color.cyan, lineWidth: 1.5)
+                }
+                ForEach(step.hands.indices, id: \.self) { index in
+                    hand(step.hands[index], crop: crop, size: size)
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    /// Врезка: кадр Kinect целиком (4:3) и скелет на нём.
+    func sensorInset(width: CGFloat) -> some View {
+        let size = CGSize(width: width, height: width * 3 / 4)
+        return ZStack(alignment: .topLeading) {
+            if let image = viewModel.sensorImage {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .frame(width: size.width, height: size.height)
+            } else {
+                Color.black
+            }
+            skeleton(crop: PreviewCrop(inputSize: .zero), size: size)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.6), lineWidth: 1))
+    }
 
     func color(_ hand: HandReading) -> Color {
         if hand.tooSmall {

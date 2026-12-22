@@ -129,6 +129,7 @@ final class GesturesFixture {
                                           output: OutputController(pipeline: FramePipeline(sink: FakeFrameSink()),
                                                                    settings: fixture.effects.store))
         fixture.effects.effects.sourceChanged(hasDepth: true, isInfrared: false)
+        #expect(viewModel.hint == nil)
         #expect(!viewModel.canRecord)
         viewModel.enabled = true
         #expect(viewModel.canRecord)

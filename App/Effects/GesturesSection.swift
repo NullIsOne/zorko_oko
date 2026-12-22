@@ -1,8 +1,10 @@
 import AppKit
 import SwiftUI
 import ZorkoApp
+import ZorkoGestures
 
-/// Раздел «Жесты» окна «Эффекты»: включить жесты и чувствительность (время удержания).
+/// Раздел «Жесты» окна «Эффекты»: включить жесты, у каждого жеста переключатель и действие, чувствительность
+/// (время удержания).
 /// В отладочной сборке — «Запись жестов для разбора» и счётчик срабатываний и отказов за сеанс.
 struct GesturesSection: View {
     @Bindable var viewModel: GesturesViewModel
@@ -20,6 +22,10 @@ struct GesturesSection: View {
             }
             .disabled(!viewModel.enabled)
             .help("Сколько держать жест в зоне, чтобы он сработал")
+            ForEach(viewModel.gesturesInOrder, id: \.self) { gesture in
+                bindingRow(gesture)
+            }
+            .disabled(!viewModel.enabled)
             #if DEBUG
             debugRows
             #endif
@@ -36,6 +42,31 @@ struct GesturesSection: View {
 // MARK: - Private
 
 private extension GesturesSection {
+    /// Жест: включён ли и что делает.
+    func bindingRow(_ gesture: ZorkoGestures.Gesture) -> some View {
+        HStack {
+            Toggle(GesturesViewModel.title(of: gesture), isOn: Binding(
+                get: { viewModel.binding(for: gesture).enabled },
+                set: { viewModel.setEnabled($0, for: gesture) }
+            ))
+            Spacer()
+            // Счёт всегда показывает цифру — выбора действия нет.
+            if GestureBindings.choosesAction(gesture) {
+                Picker("Действие", selection: Binding(
+                    get: { viewModel.binding(for: gesture).action },
+                    set: { viewModel.setAction($0, for: gesture) }
+                )) {
+                    ForEach(GestureAction.allCases, id: \.self) { action in
+                        Text(action.title).tag(action)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!viewModel.binding(for: gesture).enabled)
+            }
+        }
+    }
+
     /// Запись только чисел (позы рук, тело, глубина, решения) в JSON в выбранную папку; видео не пишется.
     @ViewBuilder
     var debugRows: some View {

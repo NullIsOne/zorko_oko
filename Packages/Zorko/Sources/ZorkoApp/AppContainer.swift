@@ -34,6 +34,8 @@ public final class AppContainer {
     public let gestures: GestureController
     /// Что делают сработавшие жесты.
     public let gestureActions: GestureActions
+    /// Кадр Kinect-датчика для врезки «Скелета» при вебке.
+    public let sensorPreview: SensorPreview
 
     private let pipeline: FramePipeline
 
@@ -81,8 +83,11 @@ public final class AppContainer {
         // Руки от Vision (и глубина Kinect для зоны) — только пока включены жесты. При вебке Kinect работает
         // датчиком жестов в фоне: его кадры только распознаются.
         effects.gesturesNeedHands = gestures.needsHands
-        sources.onSensorFrame = { [hands] frame in
+        let sensorPreview = SensorPreview()
+        self.sensorPreview = sensorPreview
+        sources.onSensorFrame = { [hands, sensorPreview] frame in
             hands.analyzeInBackground(frame)
+            sensorPreview.offer(frame)
         }
         sources.kinectSensorWanted = gestures.needsHands
         gestures.onNeedsHandsChange = { [weak effects, weak sources] needsHands in

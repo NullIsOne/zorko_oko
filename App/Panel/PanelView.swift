@@ -19,6 +19,7 @@ struct PanelView: View {
                 .onDisappear { model.previewVisibilityChanged(false) }
             statusSection
             PresenceRow(presence: model.container.presence)
+            GesturesRow(viewModel: model.gestures)
             Divider()
             sourcePicker
             sourceSettings

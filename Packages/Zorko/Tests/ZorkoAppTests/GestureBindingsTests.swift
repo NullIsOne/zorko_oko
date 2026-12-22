@@ -111,6 +111,29 @@ final class FakeGestureTargets: SourceSwitching, EffectSwitching, AwayToggling {
         #expect(reactions.triggered.count == 2)
     }
 
+    /// Окно «Эффекты»: переключатель и действие жеста сохраняются в настройках и доходят до распознавателя.
+    @Test func viewModelEditsBindings() {
+        let fixture = GesturesFixture()
+        let viewModel = GesturesViewModel(gestures: fixture.gestures, effects: fixture.effects.effects,
+                                          output: OutputController(pipeline: FramePipeline(sink: FakeFrameSink()),
+                                                                   settings: fixture.effects.store))
+        #expect(viewModel.gesturesInOrder == [.thumbsUp, .victory, .heart, .count])
+        #expect(GesturesViewModel.title(of: .count) == "1–10 Счёт на пальцах")
+        viewModel.setEnabled(false, for: .victory)
+        viewModel.setAction(.nextCamera, for: .heart)
+        #expect(viewModel.binding(for: .victory).enabled == false)
+        #expect(fixture.effects.store.gestures.bindings[.heart].action == .nextCamera)
+        // ✌️ выключен — два пальца считаются «2».
+        fixture.gestures.settings.enabled = true
+        var labels: [String] = []
+        fixture.gestures.onEvent = { labels.append($0.candidate.label) }
+        fixture.feed([SyntheticHands.victory(depth: 0.7)], seconds: 1)
+        #expect(labels == ["2"])
+        // При вебке — подсказка, что руки видит Kinect.
+        fixture.effects.effects.sourceChanged(hasDepth: false, isInfrared: false)
+        #expect(viewModel.hint == GesturesViewModel.webcamHint)
+    }
+
     /// Следующий эффект — фон по кругу.
     @Test func nextEffectCycles() {
         let fixture = EffectsFixture()

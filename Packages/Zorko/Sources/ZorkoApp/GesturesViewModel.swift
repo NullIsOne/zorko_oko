@@ -6,10 +6,19 @@ import ZorkoGestures
 /// Модель раздела «Жесты» окна «Эффекты» и превью «Скелет»: зависимости через `init`, без SwiftUI.
 @MainActor @Observable
 public final class GesturesViewModel {
-    public static let needsKinectHint = "Жесты работают с Kinect"
+    /// В звонок идёт вебка: руки видит Kinect в фоне.
+    public static let webcamHint = "В звонок идёт вебка: руки видит Kinect, реакции — снизу по центру кадра"
+    /// Датчик теряет Kinect, пока работает вебка.
+    public static let usbHint = "Kinect пропадает, пока работает вебка: им не хватает одного USB. Подключите вебку "
+        + "к другому порту Mac, не через тот же хаб, что и Kinect"
 
-    /// Превью «Скелет»: руки, тело и зона поверх превью (только в окне, в звонок не идёт).
-    public var showsSkeleton = false
+    /// Превью «Скелет»: руки, тело и зона поверх превью (только в окне, в звонок не идёт). При вебке —
+    /// во врезке на кадре Kinect.
+    public var showsSkeleton = false {
+        didSet {
+            sensor?.isWanted = showsSkeleton
+        }
+    }
     /// Остановленная, но ещё не сохранённая «Запись жестов для разбора».
     public private(set) var pendingRecording: GestureRecording?
     /// Что с записью: сколько записано, куда сохранено или почему не сохранилось.
@@ -18,11 +27,16 @@ public final class GesturesViewModel {
     @ObservationIgnored private let gestures: GestureController
     @ObservationIgnored private let effects: EffectsController
     @ObservationIgnored private let output: OutputController
+    @ObservationIgnored private let sources: SourceManager?
+    @ObservationIgnored private let sensor: SensorPreview?
 
-    public init(gestures: GestureController, effects: EffectsController, output: OutputController) {
+    public init(gestures: GestureController, effects: EffectsController, output: OutputController,
+                sources: SourceManager? = nil, sensor: SensorPreview? = nil) {
         self.gestures = gestures
         self.effects = effects
         self.output = output
+        self.sources = sources
+        self.sensor = sensor
     }
 
     public var enabled: Bool {
@@ -30,10 +44,45 @@ public final class GesturesViewModel {
         set { gestures.settings.enabled = newValue }
     }
 
-    /// Жесты в 0.5 только с Kinect: по глубине зона надёжнее, чем по точкам вебки.
-    public var available: Bool { effects.sourceHasDepth }
+    /// Жесты в 0.5 видит только Kinect (по глубине зона надёжнее, чем по точкам вебки); при вебке он работает
+    /// датчиком в фоне.
+    public var hint: String? {
+        if effects.sourceHasDepth {
+            return nil
+        }
+        return sources?.sensorLosesKinect == true ? Self.usbHint : Self.webcamHint
+    }
 
-    public var hint: String? { available ? nil : Self.needsKinectHint }
+    /// «Скелет» во врезке на кадре Kinect: в звонок идёт вебка, точки Kinect с её превью не совпадают.
+    public var showsSensorInset: Bool { showsSkeleton && !effects.sourceHasDepth }
+
+    /// Кадр Kinect-датчика для врезки; nil — кадров ещё нет.
+    public var sensorImage: CGImage? { sensor?.image }
+
+    /// Жесты в окне: включён ли и что делает.
+    public var gesturesInOrder: [Gesture] { Gesture.allCases }
+
+    public func binding(for gesture: Gesture) -> GestureBinding {
+        gestures.settings.bindings[gesture]
+    }
+
+    public func setEnabled(_ enabled: Bool, for gesture: Gesture) {
+        gestures.settings.bindings[gesture].enabled = enabled
+    }
+
+    public func setAction(_ action: GestureAction, for gesture: Gesture) {
+        gestures.settings.bindings[gesture].action = action
+    }
+
+    /// Название жеста в окне.
+    public nonisolated static func title(of gesture: Gesture) -> String {
+        switch gesture {
+        case .thumbsUp: "👍 Лайк"
+        case .victory: "✌️ Победа"
+        case .heart: "🫶 Сердечко"
+        case .count: "1–10 Счёт на пальцах"
+        }
+    }
 
     /// Время удержания, с.
     public var holdTime: Double {
@@ -56,9 +105,6 @@ public final class GesturesViewModel {
         guard enabled else {
             return "Жесты выключены"
         }
-        guard available else {
-            return Self.needsKinectHint
-        }
         guard let step else {
             return "Ищем руки…"
         }
@@ -78,8 +124,8 @@ public final class GesturesViewModel {
 
     public var isRecording: Bool { gestures.recordedSeconds != nil }
 
-    /// Писать можно, пока жесты включены и источник — Kinect.
-    public var canRecord: Bool { enabled && available && !isRecording }
+    /// Писать можно, пока жесты включены.
+    public var canRecord: Bool { enabled && !isRecording }
 
     /// «Запись 1:05» во время записи.
     public var recordingStatus: String? {
