@@ -20,6 +20,7 @@ struct PanelView: View {
             statusSection
             PresenceRow(presence: model.container.presence)
             GesturesRow(viewModel: model.gestures)
+            SubtitlesRow(viewModel: model.subtitles)
             Divider()
             sourcePicker
             sourceSettings

@@ -11,6 +11,7 @@ struct EffectsView: View {
 
     @Bindable var viewModel: EffectsViewModel
     @Bindable var gestures: GesturesViewModel
+    @Bindable var subtitles: SubtitlesViewModel
     let placeholders: PlaceholderController
 
     var body: some View {
@@ -48,6 +49,7 @@ struct EffectsView: View {
                 depthSection
                 nightSection
                 privacySection
+                SubtitlesSection(viewModel: subtitles)
                 GesturesSection(viewModel: gestures)
                 PlaceholdersSection(placeholders: placeholders)
             }

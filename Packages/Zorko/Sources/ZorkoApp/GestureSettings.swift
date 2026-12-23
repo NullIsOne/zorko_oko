@@ -1,4 +1,5 @@
 import ZorkoGestures
+import ZorkoProcessing
 
 /// Настройки жестов из окна «Эффекты». Хранятся в `SettingsStore` как JSON; новые поля читаются
 /// с умолчаниями, поэтому настройки прошлых версий не теряются. По умолчанию жесты выключены:
@@ -15,11 +16,13 @@ public struct GestureSettings: Codable, Equatable, Sendable {
     public var drawing = DrawingSettings()
     /// Что лежит на ладони.
     public var palmItem = PalmItemSettings()
+    /// Шрифт и цвет цифр счёта на пальцах.
+    public var reactionStyle = ReactionStyle()
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, holdTime, bindings, drawing, palmItem
+        case enabled, holdTime, bindings, drawing, palmItem, reactionStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -30,6 +33,7 @@ public struct GestureSettings: Codable, Equatable, Sendable {
         bindings = try container.decodeIfPresent(GestureBindings.self, forKey: .bindings) ?? defaults.bindings
         drawing = try container.decodeIfPresent(DrawingSettings.self, forKey: .drawing) ?? defaults.drawing
         palmItem = try container.decodeIfPresent(PalmItemSettings.self, forKey: .palmItem) ?? defaults.palmItem
+        reactionStyle = try container.decodeIfPresent(ReactionStyle.self, forKey: .reactionStyle) ?? defaults.reactionStyle
     }
 
     /// Пороги распознавателя по этим настройкам.

@@ -23,6 +23,22 @@ public struct SubtitleStyle: Codable, Equatable, Hashable, Sendable {
 
     public init() {}
 
+    enum CodingKeys: String, CodingKey {
+        case font, size, textColor, plateColor, position
+    }
+
+    /// Новые поля и незнакомое положение читаются с умолчаниями.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = SubtitleStyle()
+        font = try container.decodeIfPresent(OverlayFont.self, forKey: .font) ?? defaults.font
+        size = try container.decodeIfPresent(Double.self, forKey: .size) ?? defaults.size
+        textColor = try container.decodeIfPresent(OverlayColor.self, forKey: .textColor) ?? defaults.textColor
+        plateColor = try container.decodeIfPresent(OverlayColor.self, forKey: .plateColor) ?? defaults.plateColor
+        let position = try container.decodeIfPresent(String.self, forKey: .position)
+        self.position = position.flatMap(SubtitlePosition.init(rawValue:)) ?? defaults.position
+    }
+
     /// Размер в допустимых пределах.
     public var clampedSize: Double {
         min(max(size, Self.sizeRange.lowerBound), Self.sizeRange.upperBound)

@@ -11,6 +11,7 @@ import ZorkoVision
 import ZvonkoInputKinect
 import ZvonkoKit
 import ZvonkoProcessing
+import ZvonkoSpeech
 
 /// Собирает модули и сервисы и связывает конвейер: источник → обработка → виртуальная камера.
 /// Звуковая часть собрана отдельно (`AudioContainer` из ZvonkoKit), здесь её только связывают с картинкой.
@@ -40,6 +41,8 @@ public final class AppContainer {
     public let drawing: DrawingController
     /// Что лежит на ладони.
     public let palmItem: PalmItemController
+    /// Субтитры в кадре.
+    public let subtitles: SubtitleController
 
     private let pipeline: FramePipeline
 
@@ -54,7 +57,8 @@ public final class AppContainer {
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 palmItemDirectory: URL = PalmItemController.defaultDirectory,
-                obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
+                obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil,
+                makeTranscriber: @escaping (SubtitleLanguage) -> any SpeechTranscribing = SubtitleController.liveTranscriber) {
         // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»), за ним руки
         // (только пока включены жесты).
         let hands = HandPoseAnalyzer(next: analyzer)
@@ -62,8 +66,9 @@ public final class AppContainer {
         // Маска глубины считается на своей очереди: кадр её не ждёт. Рисунок и реакции жестов — поверх эффектов.
         let reactions = ReactionRenderer()
         let canvas = AirCanvas()
+        let subtitleRenderer = SubtitleRenderer()
         let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true),
-                                     reactions: reactions, canvas: canvas)
+                                     reactions: reactions, canvas: canvas, subtitles: subtitleRenderer)
         self.settings = settings
         self.permissions = permissions
         self.audio = audio
@@ -109,6 +114,12 @@ public final class AppContainer {
                 drawing?.setOn(false)
             }
         }
+        reactions.style = gestures.settings.reactionStyle
+        gestures.onReactionStyleChange = { [reactions] style in
+            reactions.style = style
+        }
+        subtitles = SubtitleController(store: settings, renderer: subtitleRenderer, pipeline: audio.controller.processor.pipeline,
+                                       permission: permissions.speech, makeTranscriber: makeTranscriber)
         let palmItem = PalmItemController(gestures: gestures, directory: palmItemDirectory)
         self.palmItem = palmItem
         let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
@@ -177,9 +188,11 @@ public final class AppContainer {
         sources.start()
         audio.start()
         effects.startNightMonitor()
+        subtitles.start()
     }
 
     public func shutdown() {
+        subtitles.shutdown()
         effects.stopNightMonitor()
         audio.shutdown()
         sources.shutdown()

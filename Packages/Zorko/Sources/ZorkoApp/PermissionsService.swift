@@ -2,9 +2,11 @@ import AppKit
 import AVFoundation
 import Observation
 import ZvonkoKit
+import ZvonkoSpeech
 
-/// Разрешения macOS: «Камера» (нужна только вебкам, Kinect идёт через libusb) и «Микрофон» (микрофоны Mac,
-/// гарнитуры, вебки). «Микрофон» живёт в ZvonkoKit, чтобы его взяла и звуковая часть без картинки.
+/// Разрешения macOS: «Камера» (нужна только вебкам, Kinect идёт через libusb), «Микрофон» (микрофоны Mac,
+/// гарнитуры, вебки) и «Распознавание речи» (субтитры). «Микрофон» и «Распознавание речи» живут в звуковых
+/// модулях, чтобы их взяла и звуковая часть без картинки.
 @MainActor @Observable
 public final class PermissionsService {
     public static let cameraSettingsURL =
@@ -14,16 +16,18 @@ public final class PermissionsService {
     public private(set) var cameraStatus: AVAuthorizationStatus
 
     @ObservationIgnored public let microphone: MicrophonePermission
+    @ObservationIgnored public let speech: SpeechPermission
 
     @ObservationIgnored private let readCameraStatus: @MainActor () -> AVAuthorizationStatus
 
-    /// `readCameraStatus` и `microphone` подменяются в тестах.
+    /// `readCameraStatus`, `microphone` и `speech` подменяются в тестах.
     public init(readCameraStatus: @escaping @MainActor () -> AVAuthorizationStatus = {
         AVCaptureDevice.authorizationStatus(for: .video)
-    }, microphone: MicrophonePermission = MicrophonePermission()) {
+    }, microphone: MicrophonePermission = MicrophonePermission(), speech: SpeechPermission = SpeechPermission()) {
         self.readCameraStatus = readCameraStatus
         self.cameraStatus = readCameraStatus()
         self.microphone = microphone
+        self.speech = speech
     }
 
     public var isCameraGranted: Bool { cameraStatus == .authorized }
@@ -37,6 +41,7 @@ public final class PermissionsService {
             cameraStatus = current
         }
         microphone.refresh()
+        speech.refresh()
     }
 
     /// В первый раз — системный запрос, после отказа — Системные настройки.
