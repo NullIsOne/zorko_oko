@@ -5,7 +5,7 @@ import PackageDescription
 //   ZorkoApp — сервисы и сборка конвейера (UI живёт в таргете приложения), связывает звук и картинку;
 //   ZvonkoKit — сборка звуковой части, её же подключит приложение Zvonko только со звуком;
 //   ZorkoInput (+ ZorkoInputKinect), ZorkoOutput, ZorkoVision, ZorkoProcessing, ZorkoGestures — картинка,
-//   ZvonkoInput, ZvonkoProcessing, ZvonkoOutput — звук; модули одного уровня друг от друга не зависят,
+//   ZvonkoInput, ZvonkoProcessing, ZvonkoOutput, ZvonkoSpeech — звук; модули одного уровня друг от друга не зависят,
 //   звук не зависит от картинки и наоборот;
 //   ZorkoCore — общие типы, его же подключает расширение камеры.
 // SPM не даёт импортировать модуль, от которого таргет не зависит, поэтому правило проверяется при сборке.
@@ -32,6 +32,7 @@ let package = Package(
         .library(name: "ZvonkoInputKinect", targets: ["ZvonkoInputKinect"]),
         .library(name: "ZvonkoProcessing", targets: ["ZvonkoProcessing"]),
         .library(name: "ZvonkoOutput", targets: ["ZvonkoOutput"]),
+        .library(name: "ZvonkoSpeech", targets: ["ZvonkoSpeech"]),
         .library(name: "ZvonkoKit", targets: ["ZvonkoKit"]),
     ],
     targets: [
@@ -87,6 +88,8 @@ let package = Package(
         ),
         .target(name: "ZvonkoProcessing", dependencies: ["ZorkoCore", "CRNNoise", "CSpeexDSP"]),
         .target(name: "ZvonkoOutput", dependencies: ["ZorkoCore"]),
+        // Речь: распознавание на устройстве (Apple Speech) и автоопределение ru/en для субтитров.
+        .target(name: "ZvonkoSpeech"),
 
         // Общие сервисы звука: сборка звуковой части для Zorko Oko и будущего Zvonko.
         .target(name: "ZvonkoKit", dependencies: ["ZorkoCore", "ZvonkoInput", "ZvonkoProcessing", "ZvonkoOutput"]),
@@ -100,7 +103,8 @@ let package = Package(
 
         // Фейки и синтетические кадры и звук для тестов.
         .target(name: "ZorkoTestSupport", dependencies: ["ZorkoCore", "ZorkoInput"], path: "Tests/Support"),
-        .target(name: "ZvonkoTestSupport", dependencies: ["ZorkoCore", "ZvonkoInput"], path: "Tests/ZvonkoSupport"),
+        .target(name: "ZvonkoTestSupport", dependencies: ["ZorkoCore", "ZvonkoInput", "ZvonkoSpeech"],
+                path: "Tests/ZvonkoSupport"),
 
         .testTarget(name: "ZorkoCoreTests", dependencies: ["ZorkoCore", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoInputTests", dependencies: ["ZorkoInput", "ZorkoTestSupport"]),
@@ -114,8 +118,8 @@ let package = Package(
         .testTarget(name: "ZvonkoInputKinectTests", dependencies: ["ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoProcessingTests", dependencies: ["ZvonkoProcessing", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoOutputTests", dependencies: ["ZvonkoOutput", "ZvonkoTestSupport"]),
-        // Речь: разведка распознавания (этап 0.6, шаг 1) — запускается только по запросу.
-        .testTarget(name: "ZvonkoSpeechTests"),
+        // Речь: выбор языка на фейках; разведка распознавания (этап 0.6, шаг 1) — только по запросу.
+        .testTarget(name: "ZvonkoSpeechTests", dependencies: ["ZvonkoSpeech", "ZvonkoTestSupport"]),
         // Звуковая часть целиком без картинки: если в звук протащат видео, Vision или Core Image, упадёт здесь.
         .testTarget(
             name: "ZvonkoOnlyTests",

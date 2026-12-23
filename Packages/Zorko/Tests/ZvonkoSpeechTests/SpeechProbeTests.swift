@@ -4,6 +4,7 @@ import Foundation
 import NaturalLanguage
 import Speech
 import Testing
+import ZvonkoSpeech
 
 /// Разведка распознавания речи (этап 0.6, шаг 1): какие API Apple распознают русский и английский без сети,
 /// с какой задержкой и сколько это стоит процессору. Сравниваются `SpeechTranscriber` и `DictationTranscriber`
@@ -14,11 +15,14 @@ import Testing
 /// промежуточного текста не измерить. Запускается только по запросу:
 /// `TEST_RUNNER_ZORKO_SPEECH_PROBE=1` — только синтетический шум (доступность и CPU без речи);
 /// `TEST_RUNNER_ZORKO_SPEECH_PROBE=/путь/a.wav:/путь/b.wav` — ещё и записи владельца (они вне репозитория).
-/// Модели языков не скачиваются: если модели нет, отчёт так и пишет.
+/// Модели языков не скачиваются: если модели нет, отчёт так и пишет. С `TEST_RUNNER_ZORKO_SPEECH_DOWNLOAD=1`
+/// сначала качаются модели диктовки ru_RU и en_US тем же `DictationModels`, что и в приложении (скачивается только
+/// модель, звук никуда не уходит), — тогда `DictationTranscriber` меряется на одном и двух распознавателях.
 @Suite(.serialized, .timeLimit(.minutes(20))) struct SpeechProbeTests {
     static let probe = ProcessInfo.processInfo.environment["ZORKO_SPEECH_PROBE"]
     static let recordings: [URL] = (probe ?? "").split(separator: ":").map(String.init)
         .filter { $0 != "1" }.map { URL(fileURLWithPath: $0) }
+    static let download = ProcessInfo.processInfo.environment["ZORKO_SPEECH_DOWNLOAD"] == "1"
 
     @Test(.enabled(if: SpeechProbeTests.probe != nil, "разведка по запросу: TEST_RUNNER_ZORKO_SPEECH_PROBE"))
     func probeRecognizers() async throws {
@@ -28,6 +32,9 @@ import Testing
             report.line("SpeechAnalyzer недоступен: macOS ниже 26")
             try report.save()
             return
+        }
+        if Self.download {
+            report.line(await ProbeDownload.run())
         }
         let availability = await ProbeAvailability.collect()
         report.line(availability.text)
@@ -61,6 +68,44 @@ struct ProbeReport {
 
     func save() throws {
         try text.write(toFile: "/tmp/zorko-speech-probe.txt", atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Загрузка моделей
+
+@available(macOS 26, *)
+enum ProbeDownload {
+    /// Качает модели ru_RU и en_US через `DictationModels`: сколько ждали и чем кончилось.
+    static func run() async -> String {
+        var lines = ["Загрузка моделей DictationTranscriber (ru_RU, en_US), "
+            + "резервов языков можно \(AssetInventory.maximumReservedLocales)"]
+        let models = DictationModels()
+        let start = DispatchTime.now()
+        do {
+            let missing = try await models.missing([.russian, .english])
+            lines.append("  не хватало: \(missing.map(\.rawValue).joined(separator: ", "))")
+            if !missing.isEmpty {
+                var marks: [Int] = []
+                for try await fraction in models.download(missing) {
+                    let mark = Int(fraction * 4)
+                    if !marks.contains(mark) {
+                        marks.append(mark)
+                        lines.append(String(format: "  %3.0f%% за %.1f с", fraction * 100, seconds(since: start)))
+                    }
+                }
+            }
+            let left = try await models.missing([.russian, .english])
+            lines.append(String(format: "  готово за %.1f с, не хватает: ", seconds(since: start))
+                + (left.isEmpty ? "ничего" : left.map(\.rawValue).joined(separator: ", ")))
+        } catch {
+            lines.append(String(format: "  не скачалось за %.1f с: ", seconds(since: start))
+                + "\(SpeechModels.reason(error)) (\(error))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func seconds(since start: DispatchTime) -> Double {
+        Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9
     }
 }
 
