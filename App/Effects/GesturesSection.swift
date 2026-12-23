@@ -86,11 +86,7 @@ private extension GesturesSection {
     var drawingRows: some View {
         Toggle("✏️ Рисовать в воздухе", isOn: $viewModel.isDrawing)
             .help("Указательный палец в зоне — перо опущено, отвёл руку назад — поднято; кулак — ластик")
-        Picker("Цвет линии", selection: $viewModel.drawingColor) {
-            ForEach(DrawingColor.allCases, id: \.self) { color in
-                Text(color.title).tag(color)
-            }
-        }
+        ColorPicker("Цвет линии", selection: $viewModel.drawingColor, supportsOpacity: false)
         LabeledContent("Толщина") {
             Slider(value: $viewModel.drawingWidth, in: viewModel.drawingWidthRange)
         }

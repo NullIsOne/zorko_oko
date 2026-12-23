@@ -184,9 +184,9 @@ public final class GesturesViewModel {
         set { gestures.settings.reactionStyle.numberColor = OverlayColor(newValue, alpha: 1) }
     }
 
-    public var drawingColor: DrawingColor {
-        get { gestures.settings.drawing.color }
-        set { updateDrawing { $0.color = newValue } }
+    public var drawingColor: CGColor {
+        get { gestures.settings.drawing.color.cgColor }
+        set { updateDrawing { $0.color = OverlayColor(newValue, alpha: 1) } }
     }
 
     /// Толщина линии — доля высоты кадра.
