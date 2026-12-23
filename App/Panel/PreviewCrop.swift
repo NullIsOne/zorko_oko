@@ -2,23 +2,24 @@ import CoreGraphics
 import ZorkoCore
 
 /// Доли кадра источника → доли превью. Превью показывает кадр, обрезанный по центру до 16:9, поэтому
-/// рамки и точки распознавания (в долях кадра источника) сдвигаются и растягиваются.
+/// рамки и точки распознавания (в долях кадра источника) сдвигаются и растягиваются; у зеркального превью
+/// они ещё и отражаются по горизонтали.
 struct PreviewCrop {
     let inputSize: CGSize
+    var mirrored = false
 
     func point(_ point: CGPoint) -> CGPoint {
-        guard let crop else {
-            return point
-        }
-        return CGPoint(x: (point.x - crop.minX) / crop.width, y: (point.y - crop.minY) / crop.height)
+        let visible = crop.map { CGPoint(x: (point.x - $0.minX) / $0.width, y: (point.y - $0.minY) / $0.height) } ?? point
+        return mirrored ? CGPoint(x: 1 - visible.x, y: visible.y) : visible
     }
 
     func rect(_ rect: CGRect) -> CGRect {
-        guard let crop else {
-            return rect
+        var visible = rect
+        if let crop {
+            visible = CGRect(x: (rect.minX - crop.minX) / crop.width, y: (rect.minY - crop.minY) / crop.height,
+                             width: rect.width / crop.width, height: rect.height / crop.height)
         }
-        return CGRect(x: (rect.minX - crop.minX) / crop.width, y: (rect.minY - crop.minY) / crop.height,
-                      width: rect.width / crop.width, height: rect.height / crop.height)
+        return mirrored ? CGRect(x: 1 - visible.maxX, y: visible.minY, width: visible.width, height: visible.height) : visible
     }
 }
 

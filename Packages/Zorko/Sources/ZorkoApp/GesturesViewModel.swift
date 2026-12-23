@@ -29,14 +29,19 @@ public final class GesturesViewModel {
     @ObservationIgnored private let output: OutputController
     @ObservationIgnored private let sources: SourceManager?
     @ObservationIgnored private let sensor: SensorPreview?
+    @ObservationIgnored private let drawing: DrawingController?
+    @ObservationIgnored private let palmItem: PalmItemController?
 
     public init(gestures: GestureController, effects: EffectsController, output: OutputController,
-                sources: SourceManager? = nil, sensor: SensorPreview? = nil) {
+                sources: SourceManager? = nil, sensor: SensorPreview? = nil, drawing: DrawingController? = nil,
+                palmItem: PalmItemController? = nil) {
         self.gestures = gestures
         self.effects = effects
         self.output = output
         self.sources = sources
         self.sensor = sensor
+        self.drawing = drawing
+        self.palmItem = palmItem
     }
 
     public var enabled: Bool {
@@ -81,6 +86,11 @@ public final class GesturesViewModel {
         case .victory: "✌️ Победа"
         case .heart: "🫶 Сердечко"
         case .count: "1–10 Счёт на пальцах"
+        case .swipeLeft: "⬅️ Свайп влево"
+        case .swipeRight: "➡️ Свайп вправо"
+        case .burger: "🍔 Бургер в руках"
+        case .clap: "👏 Хлопок"
+        case .palmItem: "🫴 Что-то на ладошке"
         }
     }
 
@@ -100,6 +110,9 @@ public final class GesturesViewModel {
         CGSize(width: output.stats.inputWidth, height: output.stats.inputHeight)
     }
 
+    /// Превью зеркальное — скелет и врезка Kinect отражаются вместе с ним (подписи — нет).
+    public var mirrorsPreview: Bool { output.mirrorsPreview }
+
     /// Строка состояния «Скелета»: сколько пальцев, какая поза, удержание и почему не сработало.
     public var skeletonStatus: String {
         guard enabled else {
@@ -108,7 +121,79 @@ public final class GesturesViewModel {
         guard let step else {
             return "Ищем руки…"
         }
-        return Self.status(step, holdTime: gestures.settings.configuration.holdTime)
+        let status = Self.status(step, holdTime: gestures.settings.configuration.holdTime)
+        return drawing?.status.map { $0 + " · " + status } ?? status
+    }
+
+    // MARK: - Предмет на ладони
+
+    /// Что ещё не так с предметом: картинка не выбралась или пропала.
+    public private(set) var palmMessage: String?
+
+    /// Эмодзи на ладони (первый символ поля).
+    public var palmEmoji: String {
+        get { gestures.settings.palmItem.emoji }
+        set { palmItem?.setEmoji(newValue) }
+    }
+
+    /// Своя картинка для превью; nil — эмодзи.
+    public var palmImage: CGImage? { palmItem?.image?.image }
+
+    /// Своя картинка выбрана (даже если не читается) — можно сбросить.
+    public var hasPalmImage: Bool { gestures.settings.palmItem.imagePath != nil }
+
+    public var palmFailure: String? { palmMessage ?? palmItem?.failure }
+
+    public func importPalmImage(from url: URL) {
+        do {
+            try palmItem?.importImage(from: url)
+            palmMessage = nil
+        } catch {
+            palmMessage = error.localizedDescription
+        }
+    }
+
+    public func resetPalmImage() {
+        palmItem?.resetImage()
+        palmMessage = nil
+    }
+
+    // MARK: - Рисование
+
+    /// Идёт рисование (кнопка в панели); включается, только пока включены жесты.
+    public var isDrawing: Bool {
+        get { drawing?.isOn ?? false }
+        set { drawing?.setOn(newValue && enabled) }
+    }
+
+    /// Рисовать можно, пока включены жесты.
+    public var canDraw: Bool { enabled && drawing != nil }
+
+    public var drawingColor: DrawingColor {
+        get { gestures.settings.drawing.color }
+        set { updateDrawing { $0.color = newValue } }
+    }
+
+    /// Толщина линии — доля высоты кадра.
+    public var drawingWidth: Double {
+        get { gestures.settings.drawing.width }
+        set { updateDrawing { $0.width = newValue } }
+    }
+
+    public var drawingWidthRange: ClosedRange<Double> { DrawingSettings.widthRange }
+
+    /// Задержка подъёма пера, с.
+    public var penLiftDelay: Double {
+        get { gestures.settings.drawing.liftDelay }
+        set { updateDrawing { $0.liftDelay = newValue } }
+    }
+
+    public var penLiftDelayRange: ClosedRange<Double> { DrawingSettings.liftDelayRange }
+
+    /// Рисунок отражается, чтобы собеседник читал надписи (линия тогда уходит от пальца).
+    public var mirroredForViewer: Bool {
+        get { gestures.settings.drawing.mirroredForViewer }
+        set { updateDrawing { $0.mirroredForViewer = newValue } }
     }
 
     /// Счётчик сеанса (Debug): по строке на жест.
@@ -177,6 +262,12 @@ public final class GesturesViewModel {
         if let block = step.block {
             parts.append(block.label)
         }
+        if let palm = step.palmBlock {
+            parts.append("🫴 " + palm.label)
+        }
+        if let clap = step.clapBlock {
+            parts.append("👏 " + clap.label)
+        }
         if let depth = step.body?.depth {
             parts.append(String(format: "тело %.0f см", depth * 100))
         }
@@ -217,6 +308,11 @@ public final class GesturesViewModel {
 // MARK: - Private
 
 private extension GesturesViewModel {
+    func updateDrawing(_ change: (inout DrawingSettings) -> Void) {
+        change(&gestures.settings.drawing)
+        drawing?.apply(gestures.settings.drawing)
+    }
+
     static func line(_ tally: GestureTally) -> String {
         guard tally.rejectedTotal > 0 else {
             return "\(tally.label): сработал \(tally.fired)"

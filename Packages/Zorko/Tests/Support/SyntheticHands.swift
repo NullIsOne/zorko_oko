@@ -22,11 +22,14 @@ public enum SyntheticHands {
     /// - `rotation`: поворот, градусы; 0 — пальцы вверх, −90 — пальцы влево (большой палец вверх);
     /// - `aspect`: ширина кадра к высоте;
     /// - `mirrored`: рука отражена по своей оси пальцев (большой палец с другой стороны) — та же рука другой
-    ///   стороной к камере. Правая рука без отражения повёрнута к камере ладонью, левая — тыльной стороной.
+    ///   стороной к камере. Правая рука без отражения повёрнута к камере ладонью, левая — тыльной стороной;
+    /// - `side`, `along`: сжатие руки поперёк и вдоль пальцев до поворота — рука, повёрнутая к камере ребром
+    ///   (`side` мало) или пальцами к камере (`along` мало).
     public static func hand(fingers: [Bool], thumb: Thumb, wrist: CGPoint = CGPoint(x: 0.5, y: 0.7),
                             size: Double = 0.15, rotation: Double = 0, aspect: Double = 4.0 / 3,
                             chirality: HandPose.Chirality = .unknown, mirrored: Bool = false, depth: Double? = nil,
-                            confidence: Double = 0.9) -> HandPose {
+                            confidence: Double = 0.9, side: Double = 1, along: Double = 1,
+                            tipDepth: Double? = nil) -> HandPose {
         precondition(fingers.count == 4, "четыре пальца кроме большого")
         var local: [CGPoint] = [CGPoint(x: 0, y: 0)]
         local += thumbPoints(thumb)
@@ -36,6 +39,7 @@ public enum SyntheticHands {
         if mirrored {
             local = local.map { CGPoint(x: -$0.x, y: $0.y) }
         }
+        local = local.map { CGPoint(x: $0.x * side, y: $0.y * along) }
         let angle = rotation * .pi / 180
         // Ось пальцев и ось большого пальца в кадре (y вниз).
         let up = CGVector(dx: sin(angle), dy: -cos(angle))
@@ -44,7 +48,7 @@ public enum SyntheticHands {
             BodyPoint(x: wrist.x + size * (point.x * side.dx + point.y * up.dx) / aspect,
                       y: wrist.y + size * (point.x * side.dy + point.y * up.dy), confidence: 0.9)
         }
-        return HandPose(points: points, confidence: confidence, chirality: chirality, depth: depth)
+        return HandPose(points: points, confidence: confidence, chirality: chirality, depth: depth, tipDepth: tipDepth)
     }
 
     /// 👍: пальцы влево от запястья; `mirrored` — вправо.
@@ -96,6 +100,43 @@ public enum SyntheticHands {
             hand[.thumbIP] = BodyPoint(x: center.x + sign * size * 0.25 / aspect, y: center.y + size * 0.55, confidence: 0.9)
             return hand
         }
+    }
+
+    /// «Бургер»: две руки ребром к камере (ладони друг к другу), пальцы подогнуты, между ладонями `span`
+    /// длин ладони по горизонтали, вокруг `center`.
+    public static func burger(center: CGPoint = CGPoint(x: 0.5, y: 0.7), span: Double = 1.6, size: Double = 0.15,
+                              aspect: Double = 4.0 / 3, depth: Double? = nil) -> [HandPose] {
+        [(-1.0, HandPose.Chirality.right), (1.0, .left)].map { sign, chirality in
+            hand(fingers: [false, false, false, false], thumb: .folded,
+                 wrist: CGPoint(x: center.x + sign * span * size / 2 / aspect, y: center.y + size * 0.5), size: size,
+                 aspect: aspect, chirality: chirality, mirrored: sign > 0, depth: depth, side: 0.12)
+        }
+    }
+
+    /// Ладонь вверх, параллельно полу: правая рука пальцами влево, камера чуть выше — ладонь видна сжатой
+    /// поперёк. `tilt` — пальцы подняты на столько градусов; `backUp` — вверх тыльной стороной.
+    public static func palmUp(wrist: CGPoint = CGPoint(x: 0.55, y: 0.72), size: Double = 0.15, tilt: Double = 0,
+                              backUp: Bool = false, aspect: Double = 4.0 / 3, depth: Double? = nil) -> HandPose {
+        hand(fingers: [true, true, true, true], thumb: .extended, wrist: wrist, size: size, rotation: -90 + tilt,
+             aspect: aspect, chirality: .right, mirrored: backUp, depth: depth, side: 0.3)
+    }
+
+    /// Глубина руки по плоскости ладони: нормаль на `normalTilt` градусов от вертикали кадра к камере (Kinect над
+    /// монитором смотрит вниз — горизонтальная ладонь даёт 15–30°; 90 — ладонь стоит лицом к камере), середина
+    /// ладони на глубине `depth`. Заполняет глубину ладони, кончиков и трёх точек плоскости.
+    public static func onPlane(_ hand: HandPose, normalTilt: Double, depth: Double, aspect: Double = 4.0 / 3) -> HandPose {
+        let angle = normalTilt * .pi / 180
+        // Луч камеры через точку кадра на метр глубины; высота кадра — 0,9 м на метр (как у Kinect).
+        func ray(_ point: CGPoint) -> Double {
+            -cos(angle) * (point.y - 0.5) * 0.9 - sin(angle)
+        }
+        let level = depth * ray(hand.palmCenter)
+        func at(_ joint: HandPose.Joint) -> Double { level / ray(hand[joint].cgPoint) }
+        var result = hand
+        result.depth = depth
+        result.tipDepth = at(.middleTip)
+        result.palmPlane = PalmPlaneDepth(wrist: at(.wrist), indexKnuckle: at(.indexMCP), littleKnuckle: at(.littleMCP))
+        return result
     }
 
     /// Плечи шириной `width` (доли ширины кадра) с серединой в `center`.

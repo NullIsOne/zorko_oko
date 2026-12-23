@@ -41,6 +41,12 @@ public final class SettingsStore {
     }
 
     /// Настройки окна «Эффекты».
+    /// Превью в панели и окне — зеркальное (по умолчанию): рука вправо от себя идёт в превью вправо.
+    public var mirrorsPreview: Bool {
+        get { defaults.object(forKey: Keys.mirrorsPreview) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.mirrorsPreview) }
+    }
+
     public var effects: EffectSettings {
         get { load(EffectSettings.self, forKey: Keys.effects) ?? EffectSettings() }
         set { save(newValue, forKey: Keys.effects) }
@@ -67,6 +73,7 @@ private extension SettingsStore {
         static let kinectMode = "kinect.mode"
         static let outputFormat = "output.format"
         static let recordingIndicator = "kinect.recordingIndicator"
+        static let mirrorsPreview = "preview.mirrored"
         static let effects = "effects.settings"
         static let placeholders = "placeholders.settings"
         static let gestures = "gestures.settings"

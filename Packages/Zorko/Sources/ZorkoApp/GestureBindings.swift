@@ -4,17 +4,23 @@ import ZorkoProcessing
 /// Что делает жест. Список расширяемый: в 0.6 добавятся микрофон, видео и слайды. Хранится строкой;
 /// незнакомое значение (настройки из более новой версии) читается как своя анимация.
 public enum GestureAction: String, Codable, CaseIterable, Sendable {
-    /// Своя анимация жеста: 👍, конфетти у ✌️, сердца у сердечка, цифра у счёта.
+    /// Своя анимация жеста: 👍, конфетти у ✌️, сердца у сердечка, цифра у счёта, 👈 или 👉 у свайпа, салют
+    /// у хлопка; у бургера и предмета на ладони — то, что держится в кадре, пока держат жест.
     case ownAnimation
     case thumbsUp
     case confetti
     case hearts
+    case fireworks
     case nextCamera
     case previousCamera
     /// Следующий эффект фона по кругу: выкл → размытие → замена → удаление.
     case nextEffect
     /// «Я отошёл / Я здесь».
     case away
+    /// Включить или выключить рисование в воздухе.
+    case drawing
+    /// Стереть весь рисунок (рисование продолжается).
+    case clearDrawing
     case nothing
 
     public var title: String {
@@ -23,10 +29,13 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .thumbsUp: "Анимация 👍"
         case .confetti: "Конфетти"
         case .hearts: "Сердца"
+        case .fireworks: "Салют"
         case .nextCamera: "Следующая камера"
         case .previousCamera: "Предыдущая камера"
         case .nextEffect: "Следующий эффект"
         case .away: "Я отошёл / Я здесь"
+        case .drawing: "Рисовать / Хватит"
+        case .clearDrawing: "Стереть всё"
         case .nothing: "Ничего"
         }
     }
@@ -38,17 +47,23 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .thumbsUp: .thumbsUp
         case .confetti: .confetti
         case .hearts: .hearts
-        case .nextCamera, .previousCamera, .nextEffect, .away, .nothing: nil
+        case .fireworks: .fireworks
+        case .nextCamera, .previousCamera, .nextEffect, .away, .drawing, .clearDrawing, .nothing: nil
         }
     }
 
-    /// Своя анимация жеста.
-    public static func ownReaction(for candidate: GestureCandidate) -> ReactionKind {
+    /// Своя анимация жеста; nil — жест держит в кадре 🍔 или предмет (`GestureActions.update`).
+    public static func ownReaction(for candidate: GestureCandidate) -> ReactionKind? {
         switch candidate.gesture {
         case .thumbsUp: .thumbsUp
         case .victory: .confetti
         case .heart: .hearts
         case .count: .number(candidate.count ?? 0)
+        // Свайп вправо (у пользователя) в кадре идёт влево.
+        case .swipeLeft: .swipe(leftInFrame: false)
+        case .swipeRight: .swipe(leftInFrame: true)
+        case .clap: .fireworks
+        case .burger, .palmItem: nil
         }
     }
 }
@@ -75,8 +90,9 @@ public struct GestureBinding: Codable, Equatable, Sendable {
     }
 }
 
-/// Связки «жест → действие». Жест без записи — по умолчанию: включён, своя анимация. У счёта выбора действия
-/// нет: он всегда показывает цифру, а действие из старых настроек не читается.
+/// Связки «жест → действие». Жест без записи — по умолчанию: включён, своя анимация, а свайп влево и вправо —
+/// предыдущая и следующая камера. У счёта выбора действия нет: он всегда показывает цифру, а действие из старых
+/// настроек не читается.
 public struct GestureBindings: Codable, Equatable, Sendable {
     /// По `Gesture.rawValue`: словарь со строковыми ключами хранится в JSON объектом.
     private var bindings: [String: GestureBinding]
@@ -95,13 +111,22 @@ public struct GestureBindings: Codable, Equatable, Sendable {
     }
 
     public subscript(gesture: Gesture) -> GestureBinding {
-        get { Self.fixed(bindings[gesture.rawValue] ?? GestureBinding(), for: gesture) }
+        get { Self.fixed(bindings[gesture.rawValue] ?? Self.defaultBinding(for: gesture), for: gesture) }
         set { bindings[gesture.rawValue] = Self.fixed(newValue, for: gesture) }
     }
 
     /// Можно ли выбрать жесту действие; счёт самодостаточный — только «вкл / выкл».
     public static func choosesAction(_ gesture: Gesture) -> Bool {
         gesture != .count
+    }
+
+    /// Связка по умолчанию: свайпы переключают камеры, остальные жесты — своя анимация.
+    public static func defaultBinding(for gesture: Gesture) -> GestureBinding {
+        switch gesture {
+        case .swipeLeft: GestureBinding(action: .previousCamera)
+        case .swipeRight: GestureBinding(action: .nextCamera)
+        case .thumbsUp, .victory, .heart, .count, .burger, .palmItem, .clap: GestureBinding()
+        }
     }
 
     /// Включённые жесты — для распознавателя.

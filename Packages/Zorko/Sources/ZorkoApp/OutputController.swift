@@ -19,6 +19,16 @@ public final class OutputController {
         }
     }
 
+    /// «Зеркальное превью»: отражены превью в панели и окне (картинка, скелет, врезка Kinect, рисунок);
+    /// кадр собеседнику не меняется. По умолчанию включено: при рисовании в воздухе мазок идёт в ту же
+    /// сторону, что рука, как в зеркале.
+    public var mirrorsPreview: Bool {
+        didSet {
+            settings.mirrorsPreview = mirrorsPreview
+            pipeline.mirrorsPreview = mirrorsPreview
+        }
+    }
+
     /// Читает ли камеру приложение звонка (nil — определить нельзя).
     @ObservationIgnored public var onOutputInUse: ((Bool?) -> Void)?
     /// Средняя яркость цветного кадра 0…1 (для подсказки ночного режима).
@@ -34,7 +44,9 @@ public final class OutputController {
         self.settings = settings
         let stored = settings.outputFormat
         self.outputFormat = pipeline.sink.formats.contains(stored) ? stored : pipeline.sink.formats[0]
+        self.mirrorsPreview = settings.mirrorsPreview
         pipeline.outputFormat = outputFormat
+        pipeline.mirrorsPreview = mirrorsPreview
         pipeline.wantsPreview = false
     }
 

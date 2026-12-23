@@ -113,6 +113,20 @@ final class EffectsFixture {
         #expect(fixture.viewModel.isBlurStrengthEnabled)
     }
 
+    /// «Зеркальное превью» по умолчанию включено, сохраняется и уходит в конвейер.
+    @Test func mirroredPreviewSetting() {
+        let fixture = EffectsFixture()
+        let pipeline = FramePipeline(sink: FakeFrameSink())
+        let output = OutputController(pipeline: pipeline, settings: fixture.store)
+        #expect(output.mirrorsPreview)
+        #expect(pipeline.mirrorsPreview)
+        let viewModel = EffectsViewModel(effects: fixture.effects, output: output)
+        viewModel.mirrorsPreview = false
+        #expect(!pipeline.mirrorsPreview)
+        #expect(!fixture.store.mirrorsPreview)
+        #expect(!OutputController(pipeline: FramePipeline(sink: FakeFrameSink()), settings: fixture.store).mirrorsPreview)
+    }
+
     @Test func badImageReportsError() {
         let fixture = EffectsFixture()
         fixture.viewModel.chooseBackground(URL(fileURLWithPath: "/nonexistent/\(UUID().uuidString).png"))

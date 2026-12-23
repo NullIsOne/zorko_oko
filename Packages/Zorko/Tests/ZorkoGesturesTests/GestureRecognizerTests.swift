@@ -5,32 +5,9 @@ import ZorkoTestSupport
 @testable import ZorkoGestures
 
 /// Распознаватель на синтетических позах с подставным временем (15 Гц, как анализатор).
-@Suite(.timeLimit(.minutes(1))) struct GestureRecognizerTests {
-    static let rate = 15.0
-    let aspect = 4.0 / 3
-    /// Тело в метре от камеры; рука «в зоне» — на 30 см ближе, «вне зоны» — у тела.
-    let body = SyntheticHands.body(depth: 1.0)
-    let inZone = 0.7
+@Suite(.timeLimit(.minutes(1))) struct GestureRecognizerTests: RecognizerRun {
+    /// Рука «вне зоны» — у тела.
     let atBody = 0.95
-
-    /// Прогон одной и той же позы `seconds` секунд с `start`; возвращает все шаги.
-    func run(_ recognizer: inout GestureRecognizer, _ hands: [HandPose], seconds: Double, start: Double = 0,
-             body: BodyAnchors?? = nil) -> [GestureStep] {
-        let frames = Int((seconds * Self.rate).rounded())
-        return (0 ..< frames).map { index in
-            let observation = HandsObservation(time: start + Double(index) / Self.rate, hands: hands,
-                                               body: body ?? self.body, aspect: aspect)
-            return recognizer.process(observation)
-        }
-    }
-
-    func events(_ steps: [GestureStep]) -> [GestureCandidate] {
-        steps.flatMap(\.events).map(\.candidate)
-    }
-
-    func labels(_ steps: [GestureStep]) -> [String] {
-        events(steps).map(\.label)
-    }
 
     @Test func eachGestureFiresOnce() {
         let poses: [([HandPose], String)] = [

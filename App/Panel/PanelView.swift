@@ -45,7 +45,8 @@ private extension PanelView {
     @ViewBuilder
     var previewOverlay: some View {
         #if DEBUG
-        PresenceDebugOverlay(presence: model.container.presence, inputSize: model.inputSize)
+        PresenceDebugOverlay(presence: model.container.presence, inputSize: model.inputSize,
+                             mirrored: model.container.output.mirrorsPreview)
         #endif
     }
 

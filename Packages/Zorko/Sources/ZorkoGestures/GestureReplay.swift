@@ -12,6 +12,13 @@ public enum GestureReplay {
         public var maximumAhead: Double?
     }
 
+    /// Сколько предмет на ладони был на руке (время по часам записи) и раздавили ли его кулаком.
+    public struct Carried: Sendable, Equatable {
+        public var start: Double
+        public var end: Double
+        public var crushed = false
+    }
+
     public struct Report: Sendable, Equatable {
         public var frames = 0
         public var duration = 0.0
@@ -21,6 +28,12 @@ public enum GestureReplay {
         public var fired: [String: Int] = [:]
         public var events: [GestureEvent] = []
         public var nearMisses: [NearMiss] = []
+        /// Если бы всю запись шло рисование: сколько линий провело бы перо и сколько раз включался бы ластик
+        /// (кулак в зоне). На записи обычного разговора стираний должно быть 0.
+        public var penStrokes = 0
+        public var erases = 0
+        /// Предмет на ладони: от появления до того, как убран или раздавлен.
+        public var carried: [Carried] = []
 
         /// Отказы по жесту и причине.
         public var rejected: [String: [GestureBlock: Int]] {
@@ -39,8 +52,21 @@ public enum GestureReplay {
                             start: recording.frames.first?.observation.time ?? 0)
         var episode: (label: String, ahead: Double?)?
         var closedAhead: Double?
+        var pen = AirPen()
+        var penWasDown = false
+        var erasing = false
+        var carrying = false
         for frame in recording.frames {
             let step = recognizer.process(frame.observation)
+            _ = pen.process(step)
+            if pen.state.eraser != nil, !erasing {
+                report.erases += 1
+            }
+            erasing = pen.state.eraser != nil
+            if pen.state.isDown, !penWasDown {
+                report.penStrokes += 1
+            }
+            penWasDown = pen.state.isDown
             let label = step.pose?.label
             let ahead = step.hands.filter { $0.shape != nil }.compactMap(\.ahead).max()
             if let current = episode, current.label == label {
@@ -52,6 +78,7 @@ public enum GestureReplay {
                 }
                 episode = label.map { ($0, ahead) }
             }
+            track(step, carried: &report.carried, carrying: &carrying)
             for event in step.events {
                 report.fired[event.candidate.label, default: 0] += 1
                 report.events.append(event)
@@ -65,8 +92,18 @@ public enum GestureReplay {
     public static func text(_ report: Report, title: String, holdTime: Double = GestureConfiguration.defaultHoldTime) -> String {
         var lines = ["## \(title)", String(format: "%d кадров, %.0f с", report.frames, report.duration)]
         lines.append("Сработало: \(report.firedTotal)" + (report.fired.isEmpty ? "" : " — " + format(report.fired)))
+        lines.append("При рисовании: линий \(report.penStrokes), стираний \(report.erases)")
+        if !report.carried.isEmpty {
+            let spans = report.carried.map { span in
+                String(format: "%.1f–%.1f с", span.start - report.start, span.end - report.start)
+                    + (span.crushed ? " (раздавлен)" : "")
+            }
+            lines.append("Предмет на руке: " + spans.joined(separator: ", "))
+        }
         for (label, reasons) in report.rejected.sorted(by: { $0.key < $1.key }) {
-            let parts = reasons.sorted { $0.value > $1.value }.map { "\($0.key.label) \($0.value)" }
+            // При равных счётах — по названию причины: отчёт одинаков от запуска к запуску.
+            let parts = reasons.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.label < $1.key.label }
+                .map { "\($0.key.label) \($0.value)" }
             lines.append("Отсечено \(label): \(parts.joined(separator: ", "))")
         }
         let close = report.nearMisses.filter { $0.rejection.duration >= holdTime }
@@ -87,6 +124,24 @@ public enum GestureReplay {
 // MARK: - Private
 
 private extension GestureReplay {
+    /// Предмет на руке в этом шаге — продлить отрезок или начать новый; раздавлен — закрыть отрезок пометкой.
+    /// `carrying` — был ли предмет на руке в прошлом шаге.
+    static func track(_ step: GestureStep, carried: inout [Carried], carrying: inout Bool) {
+        if step.crushed != nil, carrying, !carried.isEmpty {
+            carried[carried.count - 1].end = step.time
+            carried[carried.count - 1].crushed = true
+            carrying = false
+            return
+        }
+        let now = step.held?.gesture == .palmItem
+        if now, carrying, !carried.isEmpty {
+            carried[carried.count - 1].end = step.time
+        } else if now {
+            carried.append(Carried(start: step.time, end: step.time))
+        }
+        carrying = now
+    }
+
     static func format(_ counts: [String: Int]) -> String {
         counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
     }

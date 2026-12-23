@@ -116,6 +116,29 @@ final class GesturesFixture {
                                                           aspect: 4.0 / 3))
         #expect(GesturesViewModel.status(outside, holdTime: 0.3)
             == "поза 5 · пальцев 5 · вне зоны: рука не вынесена вперёд · тело 100 см")
+        var fresh = GestureRecognizer()
+        var clap = fresh.process(HandsObservation(time: 0, hands: [], body: nil, aspect: 4.0 / 3))
+        clap.clapBlock = GestureBlock.noClapSound
+        #expect(GesturesViewModel.status(clap, holdTime: 0.3) == "рук нет · 👏 нет звука хлопка")
+    }
+
+    /// Пики звука прикладываются к наблюдениям, только пока микрофон работает, старые забываются, и всё это
+    /// попадает в запись жестов.
+    @Test func soundOnsetsForClap() throws {
+        let effects = EffectsFixture()
+        let microphone = Box(true)
+        let gestures = GestureController(store: effects.store, analyzer: nil) { microphone.value }
+        gestures.settings.enabled = true
+        gestures.startRecording()
+        let body = SyntheticHands.body(depth: 1.0)
+        gestures.noteSoundOnset(0.05)
+        gestures.observe(HandsObservation(time: 0.1, hands: [], body: body, aspect: 4.0 / 3))
+        gestures.noteSoundOnset(3)
+        gestures.observe(HandsObservation(time: 3.1, hands: [], body: body, aspect: 4.0 / 3))
+        microphone.value = false
+        gestures.observe(HandsObservation(time: 3.2, hands: [], body: body, aspect: 4.0 / 3))
+        let recording = try #require(gestures.stopRecording())
+        #expect(recording.frames.map(\.observation.sound) == [SoundCue(onsets: [0.05]), SoundCue(onsets: [3]), nil])
     }
 }
 
@@ -159,10 +182,28 @@ final class GesturesFixture {
 final class FakeReactions: ReactionTarget {
     var triggered: [(ReactionKind, CGPoint?)] = []
     var mirrored: [Bool] = []
+    /// Что держится в кадре сейчас (nil — ничего) и сколько раз прятали.
+    var sticker: (sticker: Sticker, position: CGPoint?, size: Double)?
+    var hides = 0
+    var crushes = 0
 
     func trigger(_ kind: ReactionKind, at position: CGPoint?, mirrored: Bool) {
         triggered.append((kind, position))
         self.mirrored.append(mirrored)
+    }
+
+    func showSticker(_ sticker: Sticker, at position: CGPoint?, size: Double) {
+        self.sticker = (sticker, position, size)
+    }
+
+    func hideSticker() {
+        sticker = nil
+        hides += 1
+    }
+
+    func crushSticker() {
+        sticker = nil
+        crushes += 1
     }
 }
 

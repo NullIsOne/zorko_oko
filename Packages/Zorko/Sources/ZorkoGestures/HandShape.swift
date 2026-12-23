@@ -155,7 +155,7 @@ private extension HandShape {
         }
 
         static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
-            hypot(a.x - b.x, a.y - b.y)
+            a.distance(to: b)
         }
 
         static func isUpward(from start: CGPoint, to end: CGPoint) -> Bool {

@@ -36,6 +36,10 @@ public final class AppContainer {
     public let gestureActions: GestureActions
     /// Кадр Kinect-датчика для врезки «Скелета» при вебке.
     public let sensorPreview: SensorPreview
+    /// Рисование в воздухе.
+    public let drawing: DrawingController
+    /// Что лежит на ладони.
+    public let palmItem: PalmItemController
 
     private let pipeline: FramePipeline
 
@@ -49,15 +53,17 @@ public final class AppContainer {
                 analyzer: FrameAnalyzer? = FaceLandmarksAnalyzer(next: HeadTracker(next: PersonMaskAnalyzer())),
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
+                palmItemDirectory: URL = PalmItemController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil) {
         // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»), за ним руки
         // (только пока включены жесты).
         let hands = HandPoseAnalyzer(next: analyzer)
         let detector = PresenceDetector(next: hands)
-        // Маска глубины считается на своей очереди: кадр её не ждёт. Реакции жестов — поверх эффектов.
+        // Маска глубины считается на своей очереди: кадр её не ждёт. Рисунок и реакции жестов — поверх эффектов.
         let reactions = ReactionRenderer()
+        let canvas = AirCanvas()
         let pipeline = FramePipeline(sink: sink, analyzer: detector, effects: EffectProcessor(asyncMask: true),
-                                     reactions: reactions)
+                                     reactions: reactions, canvas: canvas)
         self.settings = settings
         self.permissions = permissions
         self.audio = audio
@@ -78,7 +84,9 @@ public final class AppContainer {
         self.placeholders = placeholders
         let presence = PresenceController(target: pipeline, placeholders: placeholders, detector: detector)
         self.presence = presence
-        let gestures = GestureController(store: settings, analyzer: hands)
+        let gestures = GestureController(store: settings, analyzer: hands) { [audio] in
+            audio.sources.state == .running
+        }
         self.gestures = gestures
         // Руки от Vision (и глубина Kinect для зоны) — только пока включены жесты. При вебке Kinect работает
         // датчиком жестов в фоне: его кадры только распознаются.
@@ -90,14 +98,30 @@ public final class AppContainer {
             sensorPreview.offer(frame)
         }
         sources.kinectSensorWanted = gestures.needsHands
-        gestures.onNeedsHandsChange = { [weak effects, weak sources] needsHands in
+        let drawing = DrawingController(canvas: canvas)
+        drawing.apply(gestures.settings.drawing)
+        self.drawing = drawing
+        gestures.onNeedsHandsChange = { [weak effects, weak sources, weak drawing] needsHands in
             effects?.gesturesNeedHands = needsHands
             sources?.kinectSensorWanted = needsHands
+            // Без рук перо не видно: рисование выключается вместе с жестами.
+            if !needsHands {
+                drawing?.setOn(false)
+            }
         }
+        let palmItem = PalmItemController(gestures: gestures, directory: palmItemDirectory)
+        self.palmItem = palmItem
         let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
             gestures?.settings.bindings ?? GestureBindings()
-        }, sources: sources, effects: effects, presence: presence)
+        }, sources: sources, effects: effects, presence: presence, drawing: drawing, stickers: { [weak palmItem] gesture in
+            gesture == .palmItem ? palmItem?.sticker : GestureActions.defaultSticker(for: gesture)
+        })
         self.gestureActions = gestureActions
+        gestures.isDrawing = { [weak drawing] in drawing?.isDrawing == true }
+        gestures.onStep = { [weak drawing, weak gestureActions] step in
+            drawing?.process(step)
+            gestureActions?.update(step)
+        }
         gestures.onEvent = { [weak gestureActions] event in
             gestureActions?.perform(event)
         }
@@ -193,6 +217,10 @@ private extension AppContainer {
         let framePipeline = pipeline
         audio.controller.onLevel = { level in
             framePipeline.setAudioLevel(level)
+        }
+        // Хлопок ладонями подтверждается пиком звука.
+        audio.controller.onOnset = { [weak self] time in
+            self?.gestures.noteSoundOnset(time)
         }
         output.onBrightness = { [weak self] brightness in
             self?.effects.brightnessChanged(brightness)

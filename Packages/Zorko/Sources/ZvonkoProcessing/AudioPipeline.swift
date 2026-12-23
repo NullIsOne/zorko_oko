@@ -15,14 +15,18 @@ public struct AudioLevels: Sendable, Equatable {
     /// до смены голоса; «говорит» и пики — только на речи по VAD RNNoise и при открытом шлюзе, чтобы телевизор
     /// или музыка за стеной не анимировали картинку.
     public var speech: AudioLevel
+    /// Когда был последний резкий пик (хлопок, стук) по сырому звуку, часы хоста; держится до следующего,
+    /// чтобы прореживание громкости его не потеряло.
+    public var onset: TimeInterval?
 
     public init(input: AudioLevel, output: AudioLevel, direction: SoundDirection? = nil, beam: Double? = nil,
-                speech: AudioLevel? = nil) {
+                speech: AudioLevel? = nil, onset: TimeInterval? = nil) {
         self.input = input
         self.output = output
         self.direction = direction
         self.beam = beam
         self.speech = speech ?? output
+        self.onset = onset
     }
 
     public static let silence = AudioLevels(input: .silence, output: .silence)
@@ -39,6 +43,8 @@ public struct AudioLevels: Sendable, Equatable {
 public final class AudioPipeline: @unchecked Sendable {
     private let lock = NSLock()
     private var meter = AudioLevelMeter()
+    private var onsets = SoundOnsetDetector()
+    private var lastOnset: TimeInterval?
     private var outputMeter = AudioLevelMeter()
     private var resampler: AudioResampler?
     private var suppressor: NoiseSuppressor?
@@ -200,6 +206,9 @@ public final class AudioPipeline: @unchecked Sendable {
     public func processLevels(_ chunk: AudioChunk) -> AudioLevels {
         lock.withLock {
             let input = meter.process(chunk)
+            if let onset = onsets.process(chunk) {
+                lastOnset = onset
+            }
             let farField = chunk.channelCount == MicArrayGeometry.kinect.positions.count
             if farField != lockedFarField {
                 lockedFarField = farField
@@ -233,7 +242,8 @@ public final class AudioPipeline: @unchecked Sendable {
                 lockedSink?.write(buffer)
                 lockedRecorder?.append(buffer)
             }
-            return AudioLevels(input: input, output: output, direction: lastDirection, beam: beam, speech: speech)
+            return AudioLevels(input: input, output: output, direction: lastDirection, beam: beam, speech: speech,
+                               onset: lastOnset)
         }
     }
 
@@ -241,6 +251,7 @@ public final class AudioPipeline: @unchecked Sendable {
     public func reset() {
         lock.withLock {
             meter.reset()
+            onsets.reset()
             outputMeter.reset()
             resampler = nil
             suppressor = nil

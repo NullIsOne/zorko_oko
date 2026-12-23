@@ -22,6 +22,12 @@ public final class EffectsViewModel {
 
     public var preview: CGImage? { output.preview }
 
+    /// «Зеркальное превью»: только превью, кадр собеседнику не меняется.
+    public var mirrorsPreview: Bool {
+        get { output.mirrorsPreview }
+        set { output.mirrorsPreview = newValue }
+    }
+
     /// Окно «Эффекты» открыли или закрыли: превью нужно, только пока его видно.
     public func previewVisibilityChanged(_ isVisible: Bool) {
         output.previewVisibilityChanged(isVisible)

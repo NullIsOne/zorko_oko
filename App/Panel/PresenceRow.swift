@@ -41,6 +41,8 @@ struct PresenceDebugOverlay: View {
     let presence: PresenceController
     /// Размер кадра источника: рамка Vision — в его долях, а превью показывает кадр, обрезанный до 16:9.
     let inputSize: CGSize
+    /// Превью зеркальное — рамка отражается вместе с ним.
+    let mirrored: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -63,7 +65,7 @@ struct PresenceDebugOverlay: View {
 
     /// Рамка в долях кадра источника → в долях превью (кадрирование по центру до 16:9).
     func visible(_ box: CGRect) -> CGRect {
-        PreviewCrop(inputSize: inputSize).rect(box)
+        PreviewCrop(inputSize: inputSize, mirrored: mirrored).rect(box)
     }
 
     var label: String {

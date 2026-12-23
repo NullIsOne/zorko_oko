@@ -1,5 +1,4 @@
 import Accelerate
-import AVFoundation
 import Foundation
 import Testing
 import ZorkoCore
@@ -205,37 +204,97 @@ import ZvonkoTestSupport
         return words.filter { $0.count >= 150 }
     }
 
-    /// `onsets` — проверять и начала.
-    static func check(_ losses: [Loss], onsets: Bool = true) {
+    /// `onsets` — проверять и начала; `minimumSoftTail` — нижняя граница среднего затухания за концом слова, dB.
+    static func check(_ losses: [Loss], onsets: Bool = true, minimumSoftTail: Double) {
         let text = losses.map { String(format: "%.1f/%.1f/%.1f", $0.onset, $0.tail, $0.softTail) }.joined(separator: " ")
         let onset = losses.map(\.onset).reduce(0, +) / Double(max(losses.count, 1))
         let softTail = losses.map(\.softTail).reduce(0, +) / Double(max(losses.count, 1))
-        // Затухание за концом слова: до исправления хвостов −3,7 dB (сила 0,405) и −4,3 dB (1,0), после — −2,7.
-        #expect(softTail >= -3.2, "затухание \(softTail) dB; начало/конец/затухание по словам, dB: \(text)")
+        #expect(softTail >= minimumSoftTail, "затухание \(softTail) dB; начало/конец/затухание по словам, dB: \(text)")
         let tail = losses.map(\.tail).reduce(0, +) / Double(max(losses.count, 1))
         #expect(!losses.isEmpty)
         #expect(!onsets || onset >= -2, "начало/конец по словам, dB: \(text)")
         #expect(tail >= -3, "начало/конец по словам, dB: \(text)")
     }
 
-    /// С шумоподавлением на силе владельца и на 1,0 — настоящая речь (синтез в память, без проигрывания):
-    /// синтетические гласные RNNoise речью не считает. Проверяются концы: начала RNNoise режет, пока его VAD
-    /// не поднялся (30–50 мс), — это лечит только упреждение (решение владельца).
-    @Test(.enabled(if: AVSpeechSynthesisVoice(language: "ru-RU") != nil, "нужен русский голос синтеза речи"))
-    @MainActor
-    func suppressionKeepsEdgesOnSpeech() async throws {
-        let text = "Хорошо, спасибо. Слушай, сейчас посмотрю. Фух, всё. Хорошо, спасибо. Слушай, сейчас посмотрю."
-        let speech48 = try #require(await FarFieldSpeech.speech(text))
-        let peak = speech48.map(abs).max() ?? 1
-        let clean = [Float](repeating: 0, count: Int(0.5 * Self.rate))
-            + FarFieldSpeech.resample(speech48, from: 48000, to: Self.rate).map { $0 / max(peak, 1e-6) * 0.5 }
+    /// Формантная речь: слова из 2–3 слогов «шипящая согласная + гласная» (импульсы голоса 130 Гц с дрожанием
+    /// через три форманты гласной), последний слог затухает с τ = 50 мс; паузы 0,6 с. RNNoise считает её речью
+    /// (VAD до 0,99), а синтетические гармоники `word` — нет. Детерминирована: системный синтез речи на разных
+    /// версиях macOS звучит по-разному (на раннере macOS 27 затухание выходило −9 dB против −2,7 локально).
+    static func formantSpeech(random: inout SeededRandom) -> [Float] {
+        // Форманты гласных «а», «о», «и», «э», «у», Гц.
+        let vowels: [(Double, Double, Double)] = [
+            (800, 1200, 2500), (500, 900, 2400), (300, 2300, 3000), (450, 1800, 2600), (350, 800, 2300),
+        ]
+        var samples = [Float](repeating: 0, count: Int(0.5 * rate))
+        var phase = 0.0
+        for word in 0 ..< 8 {
+            let syllables = 2 + word % 2
+            for syllable in 0 ..< syllables {
+                var hiss = Resonator(frequency: 4500, bandwidth: 2000)
+                samples += (0 ..< Int(0.06 * rate)).map { index in
+                    Float(hiss.step(Double(random.next()) * 2 - 1) * 0.3 * min(Double(index) / (0.01 * rate), 1))
+                }
+                let vowel = vowels[(word * 3 + syllable) % vowels.count]
+                var formants = [Resonator(frequency: vowel.0, bandwidth: 80), Resonator(frequency: vowel.1, bandwidth: 100),
+                                Resonator(frequency: vowel.2, bandwidth: 150)]
+                let length = Int(0.18 * rate), decay = syllable == syllables - 1 ? Int(0.17 * rate) : 0
+                samples += (0 ..< length + decay).map { index in
+                    let time = Double(index) / rate
+                    phase += (130 + 20 * sin(2 * .pi * 3 * time) - 15 * time + (Double(random.next()) - 0.5) * 2) / rate
+                    var source = (Double(random.next()) - 0.5) * 0.02
+                    if phase >= 1 {
+                        phase -= 1
+                        source += 1
+                    }
+                    let envelope = index < length ? min(time / 0.01, 1) : exp(-(time - 0.18) / 0.05)
+                    let voiced = zip(formants.indices, [1.0, 0.6, 0.3]).reduce(0.0) { sum, pair in
+                        sum + formants[pair.0].step(source) * pair.1
+                    }
+                    return Float(voiced * envelope * 1.5)
+                }
+            }
+            samples += [Float](repeating: 0, count: Int(0.6 * rate))
+        }
+        let peak = samples.map(abs).max() ?? 1
+        return samples.map { $0 / max(peak, 1e-6) * 0.5 }
+    }
+
+    /// Резонатор второго порядка (форманта) на частоте `rate`.
+    struct Resonator {
+        let a1: Double, a2: Double, gain: Double
+        var y1 = 0.0, y2 = 0.0
+
+        init(frequency: Double, bandwidth: Double) {
+            let radius = exp(-.pi * bandwidth / WordEdgeTests.rate)
+            a1 = 2 * radius * cos(2 * .pi * frequency / WordEdgeTests.rate)
+            a2 = -radius * radius
+            gain = 1 - radius
+        }
+
+        mutating func step(_ input: Double) -> Double {
+            let output = gain * input + a1 * y1 + a2 * y2
+            y2 = y1
+            y1 = output
+            return output
+        }
+    }
+
+    /// С шумоподавлением на силе владельца и на 1,0 — на формантной речи: синтетические гармоники RNNoise речью
+    /// не считает. Проверяются концы: начала RNNoise режет, пока его VAD не поднялся (30–50 мс), — это лечит
+    /// только упреждение (решение владельца).
+    @Test func suppressionKeepsEdgesOnSpeech() {
+        var source = SeededRandom(seed: 9)
+        let clean = Self.formantSpeech(random: &source)
         // Первые два слова — на установление автоусиления и шумоподавления.
         let words = Array(Self.words(clean).dropFirst(2))
-        for strength in [0.405, 1.0] {
+        // Затухание за концом слова на этой речи: без хвоста шумоподавления (`NoiseSuppressor.tailHold` = 0) −13,4 dB
+        // на силе 0,405 и −14,3 на 1,0; с хвостом — −5,4 и −8,7. Границы — посередине с запасом в обе стороны.
+        for (strength, minimumSoftTail) in [(0.405, -7.0), (1.0, -10.5)] {
             var settings = Self.ownerSettings(noiseSuppression: true)
             settings.suppressionStrength = strength
             var random = SeededRandom(seed: 5)
-            Self.check(Self.losses(dry: clean, words: words, settings: settings, random: &random), onsets: false)
+            Self.check(Self.losses(dry: clean, words: words, settings: settings, random: &random), onsets: false,
+                       minimumSoftTail: minimumSoftTail)
         }
     }
 
