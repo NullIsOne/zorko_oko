@@ -3,6 +3,26 @@ import CoreVideo
 import Foundation
 import ZorkoCore
 
+/// Шрифт и цвет цифр счёта на пальцах (эмодзи — всегда из системного шрифта эмодзи).
+public struct ReactionStyle: Codable, Equatable, Hashable, Sendable {
+    public var numberFont = OverlayFont.system
+    public var numberColor = OverlayColor.white
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case numberFont, numberColor
+    }
+
+    /// Новые поля читаются с умолчаниями.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = ReactionStyle()
+        numberFont = try container.decodeIfPresent(OverlayFont.self, forKey: .numberFont) ?? defaults.numberFont
+        numberColor = try container.decodeIfPresent(OverlayColor.self, forKey: .numberColor) ?? defaults.numberColor
+    }
+}
+
 /// Реакция в кадре.
 public enum ReactionKind: Sendable, Equatable {
     /// Большой 👍 и вспышка частиц.
@@ -52,9 +72,12 @@ public final class ReactionRenderer: @unchecked Sendable {
     private var images: [String: CGImage] = [:]
     /// Рисуем в зеркальное превью: надписи и эмодзи отражаются ещё раз, чтобы читались. Только на потоке обработки.
     private var counterMirrored = false
+    /// Вид цифр на этот кадр. Только на потоке обработки.
+    private var drawingStyle = ReactionStyle()
     // Под `lock`.
     private var reactions: [Reaction] = []
     private var held: Held?
+    private var lockedStyle = ReactionStyle()
 
     public convenience init() {
         self.init { ProcessInfo.processInfo.systemUptime }
@@ -63,6 +86,12 @@ public final class ReactionRenderer: @unchecked Sendable {
     /// `clock` — время в секундах (как `systemUptime`); для тестов.
     init(clock: @escaping @Sendable () -> TimeInterval) {
         self.clock = clock
+    }
+
+    /// Шрифт и цвет цифр счёта. С любого потока.
+    public var style: ReactionStyle {
+        get { lock.withLock { lockedStyle } }
+        set { lock.withLock { lockedStyle = newValue } }
     }
 
     /// Запустить реакцию; `position` — доли кадра источника (начало слева сверху), nil — снизу по центру;
@@ -183,6 +212,7 @@ private extension ReactionRenderer {
     /// Идущие реакции и то, что держится в кадре; закончившиеся убираются.
     func snapshot(now: TimeInterval) -> ([Reaction], Held?) {
         lock.withLock { () -> ([Reaction], Held?) in
+            drawingStyle = lockedStyle
             reactions.removeAll { $0.isFinished(now: now) }
             if held?.isFinished(now: now) == true {
                 held = nil
@@ -277,6 +307,8 @@ private extension ReactionRenderer {
         let size: Double
         var outlined = false
         var mirrored = false
+        /// Шрифт и цвет цифр; nil — системный шрифт, белый.
+        var style: ReactionStyle?
     }
 
     static let confettiColors: [CGColor] = [
@@ -316,8 +348,8 @@ private extension ReactionRenderer {
                        scale: Self.popScale(time), alpha: moment.fadeOut, in: context)
         case .number(let value):
             let alpha = min(max((reaction.kind.duration - time) / 0.4, 0), 1)
-            drawSprite(Glyph(text: "\(value)", size: unit * 0.32, outlined: true), at: center, scale: Self.popScale(time),
-                       alpha: alpha, in: context)
+            drawSprite(Glyph(text: "\(value)", size: unit * 0.32, outlined: true, style: drawingStyle), at: center,
+                       scale: Self.popScale(time), alpha: alpha, in: context)
         }
     }
 
@@ -451,9 +483,11 @@ private extension ReactionRenderer {
     func drawSprite(_ glyph: Glyph, at point: CGPoint, scale: Double, alpha: Double, in context: CGContext) {
         // Картинка кешируется с шагом 8 пикселей: разные размеры частиц не плодят кеш.
         let pixels = max((glyph.size / 8).rounded() * 8, 8)
-        let key = "\(glyph.text)|\(Int(pixels))|\(glyph.outlined)"
+        let key = "\(glyph.text)|\(Int(pixels))|\(glyph.outlined)|\(glyph.style.map { "\($0.hashValue)" } ?? "")"
         guard alpha > 0, scale > 0.01,
-              let image = image(key: key, make: { Self.textImage(glyph.text, size: pixels, outlined: glyph.outlined) })
+              let image = image(key: key, make: {
+                  Self.textImage(glyph.text, size: pixels, outlined: glyph.outlined, style: glyph.style)
+              })
         else {
             return
         }
@@ -479,17 +513,11 @@ private extension ReactionRenderer {
     }
 
     /// Строка Core Text системным шрифтом (эмодзи — из системного шрифта эмодзи) в картинку с прозрачным фоном.
-    /// `outlined` — белые цифры с тёмной тенью, чтобы читались на любом фоне.
-    static func textImage(_ text: String, size: Double, outlined: Bool) -> CGImage? {
-        let font = CTFontCreateUIFontForLanguage(.system, size, nil)
-            .map { CTFontCreateCopyWithSymbolicTraits($0, size, nil, .traitBold, .traitBold) ?? $0 }
-        var attributes: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
-        ]
-        if let font {
-            attributes[NSAttributedString.Key(kCTFontAttributeName as String)] = font
-        }
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+    /// `outlined` — цифры с тёмной тенью, чтобы читались на любом фоне; `style` — их шрифт и цвет (nil — системный,
+    /// белый).
+    static func textImage(_ text: String, size: Double, outlined: Bool, style: ReactionStyle? = nil) -> CGImage? {
+        let font = (style?.numberFont ?? .system).ctFont(size: size)
+        let line = OverlayText.line(text, font: font, color: style?.numberColor ?? .white)
         let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
         let pad = size * 0.12
         let width = Int((bounds.width + pad * 2).rounded(.up)), height = Int((bounds.height + pad * 2).rounded(.up))

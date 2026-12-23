@@ -4,5 +4,7 @@
 <dict>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Zorko Oko listens to what your Mac plays through the speakers to remove echo from the Zvonko Microphone. Nothing is recorded or saved.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Zorko Oko turns your speech into subtitles in the video. Recognition runs only on this Mac: no audio leaves it.</string>
 </dict>
 </plist>

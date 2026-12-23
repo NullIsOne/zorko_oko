@@ -94,6 +94,7 @@ public final class AudioPipeline: @unchecked Sendable {
     private var lockedHeadDirection: (any HeadDirectionProvider)?
     private var lockedBypass: Set<AudioStage> = []
     private var lockedStageTap: (@Sendable (AudioStage, [Float], Double) -> Void)?
+    private var lockedSpeechTap: SpeechAudioTap?
 
     /// Луч на звук поворачивается только по уверенной оценке во время речи.
     public static let directionConfidence = 0.25
@@ -188,6 +189,12 @@ public final class AudioPipeline: @unchecked Sendable {
         set { lock.withLock { lockedStageTap = newValue } }
     }
 
+    /// Отвод для распознавания речи (субтитры): звук после чистки и шлюза, до смены голоса. nil — не отводится.
+    public var speechTap: SpeechAudioTap? {
+        get { lock.withLock { lockedSpeechTap } }
+        set { lock.withLock { lockedSpeechTap = newValue } }
+    }
+
     /// Громкость после обработки (последний кусок).
     public var outputLevel: AudioLevel { lock.withLock { lockedOutputLevel } }
 
@@ -232,6 +239,7 @@ public final class AudioPipeline: @unchecked Sendable {
                                                         sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
             lockedOutputLevel = output
             let speech = speechLevel(output, samples: samples, duration: chunk.duration)
+            lockedSpeechTap?.push(samples)
             voice.isEnabled = lockedSettings.voiceEnabled
             voice.parameters = lockedSettings.voice
             samples = voice.process(samples)
@@ -272,6 +280,7 @@ public final class AudioPipeline: @unchecked Sendable {
             speechHold = 0
             voice.reset()
             lockedOutputLevel = .silence
+            lockedSpeechTap?.restart()
         }
     }
 }

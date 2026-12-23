@@ -3,6 +3,7 @@ import Observation
 import os
 import ZorkoCore
 import ZorkoGestures
+import ZorkoProcessing
 import ZorkoVision
 
 /// Сколько раз жест сработал и почему отсекался — счётчик окна «Эффекты» (Debug) за сеанс.
@@ -32,6 +33,9 @@ public final class GestureController {
             if settings.enabled != oldValue.enabled {
                 Self.log.notice("gestures \(self.settings.enabled ? "on" : "off", privacy: .public)")
             }
+            if settings.reactionStyle != oldValue.reactionStyle {
+                onReactionStyleChange?(settings.reactionStyle)
+            }
             apply()
         }
     }
@@ -49,6 +53,8 @@ public final class GestureController {
     @ObservationIgnored public var onStep: ((GestureStep) -> Void)?
     /// Нужны ли руки от Vision (жесты включили или выключили).
     @ObservationIgnored public var onNeedsHandsChange: ((Bool) -> Void)?
+    /// Сменились шрифт или цвет цифр счёта.
+    @ObservationIgnored public var onReactionStyleChange: ((ReactionStyle) -> Void)?
     /// Идёт ли рисование: тогда предмет на ладони не появляется.
     @ObservationIgnored public var isDrawing: () -> Bool = { false }
 

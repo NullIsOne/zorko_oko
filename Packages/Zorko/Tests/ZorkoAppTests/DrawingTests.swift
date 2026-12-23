@@ -112,7 +112,7 @@ final class FakeDrawing: DrawingToggling {
         #expect(old.drawing == DrawingSettings())
         #expect(!old.drawing.mirroredForViewer)
         let earlier = try JSONDecoder().decode(DrawingSettings.self, from: Data(#"{"color": "red", "readableForViewer": true}"#.utf8))
-        #expect(earlier.color == .red)
+        #expect(earlier.color == OverlayColor(red: 0.95, green: 0.25, blue: 0.25))
         #expect(!earlier.mirroredForViewer)
         var mirrored = DrawingSettings()
         mirrored.mirroredForViewer = true
@@ -122,11 +122,39 @@ final class FakeDrawing: DrawingToggling {
         let slow = try JSONDecoder().decode(DrawingSettings.self, from: Data(#"{"liftDelay": 5}"#.utf8))
         #expect(slow.clampedLiftDelay == DrawingSettings.liftDelayRange.upperBound)
         let odd = try JSONDecoder().decode(DrawingSettings.self, from: Data(#"{"color": "plaid", "width": 1}"#.utf8))
-        #expect(odd.color == .yellow)
+        #expect(odd.color == DrawingSettings.defaultColor)
         #expect(odd.style.width == DrawingSettings.widthRange.upperBound)
         var settings = DrawingSettings()
         settings.color = .white
         #expect(settings.style == AirCanvas.Style(red: 1, green: 1, blue: 1, width: 0.012, mirroredForViewer: false))
+    }
+
+    /// Цвет пера до 0.6 хранился именем одного из пяти: читается тем же оттенком, сохраняется уже любым цветом
+    /// и читается обратно без потерь.
+    @Test func drawingColorMigration() throws {
+        let named: [String: OverlayColor] = [
+            "yellow": OverlayColor(red: 1, green: 0.85, blue: 0.2),
+            "red": OverlayColor(red: 0.95, green: 0.25, blue: 0.25),
+            "green": OverlayColor(red: 0.3, green: 0.85, blue: 0.4),
+            "blue": OverlayColor(red: 0.3, green: 0.7, blue: 1),
+            "white": .white
+        ]
+        for (name, color) in named {
+            let json = Data(#"{"enabled": true, "drawing": {"color": "\#(name)", "width": 0.02}}"#.utf8)
+            let gestures = try JSONDecoder().decode(GestureSettings.self, from: json)
+            #expect(gestures.drawing.color == color, "\(name)")
+            #expect(gestures.drawing.width == 0.02)
+        }
+
+        // Через хранилище: старое значение под ключом жестов → новый цвет; любой цвет сохраняется и читается.
+        let defaults = makeTestDefaults()
+        defaults.set(Data(#"{"enabled": true, "drawing": {"color": "blue"}}"#.utf8), forKey: "gestures.settings")
+        let store = SettingsStore(defaults: defaults)
+        #expect(store.gestures.drawing.color == named["blue"])
+        let custom = OverlayColor(red: 0.6, green: 0.1, blue: 0.9)
+        store.gestures.drawing.color = custom
+        #expect(SettingsStore(defaults: defaults).gestures.drawing.color == custom)
+        #expect(DrawingSettings().color == DrawingSettings.defaultColor)
     }
 
     /// В окне и панели: рисовать можно, только пока включены жесты; выключили жесты — рисование выключилось.
@@ -145,8 +173,8 @@ final class FakeDrawing: DrawingToggling {
         #expect(viewModel.canDraw)
         viewModel.isDrawing = true
         #expect(container.drawing.isOn)
-        viewModel.drawingColor = .green
-        #expect(container.settings.gestures.drawing.color == .green)
+        viewModel.drawingColor = CGColor(srgbRed: 0.3, green: 0.85, blue: 0.4, alpha: 1)
+        #expect(container.settings.gestures.drawing.color == OverlayColor(red: 0.3, green: 0.85, blue: 0.4))
         viewModel.enabled = false
         #expect(!container.drawing.isOn)
     }

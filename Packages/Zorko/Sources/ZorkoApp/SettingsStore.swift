@@ -63,6 +63,12 @@ public final class SettingsStore {
         get { load(GestureSettings.self, forKey: Keys.gestures) ?? GestureSettings() }
         set { save(newValue, forKey: Keys.gestures) }
     }
+
+    /// Субтитры в кадре.
+    public var subtitles: SubtitleSettings {
+        get { load(SubtitleSettings.self, forKey: Keys.subtitles) ?? SubtitleSettings() }
+        set { save(newValue, forKey: Keys.subtitles) }
+    }
 }
 
 // MARK: - Private
@@ -77,6 +83,7 @@ private extension SettingsStore {
         static let effects = "effects.settings"
         static let placeholders = "placeholders.settings"
         static let gestures = "gestures.settings"
+        static let subtitles = "subtitles.settings"
     }
 
     func save(_ value: some Encodable, forKey key: String) {

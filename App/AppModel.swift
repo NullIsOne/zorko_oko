@@ -28,6 +28,8 @@ final class AppModel {
     @ObservationIgnored let audio: AudioViewModel
     /// Модель раздела «Жесты» и превью «Скелет» окна «Эффекты».
     @ObservationIgnored let gestures: GesturesViewModel
+    /// Модель раздела «Субтитры» и строки в панели.
+    @ObservationIgnored let subtitles: SubtitlesViewModel
 
     init(container: AppContainer = .live(usesOwnExtension: AppModel.usesOwnExtension)) {
         self.container = container
@@ -37,6 +39,7 @@ final class AppModel {
                                           output: container.output, sources: container.sources,
                                           sensor: container.sensorPreview, drawing: container.drawing,
                                           palmItem: container.palmItem)
+        self.subtitles = SubtitlesViewModel(controller: container.subtitles)
     }
 
     var permissions: PermissionsService { container.permissions }

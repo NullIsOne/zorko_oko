@@ -11,6 +11,7 @@ struct EffectsView: View {
 
     @Bindable var viewModel: EffectsViewModel
     @Bindable var gestures: GesturesViewModel
+    @Bindable var subtitles: SubtitlesViewModel
     let placeholders: PlaceholderController
 
     var body: some View {
@@ -20,6 +21,11 @@ struct EffectsView: View {
                     if gestures.showsSkeleton {
                         SkeletonOverlay(viewModel: gestures)
                     }
+                    #if DEBUG
+                    if subtitles.showsDebug {
+                        SubtitleDebugOverlay(viewModel: subtitles)
+                    }
+                    #endif
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .frame(maxWidth: .infinity)
@@ -39,6 +45,12 @@ struct EffectsView: View {
                     .toggleStyle(.checkbox)
                     .font(.caption)
                     .help("Руки, тело и активная зона поверх превью — только в этом окне, в звонок не идёт")
+                #if DEBUG
+                Toggle("Субтитры (отладка)", isOn: $subtitles.showsDebug)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .help("Промежуточный и финальный текст, язык с уверенностью и задержка — поверх превью")
+                #endif
             }
             if viewModel.showsDarkHint {
                 darkBanner
@@ -48,6 +60,7 @@ struct EffectsView: View {
                 depthSection
                 nightSection
                 privacySection
+                SubtitlesSection(viewModel: subtitles)
                 GesturesSection(viewModel: gestures)
                 PlaceholdersSection(placeholders: placeholders)
             }

@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Observation
 import ZorkoGestures
+import ZorkoProcessing
 
 /// Модель раздела «Жесты» окна «Эффекты» и превью «Скелет»: зависимости через `init`, без SwiftUI.
 @MainActor @Observable
@@ -169,9 +170,23 @@ public final class GesturesViewModel {
     /// Рисовать можно, пока включены жесты.
     public var canDraw: Bool { enabled && drawing != nil }
 
-    public var drawingColor: DrawingColor {
-        get { gestures.settings.drawing.color }
-        set { updateDrawing { $0.color = newValue } }
+    /// Шрифт цифр счёта: PostScript-имя, `SubtitlesViewModel.systemFontID` — системный.
+    public var numberFontID: String {
+        get { gestures.settings.reactionStyle.numberFont.name ?? SubtitlesViewModel.systemFontID }
+        set { gestures.settings.reactionStyle.numberFont.name = newValue == SubtitlesViewModel.systemFontID ? nil : newValue }
+    }
+
+    public var numberFonts: [(id: String, title: String)] { SubtitlesViewModel.fontChoices }
+
+    /// Цвет цифр счёта.
+    public var numberColor: CGColor {
+        get { gestures.settings.reactionStyle.numberColor.cgColor }
+        set { gestures.settings.reactionStyle.numberColor = OverlayColor(newValue, alpha: 1) }
+    }
+
+    public var drawingColor: CGColor {
+        get { gestures.settings.drawing.color.cgColor }
+        set { updateDrawing { $0.color = OverlayColor(newValue, alpha: 1) } }
     }
 
     /// Толщина линии — доля высоты кадра.

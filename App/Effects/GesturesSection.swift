@@ -27,6 +27,8 @@ struct GesturesSection: View {
                 bindingRow(gesture)
             }
             .disabled(!viewModel.enabled)
+            numberRows
+                .disabled(!viewModel.enabled)
             drawingRows
                 .disabled(!viewModel.enabled)
             palmItemRows
@@ -72,16 +74,19 @@ private extension GesturesSection {
         }
     }
 
+    /// Шрифт и цвет цифр счёта на пальцах.
+    @ViewBuilder
+    var numberRows: some View {
+        FontPicker(title: "Шрифт цифр счёта", selection: $viewModel.numberFontID, fonts: viewModel.numberFonts)
+        ColorPicker("Цвет цифр счёта", selection: $viewModel.numberColor, supportsOpacity: false)
+    }
+
     /// Рисование в воздухе: кнопка, цвет, толщина и отражение для собеседника.
     @ViewBuilder
     var drawingRows: some View {
         Toggle("✏️ Рисовать в воздухе", isOn: $viewModel.isDrawing)
             .help("Указательный палец в зоне — перо опущено, отвёл руку назад — поднято; кулак — ластик")
-        Picker("Цвет линии", selection: $viewModel.drawingColor) {
-            ForEach(DrawingColor.allCases, id: \.self) { color in
-                Text(color.title).tag(color)
-            }
-        }
+        ColorPicker("Цвет линии", selection: $viewModel.drawingColor, supportsOpacity: false)
         LabeledContent("Толщина") {
             Slider(value: $viewModel.drawingWidth, in: viewModel.drawingWidthRange)
         }

@@ -87,6 +87,23 @@
           }
         }
       }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zorko Oko turns your speech into subtitles in the video. Recognition runs only on this Mac: no audio leaves it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zorko Oko превращает вашу речь в субтитры в кадре. Распознавание идёт только на этом Mac, звук никуда не уходит."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
