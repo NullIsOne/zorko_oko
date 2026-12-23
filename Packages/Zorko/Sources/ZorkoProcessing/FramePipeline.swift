@@ -82,6 +82,8 @@ public final class FramePipeline: @unchecked Sendable {
     private let reactions: ReactionRenderer?
     /// Рисунок в воздухе поверх кадра после эффектов, под реакциями (nil — без рисования).
     private let canvas: AirCanvas?
+    /// Субтитры поверх реакций (nil — без субтитров).
+    private let subtitles: SubtitleRenderer?
     private let timerQueue = DispatchQueue(label: "zorko.pipeline.timer")
     private let processingQueue = DispatchQueue(label: "zorko.pipeline.processing", qos: .userInteractive)
     /// Часы для частоты кадров, превью и заглушки; в тестах подставляются, чтобы не зависеть от скорости машины.
@@ -135,22 +137,26 @@ public final class FramePipeline: @unchecked Sendable {
     /// `effects` — nil: обработчик по умолчанию создаётся здесь. Значение по умолчанию в Swift подставляется
     /// в месте вызова, и вызов `EffectProcessor()` в нём ломал инкрементальную сборку тестов при смене
     /// сигнатуры `EffectProcessor.init` (устаревший объектный файл ссылался на старый init).
-    /// `reactions` — анимации жестов поверх кадра после эффектов, `canvas` — рисунок в воздухе под ними.
+    /// `reactions` — анимации жестов поверх кадра после эффектов, `canvas` — рисунок в воздухе под ними,
+    /// `subtitles` — субтитры поверх всего этого.
     public convenience init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil,
-                            reactions: ReactionRenderer? = nil, canvas: AirCanvas? = nil) {
-        self.init(sink: sink, analyzer: analyzer, effects: effects, reactions: reactions, canvas: canvas) {
+                            reactions: ReactionRenderer? = nil, canvas: AirCanvas? = nil,
+                            subtitles: SubtitleRenderer? = nil) {
+        self.init(sink: sink, analyzer: analyzer, effects: effects, reactions: reactions, canvas: canvas,
+                  subtitles: subtitles) {
             ProcessInfo.processInfo.systemUptime
         }
     }
 
     /// `clock` — время в секундах (как `systemUptime`); для тестов.
     init(sink: FrameSink, analyzer: FrameAnalyzer? = nil, effects: EffectProcessor? = nil, reactions: ReactionRenderer? = nil,
-         canvas: AirCanvas? = nil, clock: @escaping @Sendable () -> TimeInterval) {
+         canvas: AirCanvas? = nil, subtitles: SubtitleRenderer? = nil, clock: @escaping @Sendable () -> TimeInterval) {
         self.sink = sink
         self.analyzer = analyzer
         self.effects = effects ?? EffectProcessor()
         self.reactions = reactions
         self.canvas = canvas
+        self.subtitles = subtitles
         self.format = sink.formats[0]
         self.clock = clock
     }
@@ -364,16 +370,17 @@ private extension FramePipeline {
         guard let rendered = effects.render(frame, configuration: configuration, to: format) else {
             return
         }
-        // Рисунок и реакции — поверх эффектов и приватности, но под «Скоро вернусь»: поверх заглушек их не видно.
-        // Рисунок под реакциями: анимация жеста не прячется за линией.
+        // Рисунок, реакции и субтитры — поверх эффектов и приватности, но под «Скоро вернусь»: поверх заглушек
+        // их не видно. Рисунок под реакциями: анимация жеста не прячется за линией; субтитры сверху всего.
         let reactionsStarted = ProcessInfo.processInfo.systemUptime
         let sourceSize = CGSize(width: input.width, height: input.height)
         let drawn = canvas?.render(rendered, sourceSize: sourceSize) ?? rendered
         let preview = previewSlot(now: clock(), interval: 0.1)
-        // Зеркальное превью с реакциями: кадр без реакций отражается, реакции рисуются поверх — цифры и эмодзи
-        // читаются. Снимается до реакций: они рисуются в тот же буфер.
-        let mirroredPreview = preview == true ? mirroredPreviewWithReactions(drawn, sourceSize: sourceSize) : nil
-        let decorated = reactions?.render(drawn, sourceSize: sourceSize) ?? drawn
+        // Зеркальное превью с реакциями и субтитрами: кадр без них отражается, они рисуются поверх — цифры,
+        // эмодзи и надписи читаются. Снимается до реакций: они рисуются в тот же буфер.
+        let mirroredPreview = preview == true ? mirroredPreviewWithOverlays(drawn, sourceSize: sourceSize) : nil
+        let reacted = reactions?.render(drawn, sourceSize: sourceSize) ?? drawn
+        let decorated = subtitles?.render(reacted) ?? reacted
         let reactionsTime = ProcessInfo.processInfo.systemUptime - reactionsStarted
         let dim = lock.withLock { dimProgressLocked(now: clock()) }
         if dim > 0 {
@@ -610,17 +617,21 @@ private extension FramePipeline {
         onPreview(image)
     }
 
-    /// Зеркальное превью из кадра до реакций с реакциями поверх; nil — реакций нет или кадр затемняется или
+    /// Зеркальное превью из кадра до реакций и субтитров с ними поверх; nil — их нет или кадр затемняется или
     /// уходит в «Скоро вернусь» (тогда превью — отражённый кадр выхода целиком).
-    func mirroredPreviewWithReactions(_ buffer: CVPixelBuffer, sourceSize: CGSize) -> CGImage? {
+    func mirroredPreviewWithOverlays(_ buffer: CVPixelBuffer, sourceSize: CGSize) -> CGImage? {
         let now = clock()
         let live = lock.withLock { dimProgressLocked(now: now) == 0 && awayTarget == nil && awayProgressLocked(now: now) == 0 }
-        guard live, let reactions, reactions.isActive else {
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        let reactions = self.reactions.flatMap { $0.isActive ? $0 : nil }
+        let subtitles = self.subtitles.flatMap { $0.isVisible(width: width, height: height) ? $0 : nil }
+        guard live, reactions != nil || subtitles != nil else {
             return nil
         }
-        let outputSize = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        let outputSize = CGSize(width: width, height: height)
         return PreviewImage.make(from: buffer, width: Self.previewWidth, height: Self.previewHeight, mirrored: true) { context in
-            reactions.renderMirrored(in: context, outputSize: outputSize, sourceSize: sourceSize)
+            reactions?.renderMirrored(in: context, outputSize: outputSize, sourceSize: sourceSize)
+            subtitles?.renderPreview(in: context, outputSize: outputSize)
         }
     }
 }
