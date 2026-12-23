@@ -12,7 +12,7 @@ struct SubtitlesRow: View {
             Spacer()
             Text(viewModel.statusText)
                 .foregroundStyle(.secondary)
-                .help(viewModel.problem ?? "")
+                .help(viewModel.problem ?? viewModel.downloadText ?? "")
             Toggle("Субтитры", isOn: $viewModel.enabled)
                 .labelsHidden()
                 .toggleStyle(.switch)

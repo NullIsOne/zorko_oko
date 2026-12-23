@@ -1,7 +1,7 @@
 import Foundation
 
 /// Язык распознавания.
-public enum SpeechLanguage: String, CaseIterable, Codable, Sendable {
+public enum SpeechLanguage: String, CaseIterable, Codable, CodingKeyRepresentable, Sendable {
     case russian = "ru"
     case english = "en"
 
@@ -18,7 +18,7 @@ public enum SpeechLanguage: String, CaseIterable, Codable, Sendable {
 }
 
 /// Слово с местом по звуку: секунды от начала звука, поданного распознавателю.
-public struct TranscriptWord: Sendable, Equatable {
+public struct TranscriptWord: Codable, Sendable, Equatable {
     public var text: String
     public var start: TimeInterval
     public var end: TimeInterval
@@ -31,8 +31,8 @@ public struct TranscriptWord: Sendable, Equatable {
 }
 
 /// Почему выбран язык фразы: уверенность распознавателей и оценка языка по тексту (для отладки).
-public struct LanguageDecision: Sendable, Equatable {
-    public enum Reason: String, Sendable {
+public struct LanguageDecision: Codable, Sendable, Equatable {
+    public enum Reason: String, Codable, Sendable {
         /// Ответил только один распознаватель.
         case single
         /// Уверенность одного заметно выше.
@@ -61,7 +61,7 @@ public struct LanguageDecision: Sendable, Equatable {
 /// Что распознано. Промежуточный результат (`isFinal == false`) — текущий вариант незаконченной фразы: следующий
 /// заменяет его целиком. Финальный — фраза закончена, её текст больше не меняется, следующие обновления
 /// начинают новую фразу.
-public struct TranscriptUpdate: Sendable, Equatable {
+public struct TranscriptUpdate: Codable, Sendable, Equatable {
     public var text: String
     public var isFinal: Bool
     public var language: SpeechLanguage

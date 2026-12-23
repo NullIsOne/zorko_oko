@@ -58,6 +58,7 @@ public final class AppContainer {
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 palmItemDirectory: URL = PalmItemController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil,
+                speechModels: any SpeechModelProviding = SpeechModels.live(),
                 makeTranscriber: @escaping (SubtitleLanguage) -> any SpeechTranscribing = SubtitleController.liveTranscriber) {
         // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»), за ним руки
         // (только пока включены жесты).
@@ -119,7 +120,8 @@ public final class AppContainer {
             reactions.style = style
         }
         subtitles = SubtitleController(store: settings, renderer: subtitleRenderer, pipeline: audio.controller.processor.pipeline,
-                                       permission: permissions.speech, makeTranscriber: makeTranscriber)
+                                       permission: permissions.speech, models: speechModels,
+                                       makeTranscriber: makeTranscriber)
         let palmItem = PalmItemController(gestures: gestures, directory: palmItemDirectory)
         self.palmItem = palmItem
         let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in

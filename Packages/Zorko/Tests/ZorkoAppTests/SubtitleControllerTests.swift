@@ -40,23 +40,32 @@ import ZvonkoTestSupport
         let script: PermissionScript
         let controller: SubtitleController
         let made: Box<[(SubtitleLanguage, FakeSpeechTranscriber)]>
+        let models: FakeSpeechModels
     }
 
     func fixture(status: SpeechPermission.Status = .notDetermined, store: SettingsStore? = nil,
-                 error: SpeechTranscriberError? = nil) -> Fixture {
+                 error: SpeechTranscriberError? = nil, installed: Set<SpeechLanguage> = [.russian, .english]) -> Fixture {
         let store = store ?? SettingsStore(defaults: makeTestDefaults())
         let renderer = SubtitleRenderer()
         let pipeline = AudioPipeline(settings: .off)
         let script = PermissionScript(status: status)
         let made = Box<[(SubtitleLanguage, FakeSpeechTranscriber)]>([])
+        let models = FakeSpeechModels(installed: installed)
         let controller = SubtitleController(store: store, renderer: renderer, pipeline: pipeline,
-                                            permission: script.make()) { language in
+                                            permission: script.make(), models: models) { language in
             let fake = FakeSpeechTranscriber(error: error)
             made.value.append((language, fake))
             return fake
         }
         return Fixture(store: store, renderer: renderer, pipeline: pipeline, script: script, controller: controller,
-                       made: made)
+                       made: made, models: models)
+    }
+
+    /// Дождаться условия (переходы идут в задачах главного потока).
+    func until(_ condition: () -> Bool) async throws {
+        for _ in 0 ..< 200 where !condition() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     /// По умолчанию выключены: ничего не спрашивается, звук не отводится.
@@ -81,6 +90,8 @@ import ZvonkoTestSupport
         let fake = try #require(fixture.made.value.first?.1)
         #expect(fixture.made.value.first?.0 == .auto)
         #expect(fake.isRunning)
+        // Модели уже на месте — ничего не качается.
+        #expect(fixture.models.requests.isEmpty)
 
         // Звук конвейера доходит до распознавателя (16 кГц: втрое меньше сэмплов).
         for index in 0 ..< 10 {
@@ -138,13 +149,111 @@ import ZvonkoTestSupport
         #expect(fixture.controller.problem != nil)
     }
 
-    /// Нет языковой модели — окно пишет, что скачать.
+    /// Распознаватель всё же не нашёл модель — окно предлагает повторить (и скачать).
     @Test func missingModelExplained() async {
         let fixture = fixture(status: .authorized, error: .modelMissing(.russian))
         fixture.controller.settings.enabled = true
         await fixture.controller.waitForTransition()
-        #expect(fixture.controller.problem?.contains("Клавиатура → Диктовка") == true)
+        #expect(fixture.controller.problem?.contains("ещё не скачана") == true)
+        #expect(fixture.controller.problemAction == .retry)
         #expect(fixture.pipeline.speechTap == nil)
+    }
+
+    /// Моделей нет: качаются обе (автоопределение), окно видит прогресс и причину, субтитров пока нет;
+    /// скачались — распознаватель запускается.
+    @Test func downloadsMissingModels() async throws {
+        let fixture = fixture(status: .authorized, installed: [])
+        fixture.controller.settings.enabled = true
+        try await until { fixture.models.isDownloading }
+        #expect(fixture.models.requests == [[.russian, .english]])
+        #expect(fixture.controller.state == .downloading(0))
+        #expect(fixture.controller.downloadText?.contains("русский и английский") == true)
+        #expect(fixture.controller.statusText == "качается модель 0%")
+        #expect(fixture.made.value.isEmpty)
+        #expect(fixture.pipeline.speechTap == nil)
+
+        fixture.models.report(0.42)
+        try await until { fixture.controller.state == .downloading(0.42) }
+        #expect(fixture.controller.downloadText?.contains("42%") == true)
+
+        fixture.models.finish()
+        await fixture.controller.waitForTransition()
+        #expect(fixture.controller.state == .running)
+        #expect(fixture.controller.downloadText == nil)
+        #expect(fixture.controller.downloadingLanguages.isEmpty)
+        #expect(fixture.made.value.count == 1)
+        #expect(fixture.pipeline.speechTap != nil)
+    }
+
+    /// Качается только недостающая модель выбранного языка.
+    @Test func downloadsOnlyNeededLanguage() async throws {
+        let fixture = fixture(status: .authorized, installed: [.english])
+        fixture.controller.settings.language = .russian
+        fixture.controller.settings.enabled = true
+        try await until { fixture.models.isDownloading }
+        #expect(fixture.models.requests == [[.russian]])
+        fixture.models.finish()
+        await fixture.controller.waitForTransition()
+        #expect(fixture.controller.state == .running)
+    }
+
+    /// Загрузка не удалась — понятная причина и «Повторить»; повтор качает снова и запускает.
+    @Test func downloadErrorsExplained() async throws {
+        let fixture = fixture(status: .authorized, installed: [])
+        fixture.controller.settings.enabled = true
+        try await until { fixture.models.isDownloading }
+        fixture.models.fail(.offline)
+        await fixture.controller.waitForTransition()
+        #expect(fixture.controller.problem?.contains("нет сети") == true)
+        #expect(fixture.controller.problemAction == .retry)
+        #expect(fixture.made.value.isEmpty)
+        #expect(fixture.pipeline.speechTap == nil)
+
+        fixture.controller.retry()
+        try await until { fixture.models.isDownloading }
+        fixture.models.fail(.noSpace)
+        await fixture.controller.waitForTransition()
+        #expect(fixture.controller.problem?.contains("мало места") == true)
+
+        fixture.controller.retry()
+        try await until { fixture.models.isDownloading }
+        fixture.models.finish()
+        await fixture.controller.waitForTransition()
+        #expect(fixture.models.requests.count == 3)
+        #expect(fixture.controller.state == .running)
+        #expect(fixture.controller.problem == nil)
+    }
+
+    /// Выключили во время загрузки — загрузку не ждут, субтитры выключены, распознаватель не создаётся.
+    @Test func disabledDuringDownload() async throws {
+        let fixture = fixture(status: .authorized, installed: [])
+        fixture.controller.settings.enabled = true
+        try await until { fixture.models.isDownloading }
+        fixture.models.report(0.3)
+        fixture.controller.settings.enabled = false
+        await fixture.controller.waitForTransition()
+        #expect(fixture.controller.state == .off)
+        #expect(fixture.models.cancelled == 1)
+        #expect(fixture.controller.downloadText == nil)
+        #expect(fixture.made.value.isEmpty)
+        #expect(fixture.pipeline.speechTap == nil)
+        // Поздний конец загрузки ничего не включает.
+        fixture.models.finish()
+        await fixture.controller.waitForTransition()
+        #expect(fixture.controller.state == .off)
+        #expect(fixture.made.value.isEmpty)
+    }
+
+    /// Ошибки загрузки модели — понятным текстом.
+    @Test func modelErrorMessages() {
+        #expect(SubtitleController.message(SpeechModelError.offline).contains("нет сети"))
+        #expect(SubtitleController.message(SpeechModelError.noSpace).contains("мало места"))
+        #expect(SubtitleController.message(SpeechModelError.unsupported(.russian)).contains("русского"))
+        #expect(SpeechModels.reason(URLError(.notConnectedToInternet)) == .offline)
+        #expect(SpeechModels.reason(CocoaError(.fileWriteOutOfSpace)) == .noSpace)
+        let wrapped = NSError(domain: "com.apple.speech", code: 1,
+                              userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+        #expect(SpeechModels.reason(wrapped) == .noSpace)
     }
 
     /// Смена языка перезапускает распознаватель с новым языком.
@@ -157,6 +266,33 @@ import ZvonkoTestSupport
         #expect(fixture.made.value.map(\.0) == [.auto, .english])
         #expect(fixture.made.value.first?.1.isRunning == false)
         #expect(fixture.made.value.last?.1.isRunning == true)
+    }
+
+    /// «Запись речи для разбора» получает обработанный звук и распознавание; счётчик сеанса считает фразы
+    /// и отметки «язык неверный».
+    @Test func recordingAndStats() async throws {
+        let fixture = fixture(status: .authorized)
+        fixture.controller.settings.enabled = true
+        await fixture.controller.waitForTransition()
+        let fake = try #require(fixture.made.value.first?.1)
+        fixture.controller.startRecording()
+        for index in 0 ..< 10 {
+            fixture.pipeline.processLevels(AudioChunk(samples: [Float](repeating: 0.1, count: 480), channelCount: 1,
+                                                      sampleRate: 48000, time: Double(index) * 0.01))
+        }
+        fixture.pipeline.speechTap?.drain()
+        fake.emit(FakeSpeechTranscriber.update("да", language: .russian, isFinal: true, start: 0))
+        for _ in 0 ..< 200 where fixture.controller.stats.phrases == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(fixture.controller.stats.phrases == 1)
+        #expect(fixture.controller.lastFinal?.text == "да")
+        fixture.controller.markWrongLanguage()
+        #expect(fixture.controller.stats.wrongLanguage == 1)
+        let recorder = try #require(fixture.controller.stopRecording())
+        #expect(abs(recorder.duration - 0.1) < 0.01)
+        #expect(recorder.snapshot.recording.finals.map(\.text) == ["да"])
+        #expect(fixture.controller.recordedSeconds == nil)
     }
 
     /// Вид из настроек доходит до рендерера.
