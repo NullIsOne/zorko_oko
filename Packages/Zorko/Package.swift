@@ -114,6 +114,8 @@ let package = Package(
         .testTarget(name: "ZvonkoInputKinectTests", dependencies: ["ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoProcessingTests", dependencies: ["ZvonkoProcessing", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoOutputTests", dependencies: ["ZvonkoOutput", "ZvonkoTestSupport"]),
+        // Речь: разведка распознавания (этап 0.6, шаг 1) — запускается только по запросу.
+        .testTarget(name: "ZvonkoSpeechTests"),
         // Звуковая часть целиком без картинки: если в звук протащат видео, Vision или Core Image, упадёт здесь.
         .testTarget(
             name: "ZvonkoOnlyTests",

@@ -166,6 +166,16 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ZvonkoSpeechTests"
+               BuildableName = "ZvonkoSpeechTests"
+               BlueprintName = "ZvonkoSpeechTests"
+               ReferencedContainer = "container:Packages/Zorko">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "ZvonkoOnlyTests"
                BuildableName = "ZvonkoOnlyTests"
                BlueprintName = "ZvonkoOnlyTests"
