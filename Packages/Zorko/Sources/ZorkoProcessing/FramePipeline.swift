@@ -320,6 +320,18 @@ public final class FramePipeline: @unchecked Sendable {
 // MARK: - Private
 
 private extension FramePipeline {
+    /// Лицо видно хотя бы наполовину (ориентиры гаснут плавно) — для букв изо рта.
+    static let mouthMinimumOpacity = 0.5
+
+    /// Центр рта в долях кадра выхода (y снизу, как у Core Graphics); лица нет или оно гаснет — nil.
+    static func mouth(_ face: FaceFeatures?, sourceSize: CGSize, format: OutputFormat) -> CGPoint? {
+        guard let face, face.opacity >= mouthMinimumOpacity, let center = face.mouthCenter else {
+            return nil
+        }
+        return FrameGeometry.outputPoint(center, sourceSize: sourceSize, targetWidth: format.width,
+                                         targetHeight: format.height)
+    }
+
     /// Суммарное время шагов обработки для замеров (лог раз в 5 с).
     struct Timings {
         var frames = 0
@@ -361,11 +373,19 @@ private extension FramePipeline {
         var (configuration, format) = lock.withLock { (self.configuration, self.format) }
         let frameStarted = clock()
         configuration.speech = lock.withLock { speechDrive.current(now: frameStarted) }
-        let requirements = configuration.requirements
+        // «Буквы изо рта» просят ориентиры лица; эффектам лицо отдаётся, только если его просили они.
+        let wantsMouth = subtitles?.wantsMouth == true
+        let requirements = configuration.requirements.union(wantsMouth ? .faceLandmarks : [])
         reportBrightnessIfDue(input, configuration: configuration)
         let started = ProcessInfo.processInfo.systemUptime
         // Анализатор вызываем и без требований: так он сбрасывает прежнюю маску.
-        let frame = analyzer?.analyze(input, requirements: requirements) ?? input
+        let analyzedFrame = analyzer?.analyze(input, requirements: requirements) ?? input
+        var frame = analyzedFrame
+        if !configuration.requirements.contains(.faceLandmarks) {
+            frame.face = nil
+        }
+        let sourceSize = CGSize(width: input.width, height: input.height)
+        subtitles?.mouth = wantsMouth ? Self.mouth(analyzedFrame.face, sourceSize: sourceSize, format: format) : nil
         let analyzed = ProcessInfo.processInfo.systemUptime
         guard let rendered = effects.render(frame, configuration: configuration, to: format) else {
             return
@@ -373,7 +393,6 @@ private extension FramePipeline {
         // Рисунок, реакции и субтитры — поверх эффектов и приватности, но под «Скоро вернусь»: поверх заглушек
         // их не видно. Рисунок под реакциями: анимация жеста не прячется за линией; субтитры сверху всего.
         let reactionsStarted = ProcessInfo.processInfo.systemUptime
-        let sourceSize = CGSize(width: input.width, height: input.height)
         let drawn = canvas?.render(rendered, sourceSize: sourceSize) ?? rendered
         let preview = previewSlot(now: clock(), interval: 0.1)
         // Зеркальное превью с реакциями и субтитрами: кадр без них отражается, они рисуются поверх — цифры,

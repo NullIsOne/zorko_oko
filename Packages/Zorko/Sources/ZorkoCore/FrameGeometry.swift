@@ -48,4 +48,17 @@ public enum FrameGeometry {
             return CGRect(x: (targetWidth - w) / 2, y: 0, width: w, height: targetHeight)
         }
     }
+
+    /// Точка в долях кадра источника → доли кадра выхода с тем же кадрированием, что у картинки (`aspectFillCrop`).
+    /// Ось y в той же системе, что у точки (кадрирование по центру симметрично). Может выйти за 0…1, если точка
+    /// в обрезанной части.
+    public static func outputPoint(_ point: CGPoint, sourceSize: CGSize, targetWidth: Int, targetHeight: Int) -> CGPoint {
+        let crop = aspectFillCrop(sourceWidth: Int(sourceSize.width), sourceHeight: Int(sourceSize.height),
+                                  targetWidth: targetWidth, targetHeight: targetHeight)
+        guard crop.width > 0, crop.height > 0 else {
+            return point
+        }
+        return CGPoint(x: (point.x * sourceSize.width - crop.minX) / crop.width,
+                       y: (point.y * sourceSize.height - crop.minY) / crop.height)
+    }
 }

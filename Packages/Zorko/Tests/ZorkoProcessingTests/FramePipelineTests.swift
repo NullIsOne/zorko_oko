@@ -221,6 +221,41 @@ import ZorkoTestSupport
         #expect(analyzer.requirements.value == [[], [.personMask]])
     }
 
+    /// Анализатор с лицом: рот внизу посередине, требования запоминает.
+    final class FaceAnalyzer: FrameAnalyzer, @unchecked Sendable {
+        let requirements = Box<[FrameRequirements]>([])
+
+        func analyze(_ frame: VideoFrame, requirements: FrameRequirements) -> VideoFrame {
+            self.requirements.update { $0.append(requirements) }
+            var result = frame
+            result.face = FaceFeatures(leftEye: [], rightEye: [],
+                                       lips: [CGPoint(x: 0.45, y: 0.3), CGPoint(x: 0.55, y: 0.3)])
+            return result
+        }
+    }
+
+    /// «Буквы изо рта»: пока субтитры слушают, анализатор просит ориентиры лица, а рот приходит в долях кадра
+    /// выхода; выключили — ориентиры не нужны и рта нет.
+    @Test func subtitlesAskForMouth() throws {
+        let analyzer = FaceAnalyzer()
+        let subtitles = SubtitleRenderer()
+        let pipeline = FramePipeline(sink: FakeFrameSink(formats: [.hd720]), analyzer: analyzer, subtitles: subtitles)
+        let frame = try SyntheticFrames.bars(width: 64, height: 36)
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        #expect(subtitles.mouth == nil)
+        subtitles.isListening = true
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        let mouth = try #require(subtitles.mouth)
+        #expect(abs(mouth.x - 0.5) < 1e-6 && abs(mouth.y - 0.3) < 1e-6)
+        subtitles.style.lettersFromMouth = false
+        pipeline.push(VideoFrame(pixelBuffer: frame))
+        pipeline.waitUntilIdle()
+        #expect(subtitles.mouth == nil)
+        #expect(analyzer.requirements.value == [[], [.faceLandmarks], []])
+    }
+
     /// Смена источника жестом: кадр гаснет за 0,3 с до чёрного и так же возвращается.
     @Test func dimmedSwitch() throws {
         let sink = FakeFrameSink()
