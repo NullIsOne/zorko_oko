@@ -95,6 +95,7 @@ public final class AudioPipeline: @unchecked Sendable {
     private var lockedBypass: Set<AudioStage> = []
     private var lockedStageTap: (@Sendable (AudioStage, [Float], Double) -> Void)?
     private var lockedSpeechTap: SpeechAudioTap?
+    private var lockedMuted = false
 
     /// Луч на звук поворачивается только по уверенной оценке во время речи.
     public static let directionConfidence = 0.25
@@ -195,6 +196,14 @@ public final class AudioPipeline: @unchecked Sendable {
         set { lock.withLock { lockedSpeechTap = newValue } }
     }
 
+    /// Мьют: в звонок и «Проверить звук» идёт тишина той же длины, в распознавание речи звук не отводится,
+    /// громкость после обработки — тишина. Обработка продолжает слушать звук (шумовой пол, эхо, автоусиление),
+    /// поэтому после анмьюта звук сразу чистый. Не сохраняется.
+    public var isMuted: Bool {
+        get { lock.withLock { lockedMuted } }
+        set { lock.withLock { lockedMuted = newValue } }
+    }
+
     /// Громкость после обработки (последний кусок).
     public var outputLevel: AudioLevel { lock.withLock { lockedOutputLevel } }
 
@@ -235,11 +244,16 @@ public final class AudioPipeline: @unchecked Sendable {
                 }
                 tap(.directionalGate, samples)
             }
+            if lockedMuted {
+                samples = [Float](repeating: 0, count: samples.count)
+            }
             let output = outputMeter.process(AudioChunk(samples: samples, channelCount: 1,
                                                         sampleRate: AudioSinkFormat.sampleRate, time: chunk.time))
             lockedOutputLevel = output
             let speech = speechLevel(output, samples: samples, duration: chunk.duration)
-            lockedSpeechTap?.push(samples)
+            if !lockedMuted {
+                lockedSpeechTap?.push(samples)
+            }
             voice.isEnabled = lockedSettings.voiceEnabled
             voice.parameters = lockedSettings.voice
             samples = voice.process(samples)

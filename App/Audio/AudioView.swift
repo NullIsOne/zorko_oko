@@ -32,6 +32,12 @@ struct AudioView: View {
                     systemVolumeRow
                 }
                 LabeledContent("Состояние", value: viewModel.statusText)
+                Toggle(isOn: $viewModel.isMuted) {
+                    Label("Микрофон выключен", systemImage: viewModel.muteSymbol)
+                }
+                .accessibilityLabel(viewModel.muteActionTitle)
+                .help(viewModel.muteActionTitle + ". Пока микрофон выключен, в звонок идёт тишина, субтитры молчат; "
+                    + "после запуска приложения он включён")
                 if viewModel.permissionBlocksSource {
                     permissionHint
                 }
