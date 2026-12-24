@@ -80,6 +80,12 @@ public final class SubtitlesViewModel {
         set { controller.settings.style.position = newValue }
     }
 
+    /// «Буквы изо рта»: новое слово вылетает изо рта и падает на место в строке.
+    public var lettersFromMouth: Bool {
+        get { controller.settings.style.lettersFromMouth }
+        set { controller.settings.style.lettersFromMouth = newValue }
+    }
+
     public nonisolated static func title(of position: SubtitlePosition) -> String {
         switch position {
         case .bottom: "Внизу"
@@ -145,6 +151,21 @@ public final class SubtitlesViewModel {
         let last = controller.lastLatency.map { String(format: "%.0f мс", $0 * 1000) } ?? "—"
         let average = controller.stats.averageLatency.map { String(format: "%.0f мс", $0 * 1000) } ?? "—"
         return "задержка \(last) · средняя \(average)"
+    }
+
+    /// «буквы: в полёте 12 · рот 0,52 0,41 · летели 30, без полёта 5 (последнее: нет лица) · рендер 0,8 мс,
+    /// худший 1,6 мс».
+    public var debugLetters: String {
+        Self.lettersLine(controller.letterStats)
+    }
+
+    public nonisolated static func lettersLine(_ stats: SubtitleLetterStats) -> String {
+        let mouth = stats.mouth.map { String(format: "рот %.2f %.2f", $0.x, $0.y) } ?? "рта нет"
+        let words = stats.words
+        let skipped = words.lastSkip.map { "без полёта \(words.skipped) (последнее: \($0.rawValue))" }
+            ?? "без полёта 0"
+        return String(format: "буквы: в полёте %d · %@ · летели %d, %@ · рендер %.1f мс, худший %.1f мс",
+                      stats.flying, mouth, words.launched, skipped, stats.renderAverage * 1000, stats.renderWorst * 1000)
     }
 
     /// «Фраз 12 · язык неверно 1».

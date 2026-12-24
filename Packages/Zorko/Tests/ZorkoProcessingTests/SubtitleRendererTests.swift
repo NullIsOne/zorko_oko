@@ -119,6 +119,125 @@ import ZorkoTestSupport
         #expect(same * 5 < reflected)
     }
 
+    /// Два одинаковых рендера: один с «Буквами изо рта», второй без (распознавание «не слушает» — рот не нужен).
+    static func pair(_ time: Box<TimeInterval>) -> (letters: SubtitleRenderer, plain: SubtitleRenderer) {
+        var style = SubtitleStyle()
+        style.plateColor = OverlayColor.black.withAlpha(0)
+        let letters = SubtitleRenderer(clock: { time.value })
+        let plain = SubtitleRenderer(clock: { time.value })
+        letters.style = style
+        plain.style = style
+        letters.isListening = true
+        return (letters, plain)
+    }
+
+    /// Буквы изо рта: новое слово сначала у рта (в строке его ещё нет), через 0,7 с — на месте, кадр как без полёта.
+    @Test func lettersFlyFromMouthAndLand() async throws {
+        let time = Box<TimeInterval>(0)
+        let (letters, plain) = Self.pair(time)
+        // Рот в долях кадра выхода, y снизу: 0,6 — на 144-й строке пикселей сверху.
+        letters.mouth = CGPoint(x: 0.5, y: 0.6)
+        #expect(letters.wantsMouth && !plain.wantsMouth)
+        try await offPool("буквы изо рта") {
+            letters.apply(text: "Привет", isFinal: false)
+            plain.apply(text: "Привет", isFinal: false)
+            _ = try letters.render(Self.black())
+            time.value = 0.15
+            let flying = try letters.render(Self.black())
+            let landed = try plain.render(Self.black())
+            let mouthArea = CGRect(x: 160, y: 60, width: 320, height: 170)
+            #expect(try ReactionRendererTests.lit(landed, Self.bottom) > 100)
+            #expect(try ReactionRendererTests.lit(flying, Self.bottom) * 4 < ReactionRendererTests.lit(landed, Self.bottom))
+            #expect(try ReactionRendererTests.lit(flying, mouthArea) > 10)
+            #expect(try ReactionRendererTests.lit(landed, mouthArea) == 0)
+            #expect(letters.letterStats.flying > 0)
+            #expect(letters.letterStats.words.launched == 1)
+            time.value = 1
+            #expect(try FramePipelineTests.bytes(letters.render(Self.black()))
+                == FramePipelineTests.bytes(plain.render(Self.black())))
+            #expect(letters.letterStats.flying == 0)
+        }
+    }
+
+    /// Распознаватель поправил летящее слово («вы» → «выноси»): буквы летят дальше у рта, в строке слова ещё нет.
+    @Test func revisedWordKeepsFlying() async throws {
+        let time = Box<TimeInterval>(0)
+        let (letters, plain) = Self.pair(time)
+        letters.mouth = CGPoint(x: 0.5, y: 0.6)
+        try await offPool("поправленное слово летит") {
+            letters.apply(text: "вы", isFinal: false)
+            _ = try letters.render(Self.black())
+            time.value = 0.1
+            letters.apply(text: "выноси", isFinal: false)
+            plain.apply(text: "выноси", isFinal: false)
+            _ = try letters.render(Self.black())
+            time.value = 0.2
+            let flying = try letters.render(Self.black())
+            let landed = try plain.render(Self.black())
+            #expect(try ReactionRendererTests.lit(flying, CGRect(x: 160, y: 60, width: 320, height: 170)) > 10)
+            #expect(try ReactionRendererTests.lit(flying, Self.bottom) * 4 < ReactionRendererTests.lit(landed, Self.bottom))
+            #expect(letters.letterStats.words.launched == 1)
+        }
+    }
+
+    /// Без лица в кадре слово сразу в строке; «Буквы изо рта» выключены — тоже без анимации.
+    @Test func noFaceOrDisabledGoesStraightToLine() async throws {
+        let time = Box<TimeInterval>(0)
+        let (noFace, plain) = Self.pair(time)
+        let (disabled, _) = Self.pair(time)
+        disabled.mouth = CGPoint(x: 0.5, y: 0.6)
+        disabled.style.lettersFromMouth = false
+        #expect(!disabled.wantsMouth)
+        try await offPool("буквы без лица") {
+            for renderer in [noFace, plain, disabled] {
+                renderer.apply(text: "Привет мир", isFinal: true)
+            }
+            time.value = 0.05
+            let expected = try FramePipelineTests.bytes(plain.render(Self.black()))
+            #expect(try FramePipelineTests.bytes(noFace.render(Self.black())) == expected)
+            #expect(try FramePipelineTests.bytes(disabled.render(Self.black())) == expected)
+        }
+        #expect(noFace.letterStats.words.noFace == 2)
+        #expect(disabled.letterStats.words == LetterFlights.Stats())
+    }
+
+    /// Быстрая речь на 1280×720: новое слово каждые 2 кадра (15 слов в секунду), 5 с по 30 к/с. Букв в полёте
+    /// не больше лимита (слова, ушедшие за верхнюю строку, перестают лететь, поэтому до него доходит редко); лучший кадр с летящими буквами быстрее 4 мс (цель — до 2 мс; запас на раннер CI).
+    @Test func lettersFitFrameBudget() async throws {
+        let time = Box<TimeInterval>(0)
+        let (letters, _) = Self.pair(time)
+        letters.mouth = CGPoint(x: 0.45, y: 0.55)
+        let limit = LetterFlights().configuration.maxLetters
+        let (durations, worstFlying) = try await offPool("бюджет букв") { () -> ([Double], Int) in
+            let frame = try SyntheticFrames.bars(width: 1280, height: 720)
+            let words = "Съешь же ещё этих мягких французских булок да выпей чаю and then the quick brown fox jumps"
+                .split(separator: " ").map(String.init)
+            var durations: [Double] = []
+            var worstFlying = 0
+            for index in 0 ..< 150 {
+                time.value = Double(index) / 30
+                if index % 2 == 0 {
+                    letters.apply(text: (0 ... index / 2).map { words[$0 % words.count] }.joined(separator: " "),
+                                  isFinal: false)
+                }
+                let started = ProcessInfo.processInfo.systemUptime
+                _ = letters.render(frame)
+                durations.append(ProcessInfo.processInfo.systemUptime - started)
+                worstFlying = max(worstFlying, letters.letterStats.flying)
+            }
+            return (durations, worstFlying)
+        }
+        let busy = durations.dropFirst(10)
+        let average = busy.reduce(0, +) / Double(busy.count) * 1000
+        let best = (busy.min() ?? 0) * 1000
+        let worst = (busy.max() ?? 0) * 1000
+        print(String(format: "letters avg %.2f ms, best %.2f ms, worst %.2f ms, flying max %d", average, best, worst,
+                     worstFlying))
+        #expect(worstFlying <= limit)
+        #expect(worstFlying > limit / 2)
+        #expect(best < 4, "буквы \(best) мс")
+    }
+
     /// Поверх «Скоро вернусь» и затемнения субтитров не видно.
     @Test func notOverPlaceholder() async throws {
         let time = Box<TimeInterval>(0)

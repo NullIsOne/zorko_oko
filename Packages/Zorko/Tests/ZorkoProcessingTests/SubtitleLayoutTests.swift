@@ -68,7 +68,8 @@ import Testing
         #expect(frame(&layout, at: 13.5) == .empty)
         #expect(!frame(&layout, at: 14).isVisible)
         layout.apply(text: "hello", isFinal: false, now: 20)
-        #expect(frame(&layout, at: 20) == SubtitleFrame(lines: ["hello"], opacity: 1))
+        #expect(frame(&layout, at: 20) == SubtitleFrame(lines: ["hello"], opacity: 1,
+                                                         words: [[PlacedWord(index: 2, text: "hello", offset: 0)]]))
     }
 
     /// Фраза после долгой паузы начинается с чистой строки, даже если кадров между ними не было.
@@ -85,5 +86,54 @@ import Testing
         layout.apply(text: "текст", isFinal: false, now: 0)
         layout.clear()
         #expect(frame(&layout, at: 0) == .empty)
+    }
+
+    /// Слова строк: сквозной номер и место в строке. Финал с тем же текстом — те же номера; новое слово — следующий
+    /// номер; после «стереть» номера не повторяются; ушедшие вверх слова номер не сдвигают.
+    @Test func wordsKeepIndices() {
+        var layout = SubtitleLayout()
+        layout.apply(text: "раз два", isFinal: false, now: 0)
+        #expect(frame(&layout, at: 0).words == [[PlacedWord(index: 0, text: "раз", offset: 0),
+                                                 PlacedWord(index: 1, text: "два", offset: 4)]])
+        layout.apply(text: "раз два", isFinal: true, now: 0.1)
+        layout.apply(text: "три", isFinal: false, now: 0.2)
+        #expect(frame(&layout, at: 0.2).words.flatMap { $0 }.map(\.index) == [0, 1, 2])
+        layout.clear()
+        layout.apply(text: "четыре", isFinal: false, now: 1)
+        #expect(frame(&layout, at: 1).words.flatMap { $0 }.map(\.index) == [3])
+
+        var scrolling = SubtitleLayout()
+        for index in 0 ..< 12 {
+            scrolling.apply(text: "слово\(index) ещё", isFinal: true, now: Double(index) * 0.1)
+        }
+        let words = frame(&scrolling, at: 1.2).words.flatMap { $0 }
+        #expect(words.last == PlacedWord(index: 23, text: "ещё", offset: words.last?.offset ?? -1))
+        #expect(frame(&scrolling, at: 1.2).words.flatMap { $0 }.map(\.index) == words.map(\.index))
+    }
+
+    /// Куски разрезанного длинного слова в строку не попадают как слова, следующее слово — с верным местом.
+    @Test func splitWordHasNoPlace() {
+        let word = String(repeating: "д", count: 50)
+        let lines = SubtitleLayout.wrap(["да", word, "нет"], maxWidth: 0.8, measure: Self.measure)
+        #expect(lines.map(\.places) == [[WordPlace(word: 0, offset: 0)], [], [WordPlace(word: 2, offset: 11)]])
+    }
+
+    /// Финал короче показанного промежуточного варианта (выбор языка обрезал фразу): слова следующей фразы —
+    /// новые номера, а не «уже виденные» места (сборка 24.12 09:46 их не запускала). Поправленное слово на том же
+    /// месте сохраняет номер.
+    @Test func shorterFinalKeepsNextWordsNew() {
+        var layout = SubtitleLayout()
+        layout.apply(text: "лучше потестим ещё пару дней ок", isFinal: false, now: 0)
+        layout.apply(text: "лучше потестим", isFinal: true, now: 0.1)
+        layout.apply(text: "если вопросов", isFinal: false, now: 0.2)
+        let indices = frame(&layout, at: 0.2).words.flatMap { $0 }.map(\.index)
+        #expect(indices == [0, 1, 6, 7])
+
+        layout.apply(text: "если вопросов нет", isFinal: false, now: 0.3)
+        layout.apply(text: "если вопрос", isFinal: false, now: 0.4)
+        layout.apply(text: "если вопросов нет то", isFinal: false, now: 0.5)
+        let grown = frame(&layout, at: 0.5).words.flatMap { $0 }
+        #expect(grown.map(\.index) == [0, 1, 6, 7, 8, 9])
+        #expect(grown[3].text == "вопросов")
     }
 }

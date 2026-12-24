@@ -121,9 +121,12 @@ import ZvonkoTestSupport
         }
         #expect(fixture.controller.lastUpdate?.text == "привет")
         #expect(fixture.renderer.isVisible(width: 1280, height: 720))
+        // Пока распознавание идёт, «Буквам изо рта» нужен рот.
+        #expect(fixture.renderer.wantsMouth)
         fixture.controller.settings.enabled = false
         await fixture.controller.waitForTransition()
         #expect(!fixture.renderer.isVisible(width: 1280, height: 720))
+        #expect(!fixture.renderer.wantsMouth)
     }
 
     /// Отказали — субтитры не работают, повторное включение ведёт в Системные настройки, а не в новый запрос.
@@ -329,6 +332,20 @@ import ZvonkoTestSupport
         #expect(settings.style.size == 0.07)
         #expect(settings.style.position == .bottom)
         #expect(settings.style.textColor == .white)
+    }
+
+    /// Настройки субтитров 0.6a без «Букв изо рта» читаются: буквы включены, остальное как было; выключенные
+    /// сохраняются.
+    @Test func lettersFromMouthFrom06a() throws {
+        let defaults = makeTestDefaults()
+        defaults.set(Data(#"{"enabled":true,"language":"russian","style":{"size":0.07,"position":"top"}}"#.utf8),
+                     forKey: "subtitles.settings")
+        let store = SettingsStore(defaults: defaults)
+        #expect(store.subtitles.style.lettersFromMouth)
+        #expect(store.subtitles.style.position == .top)
+        #expect(store.subtitles.language == .russian)
+        store.subtitles.style.lettersFromMouth = false
+        #expect(!SettingsStore(defaults: defaults).subtitles.style.lettersFromMouth)
     }
 
     /// Настройки жестов 0.5 без шрифта цифр читаются: шрифт системный, цвет белый, остальное как было.

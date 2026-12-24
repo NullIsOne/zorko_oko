@@ -38,6 +38,9 @@ struct SubtitlesSection: View {
                 }
             }
             .pickerStyle(.segmented)
+            Toggle("Буквы изо рта", isOn: $viewModel.lettersFromMouth)
+                .help("Новое слово вылетает изо рта по букве и падает на место в строке. Лица в кадре нет — "
+                    + "слово сразу в строке")
             #if DEBUG
             debugRows
             #endif
@@ -130,7 +133,8 @@ private extension SubtitlesSection {
 
 #if DEBUG
 /// Превью «Субтитры (отладка)» (только в окне, не в звонок): промежуточный текст серым, финальный белым,
-/// язык с уверенностью ru и en и задержка «конец слова → текст».
+/// язык с уверенностью ru и en, задержка «конец слова → текст» и «Буквы изо рта»: где рот, сколько букв
+/// в полёте, сколько слов летело и время рендера (обновляется 4 раза в секунду).
 struct SubtitleDebugOverlay: View {
     let viewModel: SubtitlesViewModel
 
@@ -146,6 +150,10 @@ struct SubtitleDebugOverlay: View {
                 .foregroundStyle(.yellow)
             Text(viewModel.debugLatency)
                 .foregroundStyle(.yellow)
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                Text(viewModel.debugLetters)
+                    .foregroundStyle(.cyan)
+            }
         }
         .font(.caption2.monospacedDigit())
         .lineLimit(2)
