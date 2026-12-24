@@ -1,7 +1,7 @@
 import ZorkoGestures
 import ZorkoProcessing
 
-/// Что делает жест. Список расширяемый: в 0.6 добавятся микрофон, видео и слайды. Хранится строкой;
+/// Что делает жест. Список расширяемый: в 0.6 добавился мьют микрофона. Хранится строкой;
 /// незнакомое значение (настройки из более новой версии) читается как своя анимация.
 public enum GestureAction: String, Codable, CaseIterable, Sendable {
     /// Своя анимация жеста: 👍, конфетти у ✌️, сердца у сердечка, цифра у счёта, 👈 или 👉 у свайпа, салют
@@ -21,6 +21,8 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
     case drawing
     /// Стереть весь рисунок (рисование продолжается).
     case clearDrawing
+    /// Мьют / анмьют «Zvonko Microphone». По умолчанию ни на один жест не назначено.
+    case mute
     case nothing
 
     public var title: String {
@@ -36,6 +38,7 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .away: "Я отошёл / Я здесь"
         case .drawing: "Рисовать / Хватит"
         case .clearDrawing: "Стереть всё"
+        case .mute: "Микрофон: выключить / включить"
         case .nothing: "Ничего"
         }
     }
@@ -48,7 +51,7 @@ public enum GestureAction: String, Codable, CaseIterable, Sendable {
         case .confetti: .confetti
         case .hearts: .hearts
         case .fireworks: .fireworks
-        case .nextCamera, .previousCamera, .nextEffect, .away, .drawing, .clearDrawing, .nothing: nil
+        case .nextCamera, .previousCamera, .nextEffect, .away, .drawing, .clearDrawing, .mute, .nothing: nil
         }
     }
 

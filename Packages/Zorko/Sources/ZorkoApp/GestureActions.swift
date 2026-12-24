@@ -3,6 +3,7 @@ import Foundation
 import os
 import ZorkoGestures
 import ZorkoProcessing
+import ZvonkoKit
 
 /// Куда рисовать реакции: в приложении — `ReactionRenderer` конвейера, в тестах — фейк.
 public protocol ReactionTarget: AnyObject {
@@ -43,8 +44,16 @@ public protocol DrawingToggling: AnyObject {
     func clearDrawing()
 }
 
+/// Мьют «Zvonko Microphone» жестом (`AudioController`).
+@MainActor
+public protocol MicrophoneMuting: AnyObject {
+    func toggleMute()
+}
+
+extension AudioController: MicrophoneMuting {}
+
 /// Что делает сработавший жест — по связкам из настроек жестов: анимация в кадре, смена камеры, эффект,
-/// «Я отошёл / Я здесь», рисование или ничего. Пока идёт рисование, срабатывают только жесты «Рисовать / Хватит»
+/// «Я отошёл / Я здесь», рисование, мьют микрофона или ничего. Пока идёт рисование, срабатывают только жесты «Рисовать / Хватит»
 /// и «Стереть всё»: указательный палец при письме — это счёт «1», а цифры и анимации поверх надписи мешают.
 @MainActor
 public final class GestureActions {
@@ -58,12 +67,14 @@ public final class GestureActions {
     private weak var effects: (any EffectSwitching)?
     private weak var presence: (any AwayToggling)?
     private weak var drawing: (any DrawingToggling)?
+    private weak var microphone: (any MicrophoneMuting)?
     private let stickers: (Gesture) -> Sticker?
     private var showsSticker = false
 
     public init(reactions: any ReactionTarget, bindings: @escaping () -> GestureBindings = { GestureBindings() },
                 sources: (any SourceSwitching)? = nil, effects: (any EffectSwitching)? = nil,
                 presence: (any AwayToggling)? = nil, drawing: (any DrawingToggling)? = nil,
+                microphone: (any MicrophoneMuting)? = nil,
                 stickers: @escaping (Gesture) -> Sticker? = GestureActions.defaultSticker) {
         self.reactions = reactions
         self.bindings = bindings
@@ -71,6 +82,7 @@ public final class GestureActions {
         self.effects = effects
         self.presence = presence
         self.drawing = drawing
+        self.microphone = microphone
         self.stickers = stickers
     }
 
@@ -94,6 +106,7 @@ public final class GestureActions {
         case .away: presence?.toggleManual()
         case .drawing: drawing?.toggleDrawing()
         case .clearDrawing: drawing?.clearDrawing()
+        case .mute: microphone?.toggleMute()
         // Бургер и предмет на ладони держатся в кадре — это `update`.
         case .ownAnimation, .thumbsUp, .confetti, .hearts, .fireworks, .nothing: break
         }

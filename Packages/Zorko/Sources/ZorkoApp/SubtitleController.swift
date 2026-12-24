@@ -113,6 +113,23 @@ public final class SubtitleController {
         renderer.style = settings.style
     }
 
+    /// Микрофон в мьюте (ставит приложение): звук в распознавание не отводится (`AudioPipeline.isMuted`), надпись
+    /// стирается, а то, что распознаватель ещё досылает, не рисуется. Анмьют — субтитры снова идут.
+    public var microphoneMuted = false {
+        didSet {
+            guard microphoneMuted != oldValue else {
+                return
+            }
+            Self.log.notice("subtitles \(self.microphoneMuted ? "muted" : "unmuted", privacy: .public)")
+            if microphoneMuted {
+                transcriber?.finishPhrase()
+                renderer.clear()
+                lastPartial = nil
+            }
+            renderer.isListening = !microphoneMuted && transcriber != nil
+        }
+    }
+
     /// Запуск приложения: субтитры были включены — запускаются, но разрешение заново не спрашивается.
     public func start() {
         if settings.enabled {
@@ -147,7 +164,7 @@ public final class SubtitleController {
         case .waitingPermission: "ждём разрешения"
         case let .downloading(fraction): "качается модель \(Self.percent(fraction))"
         case .starting: "запускаются…"
-        case .running: "вкл"
+        case .running: microphoneMuted ? "молчат, микрофон выключен" : "вкл"
         case .failed: "не работают"
         }
     }
@@ -339,11 +356,15 @@ private extension SubtitleController {
         }
         reader = Task { [weak self, renderer] in
             for await update in stream {
+                // Мьют: досланное распознавателем не рисуется и не считается.
+                guard self?.microphoneMuted != true else {
+                    continue
+                }
                 renderer.apply(text: update.text, isFinal: update.isFinal)
                 self?.received(update)
             }
         }
-        renderer.isListening = true
+        renderer.isListening = !microphoneMuted
         state = .running
     }
 

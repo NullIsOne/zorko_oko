@@ -129,6 +129,43 @@ import ZvonkoTestSupport
         #expect(!fixture.renderer.wantsMouth)
     }
 
+    /// Мьют микрофона: надпись стирается, досланное распознавателем не рисуется и не считается, рот не нужен;
+    /// звук в распознавание не отводится (конвейер в мьюте). Анмьют — субтитры снова идут.
+    @Test func muteSilencesSubtitles() async throws {
+        let fixture = fixture(status: .authorized)
+        fixture.controller.settings.enabled = true
+        await fixture.controller.waitForTransition()
+        let fake = try #require(fixture.made.value.first?.1)
+        fake.emit("привет", isFinal: false)
+        try await until { fixture.controller.lastUpdate != nil }
+        #expect(fixture.renderer.isVisible(width: 1280, height: 720))
+
+        fixture.pipeline.isMuted = true
+        fixture.controller.microphoneMuted = true
+        #expect(!fixture.renderer.isVisible(width: 1280, height: 720))
+        #expect(!fixture.renderer.wantsMouth)
+        #expect(fixture.controller.statusText == "молчат, микрофон выключен")
+        let updates = fixture.controller.stats.updates
+        fake.emit("привет мир", isFinal: true)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fixture.controller.stats.updates == updates)
+        #expect(!fixture.renderer.isVisible(width: 1280, height: 720))
+        let samples = fake.samples
+        for index in 0 ..< 10 {
+            fixture.pipeline.processLevels(AudioChunk(samples: [Float](repeating: 0.1, count: 480), channelCount: 1,
+                                                      sampleRate: 48000, time: Double(index) * 0.01))
+        }
+        fixture.pipeline.speechTap?.drain()
+        #expect(fake.samples == samples)
+
+        fixture.pipeline.isMuted = false
+        fixture.controller.microphoneMuted = false
+        #expect(fixture.renderer.wantsMouth)
+        fake.emit("снова", isFinal: false)
+        try await until { fixture.controller.stats.updates > updates }
+        #expect(fixture.renderer.isVisible(width: 1280, height: 720))
+    }
+
     /// Отказали — субтитры не работают, повторное включение ведёт в Системные настройки, а не в новый запрос.
     @Test func deniedPermission() async {
         let fixture = fixture(status: .denied)
