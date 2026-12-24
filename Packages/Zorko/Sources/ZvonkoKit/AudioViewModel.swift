@@ -361,7 +361,28 @@ public final class AudioViewModel {
     // MARK: - Вывод в звонок
 
     public var outputStatus: AudioOutputStatus { audio.output.status }
-    public var outputStatusText: String { audio.output.status.text }
+    public var outputStatusText: String {
+        isMuted ? Self.mutedStatus : audio.output.status.text
+    }
+
+    /// Строка «Zvonko Microphone» в панели, пока мьют: видно, что в звонок идёт тишина.
+    public static let mutedStatus = "микрофон выключен — идёт тишина"
+
+    /// Мьют «Zvonko Microphone» (кнопка в панели и в окне «Звук»).
+    public var isMuted: Bool {
+        get { audio.controller.isMuted }
+        set { audio.controller.isMuted = newValue }
+    }
+
+    /// Иконка кнопки мьюта (SF Symbols): микрофон, пока звук идёт, перечёркнутый — в мьюте.
+    public var muteSymbol: String { isMuted ? "mic.slash.fill" : "mic.fill" }
+
+    /// Что сделает кнопка мьюта — для VoiceOver и подсказки.
+    public var muteActionTitle: String { isMuted ? "Включить микрофон" : "Выключить микрофон" }
+
+    public func toggleMute() {
+        audio.controller.toggleMute()
+    }
     public var isSending: Bool { audio.output.status.isSending }
     /// Индикатор: «Zvonko Microphone» правда получает звук, не тишину.
     public var outputHasSignal: Bool { audio.output.status.isSending && audio.output.status.hasSignal }

@@ -252,3 +252,44 @@ final class AudioFixture {
         #expect(AudioSourceManager.statusText(.failed("Нет разрешения")) == "Нет разрешения")
     }
 }
+
+/// Мьют «Zvonko Microphone»: кнопка в панели (модель), тишина в звонок, не сохраняется.
+@MainActor
+@Suite struct MuteControlTests {
+    /// Кнопка переключает мьют: строка «Zvonko Microphone» говорит, что идёт тишина; конвейер в мьюте.
+    @Test func buttonTogglesMute() {
+        let fixture = AudioFixture()
+        let model = AudioViewModel(audio: fixture.audio)
+        var changes: [Bool] = []
+        fixture.audio.controller.onMuteChange = { changes.append($0) }
+        #expect(!model.isMuted)
+        #expect(model.muteSymbol == "mic.fill")
+        #expect(model.muteActionTitle == "Выключить микрофон")
+        model.toggleMute()
+        #expect(model.isMuted)
+        #expect(fixture.audio.controller.processor.pipeline.isMuted)
+        #expect(model.outputStatusText == AudioViewModel.mutedStatus)
+        #expect(model.muteSymbol == "mic.slash.fill")
+        #expect(model.muteActionTitle == "Включить микрофон")
+        model.toggleMute()
+        #expect(!fixture.audio.controller.processor.pipeline.isMuted)
+        #expect(model.outputStatusText != AudioViewModel.mutedStatus)
+        #expect(changes == [true, false])
+    }
+
+    /// Мьют не переживает перезапуск: настройки его не хранят, новый запуск — без мьюта.
+    @Test func muteNotPersisted() {
+        let fixture = AudioFixture()
+        let before = Set(fixture.defaults.dictionaryRepresentation().keys)
+        fixture.audio.controller.isMuted = true
+        let after = Set(fixture.defaults.dictionaryRepresentation().keys)
+        #expect(after == before)
+        #expect(!after.contains { $0.localizedCaseInsensitiveContains("mute") })
+        let restarted = AudioContainer(settings: AudioSettingsStore(defaults: fixture.defaults), permission: fixture.permission,
+                                       devices: fixture.devices, makeSystemSource: { FakeAudioSource(label: $0) },
+                                       makeSink: { FakeAudioSink() }, deviceExists: { _ in false },
+                                       inputVolume: FakeInputVolume(), makeEchoReference: nil)
+        #expect(!restarted.controller.isMuted)
+        #expect(!restarted.controller.processor.pipeline.isMuted)
+    }
+}

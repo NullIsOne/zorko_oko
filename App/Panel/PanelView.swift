@@ -158,7 +158,8 @@ private struct MicrophoneSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             StatusRow(title: "Микрофон", text: statusText, ok: viewModel.isRunning)
-            StatusRow(title: viewModel.callDeviceName, text: viewModel.outputStatusText, ok: viewModel.isSending)
+            StatusRow(title: viewModel.callDeviceName, text: viewModel.outputStatusText,
+                      ok: viewModel.isSending && !viewModel.isMuted)
             Picker("Слушать", selection: $viewModel.selection) {
                 ForEach(viewModel.options) { option in
                     Text(option.title).tag(option.selection)
@@ -169,6 +170,7 @@ private struct MicrophoneSection: View {
                 AudioLevelMeterView(value: viewModel.meterValue,
                                     peak: viewModel.isRunning ? viewModel.level.peakMeterValue : 0,
                                     speaking: viewModel.isSpeaking)
+                MuteButton(viewModel: viewModel)
                 Button("Звук…") {
                     openWindow(id: AudioView.windowID)
                     NSApp.activate(ignoringOtherApps: true)
@@ -191,6 +193,22 @@ private struct MicrophoneSection: View {
     /// Пока звук идёт — какое устройство слушаем, иначе состояние.
     var statusText: String {
         viewModel.isRunning ? viewModel.sourceName : viewModel.statusText
+    }
+}
+
+/// Мьют «Zvonko Microphone» иконкой: микрофон, пока звук идёт, перечёркнутый красный — в мьюте. Текст —
+/// в подсказке и для VoiceOver.
+struct MuteButton: View {
+    let viewModel: AudioViewModel
+
+    var body: some View {
+        Button { viewModel.toggleMute() } label: {
+            Image(systemName: viewModel.muteSymbol)
+                .foregroundStyle(viewModel.isMuted ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                .frame(width: 16)
+        }
+        .accessibilityLabel(viewModel.muteActionTitle)
+        .help(viewModel.muteActionTitle)
     }
 }
 

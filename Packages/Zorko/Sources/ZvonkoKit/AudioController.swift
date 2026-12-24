@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import ZorkoCore
 import ZvonkoProcessing
 
@@ -95,11 +96,34 @@ public final class AudioController {
 
     /// Настройки поменялись — сохранить.
     @ObservationIgnored public var onProcessingChange: ((AudioProcessingSettings) -> Void)?
+
+    /// Мьют «Zvonko Microphone»: в звонок идёт тишина (`AudioPipeline.isMuted`). Не сохраняется: после
+    /// запуска всегда выключен. Смена — в журнал `audio`.
+    public var isMuted = false {
+        didSet {
+            guard isMuted != oldValue else {
+                return
+            }
+            processor.pipeline.isMuted = isMuted
+            Self.log.notice("microphone \(self.isMuted ? "muted: silence to call" : "unmuted", privacy: .public)")
+            onMuteChange?(isMuted)
+        }
+    }
+
+    /// Мьют включили или выключили (субтитры молчат). На главном потоке.
+    @ObservationIgnored public var onMuteChange: ((Bool) -> Void)?
+
+    /// Кнопка «Мьют / анмьют» и действие жеста.
+    public func toggleMute() {
+        isMuted.toggle()
+    }
 }
 
 // MARK: - Private
 
 private extension AudioController {
+    nonisolated static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "audio")
+
     func levelsChanged(_ levels: AudioLevels) {
         if levels.input != level {
             level = levels.input

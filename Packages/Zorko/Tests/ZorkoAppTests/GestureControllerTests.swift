@@ -227,6 +227,24 @@ final class FakeReactions: ReactionTarget {
         #expect(reactions.triggered.last?.1 == nil)
     }
 
+    /// Действие «Мьют / анмьют» переключает мьют микрофона; по умолчанию ни на один жест не назначено.
+    @Test func muteAction() {
+        #expect(Gesture.allCases.allSatisfy { GestureBindings()[$0].action != .mute })
+        #expect(GestureAction.allCases.contains(.mute))
+        #expect(GestureAction.mute.title == "Микрофон: выключить / включить")
+        let microphone = FakeMicrophone()
+        var bindings = GestureBindings()
+        bindings[.thumbsUp] = GestureBinding(action: .mute)
+        let reactions = FakeReactions()
+        let actions = GestureActions(reactions: reactions, bindings: { bindings }, microphone: microphone)
+        let event = GestureEvent(candidate: GestureCandidate(gesture: .thumbsUp, position: CGPoint(x: 0.5, y: 0.5)), time: 0)
+        actions.perform(event)
+        #expect(microphone.toggles == 1)
+        actions.perform(event)
+        #expect(microphone.toggles == 2)
+        #expect(reactions.triggered.isEmpty)
+    }
+
     /// Эмодзи 👍 нарисован пальцами вправо от запястья: 👍 пальцами влево рисуется отражённым, вправо — как есть.
     @Test func thumbsUpFollowsHand() {
         let reactions = FakeReactions()
@@ -239,5 +257,15 @@ final class FakeReactions: ReactionTarget {
         fixture.feed([SyntheticHands.thumbsUp(mirrored: true, depth: 0.7)], seconds: 0.6, start: 3.2)
         #expect(reactions.triggered.map(\.0) == [.thumbsUp, .thumbsUp])
         #expect(reactions.mirrored == [true, false])
+    }
+}
+
+/// Микрофон для действия «Мьют / анмьют».
+@MainActor
+final class FakeMicrophone: MicrophoneMuting {
+    private(set) var toggles = 0
+
+    func toggleMute() {
+        toggles += 1
     }
 }

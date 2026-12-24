@@ -122,11 +122,16 @@ public final class AppContainer {
         subtitles = SubtitleController(store: settings, renderer: subtitleRenderer, pipeline: audio.controller.processor.pipeline,
                                        permission: permissions.speech, models: speechModels,
                                        makeTranscriber: makeTranscriber)
+        // Мьют микрофона: субтитры молчат и стираются.
+        audio.controller.onMuteChange = { [weak subtitles] muted in
+            subtitles?.microphoneMuted = muted
+        }
         let palmItem = PalmItemController(gestures: gestures, directory: palmItemDirectory)
         self.palmItem = palmItem
         let gestureActions = GestureActions(reactions: reactions, bindings: { [weak gestures] in
             gestures?.settings.bindings ?? GestureBindings()
-        }, sources: sources, effects: effects, presence: presence, drawing: drawing, stickers: { [weak palmItem] gesture in
+        }, sources: sources, effects: effects, presence: presence, drawing: drawing, microphone: audio.controller,
+           stickers: { [weak palmItem] gesture in
             gesture == .palmItem ? palmItem?.sticker : GestureActions.defaultSticker(for: gesture)
         })
         self.gestureActions = gestureActions
