@@ -49,7 +49,7 @@ struct EffectsView: View {
                 Toggle("Субтитры (отладка)", isOn: $subtitles.showsDebug)
                     .toggleStyle(.checkbox)
                     .font(.caption)
-                    .help("Промежуточный и финальный текст, язык с уверенностью и задержка — поверх превью")
+                    .help("Промежуточный и финальный текст, язык с уверенностью, задержка и буквы изо рта — поверх превью")
                 #endif
             }
             if viewModel.showsDarkHint {

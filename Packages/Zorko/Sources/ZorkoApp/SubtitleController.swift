@@ -202,6 +202,9 @@ public final class SubtitleController {
         Self.log.notice("speech recording started")
     }
 
+    /// «Буквы изо рта» для отладки: рот, буквы в полёте, слова и время рендера.
+    public var letterStats: SubtitleLetterStats { renderer.letterStats }
+
     /// Закончить запись; nil — запись не шла.
     public func stopRecording() -> SpeechRecorder? {
         let recorder = recorderSlot.recorder
@@ -340,6 +343,7 @@ private extension SubtitleController {
                 self?.received(update)
             }
         }
+        renderer.isListening = true
         state = .running
     }
 
@@ -402,6 +406,7 @@ private extension SubtitleController {
         await transcriber?.stop()
         await reader?.value
         reader = nil
+        renderer.isListening = false
         renderer.clear()
         lastUpdate = nil
         lastPartial = nil
