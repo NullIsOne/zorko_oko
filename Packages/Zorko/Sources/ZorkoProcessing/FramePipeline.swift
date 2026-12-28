@@ -129,6 +129,8 @@ public final class FramePipeline: @unchecked Sendable {
     // Под `lock`: «Скоро вернусь» — заглушка, к которой идём, и начало перехода.
     private var awayTarget: PlaceholderMedia?
     private var awayChangedAt: TimeInterval = -.infinity
+    /// Под `lock`: кто ждёт кадр-снимок.
+    private var captures: [CaptureRequest] = []
     // Под `lock`: затемнение при смене источника жестом.
     private var dimmed = false
     private var dimChangedAt: TimeInterval = -.infinity
@@ -243,6 +245,14 @@ public final class FramePipeline: @unchecked Sendable {
         }
     }
 
+    /// Снимок ближайшего живого кадра с маской и глубиной, даже если эффектам они сейчас не нужны (превью нового
+    /// эффекта, «Кадр-образец»). Маска или глубина не появились за `timeout` — снимок без них; кадров нет — nil.
+    /// `completion` вызывается ровно один раз, не на главном потоке.
+    public func captureFrame(timeout: TimeInterval = 2, completion: @escaping @Sendable (CapturedFrame?) -> Void) {
+        let deadline = clock() + timeout
+        lock.withLock { captures.append(CaptureRequest(deadline: deadline, completion: completion)) }
+    }
+
     /// Заглушка сейчас уходит в камеру.
     public var isShowingPlaceholder: Bool {
         timerQueue.sync { showingPlaceholder }
@@ -306,6 +316,7 @@ public final class FramePipeline: @unchecked Sendable {
             restartPlaceholderTimer()
         }
         updatePlaceholder(active: active, now: now)
+        cancelCaptures(now: now)
     }
 
     /// Кадр видео-заглушки (таймер 30 к/с, пока она видна). Открыт для тестов, чтобы не ждать таймер.
@@ -344,6 +355,11 @@ private extension FramePipeline {
         var preview: TimeInterval = 0
     }
 
+    struct CaptureRequest {
+        let deadline: TimeInterval
+        let completion: @Sendable (CapturedFrame?) -> Void
+    }
+
     struct PlaceholderTimings {
         var since: TimeInterval = 0
         var frames = 0
@@ -370,12 +386,15 @@ private extension FramePipeline {
     }
 
     func process(_ input: VideoFrame) {
-        var (configuration, format) = lock.withLock { (self.configuration, self.format) }
+        var (configuration, format, capturing) = lock.withLock { (self.configuration, self.format, !captures.isEmpty) }
         let frameStarted = clock()
         configuration.speech = lock.withLock { speechDrive.current(now: frameStarted) }
         // «Буквы изо рта» просят ориентиры лица; эффектам лицо отдаётся, только если его просили они.
         let wantsMouth = subtitles?.wantsMouth == true
-        let requirements = configuration.requirements.union(wantsMouth ? .faceLandmarks : [])
+        var requirements = configuration.requirements.union(wantsMouth ? .faceLandmarks : [])
+        if capturing {
+            requirements.formUnion(configuration.maskRequirements)
+        }
         reportBrightnessIfDue(input, configuration: configuration)
         let started = ProcessInfo.processInfo.systemUptime
         // Анализатор вызываем и без требований: так он сбрасывает прежнюю маску.
@@ -383,6 +402,9 @@ private extension FramePipeline {
         var frame = analyzedFrame
         if !configuration.requirements.contains(.faceLandmarks) {
             frame.face = nil
+        }
+        if capturing {
+            finishCaptures(frame, configuration: configuration, now: frameStarted)
         }
         let sourceSize = CGSize(width: input.width, height: input.height)
         subtitles?.mouth = wantsMouth ? Self.mouth(analyzedFrame.face, sourceSize: sourceSize, format: format) : nil
@@ -427,6 +449,35 @@ private extension FramePipeline {
             timings.send += sent - scaled
             timings.preview += now - sent
         }
+    }
+
+    /// Только на `processingQueue`: отдать снимок, когда маска и глубина готовы или ждать больше нельзя.
+    func finishCaptures(_ frame: VideoFrame, configuration: EffectsConfiguration, now: TimeInterval) {
+        let needed = configuration.maskRequirements
+        let ready = (!needed.contains(.depth) || frame.depth != nil)
+            && (!needed.contains(.personMask) || frame.personMask != nil)
+        let finished = lock.withLock { () -> [CaptureRequest] in
+            let finished = captures.filter { ready || now >= $0.deadline }
+            captures.removeAll { ready || now >= $0.deadline }
+            return finished
+        }
+        guard !finished.isEmpty else {
+            return
+        }
+        let captured = CapturedFrame(copying: frame, configuration: configuration)
+        finished.forEach { $0.completion(captured) }
+    }
+
+    /// Живых кадров нет дольше полусекунды — ждать снимок нечего.
+    func cancelCaptures(now: TimeInterval) {
+        let cancelled = lock.withLock { () -> [CaptureRequest] in
+            guard now - lastFrameAt > 0.5 else {
+                return []
+            }
+            defer { captures = [] }
+            return captures
+        }
+        cancelled.forEach { $0.completion(nil) }
     }
 
     /// Под `lock`: затемнение сейчас (0 — живой кадр, 1 — чёрный).
