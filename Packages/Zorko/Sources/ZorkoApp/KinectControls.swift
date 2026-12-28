@@ -18,6 +18,8 @@ public final class KinectControls {
 
     /// Смена режима «Цвет / ИК» (эффектам важно: в ИК края маски только по глубине).
     @ObservationIgnored public var onModeChange: ((VideoMode) -> Void)?
+    /// Мотор наклонил камеру: сдвинулся весь кадр (эталон осанки больше не годится).
+    @ObservationIgnored public var onTiltChange: (() -> Void)?
 
     /// Светодиод мигает красным, пока камеру читает звонок, и горит зелёным в покое.
     public var recordingIndicator: Bool {
@@ -31,6 +33,8 @@ public final class KinectControls {
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private var outputInUse: Bool?
     @ObservationIgnored private var kinectRunning = false
+    /// Последний заданный наклон; nil — в этом запуске не задавали, где мотор — неизвестно.
+    @ObservationIgnored private var appliedTilt: Double?
 
     public init(device: any KinectDevice, settings: SettingsStore) {
         self.device = device
@@ -49,6 +53,10 @@ public final class KinectControls {
 
     public func applyTilt() {
         device.setTilt(degrees: tilt)
+        if tilt != appliedTilt {
+            appliedTilt = tilt
+            onTiltChange?()
+        }
     }
 
     public func retryMotor() {

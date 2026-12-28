@@ -45,6 +45,14 @@ public final class EffectsController {
             }
         }
     }
+    /// Включена осанка: на Kinect расстояние до головы — по глубине.
+    public var postureNeedsDepth = false {
+        didSet {
+            if postureNeedsDepth != oldValue {
+                apply()
+            }
+        }
+    }
     /// Включены жесты: нужны руки и плечи (Vision), а на Kinect — глубина для активной зоны.
     public var gesturesNeedHands = false {
         didSet {
@@ -214,7 +222,7 @@ private extension EffectsController {
         let requirements = configuration.requirements
         // Жесты включены — глубина Kinect нужна зоне и когда он источник, и когда он датчик жестов при вебке.
         kinect.depthEnabled = requirements.contains(.depth) || gesturesNeedHands
-            || (presenceNeedsDepth && configuration.sourceHasDepth)
+            || ((presenceNeedsDepth || postureNeedsDepth) && configuration.sourceHasDepth)
         if let brightness = settings.irBrightness {
             kinect.irBrightness = brightness
         }
