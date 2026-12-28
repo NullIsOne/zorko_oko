@@ -132,6 +132,12 @@ public final class EffectProcessor: @unchecked Sendable {
         public var smooth: TimeInterval = 0
     }
 
+    /// Сколько занял один свой эффект, с.
+    public struct CustomEffectTime: Equatable, Sendable {
+        public let name: String
+        public let duration: TimeInterval
+    }
+
     /// Растушёвка края маски, пиксели кадра 640×480.
     static let featherSigma: Double = 1.5
     /// Маску глубины считаем вдвое меньше кадра (640×480 → 320×240): вчетверо быстрее, а края всё равно
@@ -164,6 +170,9 @@ public final class EffectProcessor: @unchecked Sendable {
     // Только на потоке обработки.
     /// Есть ли что сбрасывать: маска или сглаживание после прошлого кадра с эффектом.
     private var maskInUse = false
+    /// Запомнить вход цепочки своих эффектов ближайшего кадра — для `measureCustomEffects`.
+    var keepsChainInput = false
+    private var chainInput: EffectFrame?
     /// Источник маски прошлого кадра: при смене (Kinect ↔ вебка, цвет ↔ ИК) старая маска не годится.
     private var lastMaskSource: MaskSource?
 
@@ -248,6 +257,23 @@ public final class EffectProcessor: @unchecked Sendable {
         }
     }
 
+    /// Время каждого своего эффекта на последнем кадре (при `keepsChainInput`). Core Image рендерит всю цепочку одним
+    /// проходом, поэтому для замера каждый эффект рендерится отдельно — только для отладки и не на каждый кадр.
+    func measureCustomEffects(_ configuration: EffectsConfiguration) -> [CustomEffectTime] {
+        guard var input = chainInput else {
+            return []
+        }
+        chainInput = nil
+        // Вход и маска готовятся заранее, чтобы их цена не досталась первому эффекту.
+        input.mask = input.mask.map { rendered($0) }
+        input.image = rendered(input.image)
+        return configuration.customEffects.active(available: configuration.availableCapabilities).map { effect in
+            let started = ProcessInfo.processInfo.systemUptime
+            input.image = rendered(effect.apply(to: input))
+            return CustomEffectTime(name: effect.effect.name, duration: ProcessInfo.processInfo.systemUptime - started)
+        }
+    }
+
     /// Маска человека на процессоре для Kinect: порог глубины, края от Vision, сглаживание во времени.
     /// Кадр 640×480 и больше — маска вдвое меньше. nil — глубины в кадре нет (поток ещё не пошёл).
     func depthPersonMask(for frame: VideoFrame, configuration: EffectsConfiguration) -> Mask8? {
@@ -320,7 +346,19 @@ private extension EffectProcessor {
         }
         // Свои эффекты — поверх фона, приватности и «глаз и рта».
         let input = EffectFrame(image: base, mask: mask, depth: frame.depth, face: frame.face, avatarRig: frame.avatarRig)
+        if keepsChainInput {
+            chainInput = input
+        }
         return configuration.customEffects.apply(to: input, available: configuration.availableCapabilities)
+    }
+
+    /// Картинка, отрендеренная в свой буфер.
+    func rendered(_ image: CIImage) -> CIImage {
+        guard let buffer = pool(width: Int(image.extent.width), height: Int(image.extent.height)).make() else {
+            return image
+        }
+        context.render(image, to: buffer, bounds: image.extent, colorSpace: nil)
+        return CIImage(cvPixelBuffer: buffer)
     }
 
     /// Встроенные эффекты: голограмма или ночь, фон и приватность, поверх — «глаза и рот».

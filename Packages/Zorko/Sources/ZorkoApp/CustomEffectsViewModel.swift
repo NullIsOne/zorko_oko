@@ -11,10 +11,17 @@ public final class CustomEffectsViewModel {
 
     @ObservationIgnored private let library: EffectLibrary
     @ObservationIgnored private let effects: EffectsController
+    @ObservationIgnored private let output: OutputController
+    @ObservationIgnored private let capture: any FrameCapturing
 
-    public init(library: EffectLibrary, effects: EffectsController) {
+    /// Итог «Кадра-образца».
+    public private(set) var sampleMessage: String?
+
+    public init(library: EffectLibrary, effects: EffectsController, output: OutputController, capture: any FrameCapturing) {
         self.library = library
         self.effects = effects
+        self.output = output
+        self.capture = capture
     }
 
     public var items: [Item] { library.items }
@@ -109,6 +116,43 @@ public final class CustomEffectsViewModel {
     public func move(_ item: Item, offset: Int) {
         if let target = neighbour(of: item, offset: offset) {
             library.move(item.id, to: target.id)
+        }
+    }
+
+    // MARK: - Отладка
+
+    /// «Свои эффекты (отладка)»: время каждого эффекта поверх превью.
+    public var showsDebug: Bool {
+        get { output.measuresEffects }
+        set { output.measuresEffects = newValue }
+    }
+
+    /// Строки замера: эффекты по порядку и кадр целиком против бюджета.
+    public var debugLines: [String] {
+        guard let times = output.effectTimes else {
+            return ["Свои эффекты: замер…"]
+        }
+        let effects = times.effects.map { String(format: "%@: %.1f мс", $0.name, $0.duration * 1000) }
+        return (effects.isEmpty ? ["Своих эффектов в кадре нет"] : effects)
+            + [String(format: "Кадр целиком: %.1f из %.0f мс", times.frame * 1000, FramePipeline.EffectTimes.budget * 1000)]
+    }
+
+    public var isOverBudget: Bool {
+        (output.effectTimes?.frame ?? 0) > FramePipeline.EffectTimes.budget
+    }
+
+    /// «Кадр-образец»: текущий кадр, маска и глубина — в папку вне репозитория.
+    public func saveSample(to folder: URL) async {
+        guard let captured = await capture.captureFrame() else {
+            sampleMessage = "Камера не даёт кадров"
+            return
+        }
+        do {
+            let url = try await Task.detached { try EffectFrameSample.save(captured, to: folder) }.value
+            let parts = ["кадр", captured.frame.personMask == nil ? nil : "маска", captured.frame.depth == nil ? nil : "глубина"]
+            sampleMessage = "Сохранено (\(parts.compactMap { $0 }.joined(separator: ", "))): \(url.path)"
+        } catch {
+            sampleMessage = "Не сохранилось: \(error.localizedDescription)"
         }
     }
 }

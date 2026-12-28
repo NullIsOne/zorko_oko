@@ -44,6 +44,16 @@ public final class FramePipeline: @unchecked Sendable {
         }
     }
 
+    /// Замер своих эффектов для отладки.
+    public struct EffectTimes: Equatable, Sendable {
+        public var effects: [EffectProcessor.CustomEffectTime] = []
+        /// Обработка кадра целиком: распознавание, эффекты, рисунок, реакции и субтитры, с.
+        public var frame: TimeInterval = 0
+
+        /// Кадр при 30 к/с.
+        public static let budget: TimeInterval = 1.0 / 30
+    }
+
     /// Размер превью: маленькая копия кадра, не связанная с буфером, который уходит в камеру.
     public static let previewWidth = 480
     public static let previewHeight = 270
@@ -60,6 +70,15 @@ public final class FramePipeline: @unchecked Sendable {
     /// В ИК не вызывается: яркость ИК-картинки не говорит о свете в комнате.
     public var onBrightness: (@Sendable (Double) -> Void)?
 
+    /// Замер своих эффектов, примерно 2 раза в секунду, пока включён `measuresEffects`.
+    public var onEffectTimes: (@Sendable (EffectTimes) -> Void)?
+
+    /// Мерить каждый свой эффект отдельно (отладка): раз в полсекунды лишний рендер, поэтому по умолчанию выключено.
+    public var measuresEffects: Bool {
+        get { lock.withLock { lockedMeasuresEffects } }
+        set { lock.withLock { lockedMeasuresEffects = newValue } }
+    }
+
     /// Превью кто-то видит (панель или окно «Эффекты» открыты). Нет — превью не собираем: это ~1,4 % ядра впустую.
     public var wantsPreview: Bool {
         get { lock.withLock { lockedWantsPreview } }
@@ -74,6 +93,8 @@ public final class FramePipeline: @unchecked Sendable {
 
     /// Через сколько обработанных кадров мерить яркость.
     static let brightnessInterval = 15
+    /// Через сколько кадров мерить свои эффекты.
+    static let measureInterval = 15
 
     private let lock = NSLock()
     private let analyzer: FrameAnalyzer?
@@ -100,6 +121,7 @@ public final class FramePipeline: @unchecked Sendable {
     private var lastPreviewAt: TimeInterval = 0
     private var lockedWantsPreview = true
     private var lockedMirrorsPreview = false
+    private var lockedMeasuresEffects = false
     /// Таймеры запущены (`start()`); в тестах — нет, кадры по вызову.
     private var timersStarted = false
     private var frameTimes: [TimeInterval] = []
@@ -125,6 +147,7 @@ public final class FramePipeline: @unchecked Sendable {
     private var showingPlaceholder = false
     // Только на `processingQueue`.
     private var framesSinceBrightness = 0
+    private var framesSinceMeasure = 0
     private var awayMedia: PlaceholderMedia?
     // Под `lock`: «Скоро вернусь» — заглушка, к которой идём, и начало перехода.
     private var awayTarget: PlaceholderMedia?
@@ -409,6 +432,8 @@ private extension FramePipeline {
         let sourceSize = CGSize(width: input.width, height: input.height)
         subtitles?.mouth = wantsMouth ? Self.mouth(analyzedFrame.face, sourceSize: sourceSize, format: format) : nil
         let analyzed = ProcessInfo.processInfo.systemUptime
+        let measuring = isMeasureDue()
+        effects.keepsChainInput = measuring
         guard let rendered = effects.render(frame, configuration: configuration, to: format) else {
             return
         }
@@ -439,6 +464,10 @@ private extension FramePipeline {
             emitPreview(output, mirrored: preview)
         }
         let now = ProcessInfo.processInfo.systemUptime
+        if measuring {
+            // После отправки: замер задерживает только следующий кадр.
+            onEffectTimes?(EffectTimes(effects: effects.measureCustomEffects(configuration), frame: scaled - started))
+        }
         lock.withLock {
             outputTimes.append(sentAt)
             timings.frames += 1
@@ -449,6 +478,16 @@ private extension FramePipeline {
             timings.send += sent - scaled
             timings.preview += now - sent
         }
+    }
+
+    /// Только на `processingQueue`: пора ли мерить свои эффекты.
+    func isMeasureDue() -> Bool {
+        framesSinceMeasure += 1
+        guard framesSinceMeasure >= Self.measureInterval, onEffectTimes != nil, measuresEffects else {
+            return false
+        }
+        framesSinceMeasure = 0
+        return true
     }
 
     /// Только на `processingQueue`: отдать снимок, когда маска и глубина готовы или ждать больше нельзя.

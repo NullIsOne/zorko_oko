@@ -13,7 +13,7 @@ struct EffectsView: View {
     @Bindable var gestures: GesturesViewModel
     @Bindable var subtitles: SubtitlesViewModel
     @Bindable var posture: PostureViewModel
-    let customEffects: CustomEffectsViewModel
+    @Bindable var customEffects: CustomEffectsViewModel
     let placeholders: PlaceholderController
 
     var body: some View {
@@ -26,6 +26,9 @@ struct EffectsView: View {
                     #if DEBUG
                     if subtitles.showsDebug {
                         SubtitleDebugOverlay(viewModel: subtitles)
+                    }
+                    if customEffects.showsDebug {
+                        CustomEffectsDebugOverlay(viewModel: customEffects)
                     }
                     if posture.showsDebug {
                         PostureDebugOverlay(viewModel: posture)
@@ -58,10 +61,14 @@ struct EffectsView: View {
                 #endif
             }
             #if DEBUG
-            Toggle("Осанка (отладка)", isOn: $posture.showsDebug)
-                .toggleStyle(.checkbox)
-                .font(.caption)
-                .help("Положение головы против эталона, порог и график за две минуты — поверх превью")
+            HStack {
+                Toggle("Осанка (отладка)", isOn: $posture.showsDebug)
+                    .help("Положение головы против эталона, порог и график за две минуты — поверх превью")
+                Toggle("Свои эффекты (отладка)", isOn: $customEffects.showsDebug)
+                    .help("Сколько миллисекунд занимает каждый свой эффект и кадр целиком — поверх превью")
+            }
+            .toggleStyle(.checkbox)
+            .font(.caption)
             #endif
             if viewModel.showsDarkHint {
                 darkBanner

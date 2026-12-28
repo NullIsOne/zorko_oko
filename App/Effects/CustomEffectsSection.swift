@@ -42,6 +42,9 @@ struct CustomEffectsSection: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+            #if DEBUG
+            sampleRow
+            #endif
         } header: {
             Text("Свои эффекты")
         } footer: {
@@ -56,6 +59,34 @@ struct CustomEffectsSection: View {
 // MARK: - Private
 
 private extension CustomEffectsSection {
+    /// Кадр, маска и глубина — для офлайн-тестов цепочки (`TEST_RUNNER_ZORKO_EFFECT_FRAMES`).
+    @ViewBuilder
+    var sampleRow: some View {
+        HStack {
+            Text("Кадр-образец для разбора")
+            Spacer()
+            Button("Сохранить…") { saveSample() }
+        }
+        if let message = viewModel.sampleMessage {
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+    }
+
+    func saveSample() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.message = "Папка для кадра-образца (вне репозитория: в кадре лицо)"
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        Task { await viewModel.saveSample(to: url) }
+    }
+
     func chooseFiles() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = viewModel.importTypes.compactMap { UTType(filenameExtension: $0) }
@@ -270,3 +301,24 @@ private extension EffectImportSheet {
         }
     }
 }
+
+#if DEBUG
+/// Превью «Свои эффекты (отладка)» (только в окне, не в звонок): время каждого эффекта и кадра целиком.
+struct CustomEffectsDebugOverlay: View {
+    let viewModel: CustomEffectsViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(viewModel.debugLines.enumerated()), id: \.offset) { _, line in
+                Text(line).lineLimit(1)
+            }
+        }
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(viewModel.isOverBudget ? .orange : .white)
+        .padding(4)
+        .background(.black.opacity(0.7))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .allowsHitTesting(false)
+    }
+}
+#endif

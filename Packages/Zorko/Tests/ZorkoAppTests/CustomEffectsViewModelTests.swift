@@ -30,6 +30,23 @@ private struct DepthFormat: EffectFormat {
     }
 }
 
+private final class CardCapture: FrameCapturing {
+    var frame = CapturedFrame.testCard()
+
+    func captureFrame() async -> CapturedFrame? {
+        frame
+    }
+}
+
+@MainActor
+private extension EffectsFixture {
+    func customEffects(_ library: EffectLibrary, capture: CardCapture = CardCapture()) -> CustomEffectsViewModel {
+        CustomEffectsViewModel(library: library, effects: effects,
+                               output: OutputController(pipeline: FramePipeline(sink: FakeFrameSink()), settings: store),
+                               capture: capture)
+    }
+}
+
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct CustomEffectsViewModelTests {
     /// Эффекту нужна глубина: на вебке — причина и кадр без него, на Kinect — работает и включает глубину.
@@ -37,7 +54,7 @@ private struct DepthFormat: EffectFormat {
         let fixture = EffectsFixture()
         let library = EffectLibrary(settings: fixture.store, registry: EffectFormatRegistry([DepthFormat()]),
                                     directory: fixture.directory) { [effects = fixture.effects] in effects.customEffects = $0 }
-        let viewModel = CustomEffectsViewModel(library: library, effects: fixture.effects)
+        let viewModel = fixture.customEffects(library)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("zorko-\(UUID().uuidString).depth")
         try Data("x".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -60,7 +77,7 @@ private struct DepthFormat: EffectFormat {
         let fixture = EffectsFixture()
         let library = EffectLibrary(settings: fixture.store, registry: EffectFormatRegistry([BlankFormat()]),
                                     directory: fixture.directory) { _ in }
-        let viewModel = CustomEffectsViewModel(library: library, effects: fixture.effects)
+        let viewModel = fixture.customEffects(library)
         for name in ["a", "b", "c"] {
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).blank")
             try Data("x".utf8).write(to: file)
@@ -77,5 +94,20 @@ private struct DepthFormat: EffectFormat {
         #expect(viewModel.neighbour(of: viewModel.items[0], offset: -1) == nil)
         #expect(!viewModel.move("просто текст", onto: viewModel.items[0]))
         #expect(!viewModel.move(UUID().uuidString, onto: viewModel.items[0]))
+    }
+
+    /// «Кадр-образец» сохраняется в выбранную папку; кадров нет — понятное сообщение.
+    @Test func savesSample() async throws {
+        let fixture = EffectsFixture()
+        let capture = CardCapture()
+        let library = EffectLibrary(settings: fixture.store, registry: EffectFormatRegistry(), directory: fixture.directory) { _ in }
+        let viewModel = fixture.customEffects(library, capture: capture)
+        await viewModel.saveSample(to: fixture.directory)
+        #expect(viewModel.sampleMessage?.contains("кадр, маска)") == true)
+        let saved = try FileManager.default.contentsOfDirectory(at: fixture.directory, includingPropertiesForKeys: nil)
+        #expect(saved.count == 1)
+        capture.frame = nil
+        await viewModel.saveSample(to: fixture.directory)
+        #expect(viewModel.sampleMessage == "Камера не даёт кадров")
     }
 }

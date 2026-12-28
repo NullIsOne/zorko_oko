@@ -41,7 +41,8 @@ final class AppModel {
     init(container: AppContainer = .live(usesOwnExtension: AppModel.usesOwnExtension)) {
         self.container = container
         self.effects = EffectsViewModel(effects: container.effects, output: container.output)
-        self.customEffects = CustomEffectsViewModel(library: container.effectLibrary, effects: container.effects)
+        self.customEffects = CustomEffectsViewModel(library: container.effectLibrary, effects: container.effects,
+                                                    output: container.output, capture: container.frameCapturer)
         self.audio = AudioViewModel(audio: container.audio)
         self.gestures = GesturesViewModel(gestures: container.gestures, effects: container.effects,
                                           output: container.output, sources: container.sources,

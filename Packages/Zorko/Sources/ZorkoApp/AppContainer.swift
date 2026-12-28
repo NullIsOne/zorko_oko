@@ -28,6 +28,8 @@ public final class AppContainer {
     public let effects: EffectsController
     /// Библиотека своих эффектов.
     public let effectLibrary: EffectLibrary
+    /// Снимок живого кадра: превью нового эффекта и «Кадр-образец».
+    public let frameCapturer: FrameCapturer
     /// Заглушки для звонка: «камеры нет» и «Скоро вернусь».
     public let placeholders: PlaceholderController
     /// «Скоро вернусь»: присутствие перед камерой и кнопка «Я отошёл / Я здесь».
@@ -95,8 +97,10 @@ public final class AppContainer {
         let effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                         backgroundsDirectory: backgroundsDirectory)
         self.effects = effects
+        let frameCapturer = FrameCapturer(pipeline: pipeline, effects: effects)
+        self.frameCapturer = frameCapturer
         effectLibrary = EffectLibrary(settings: settings, registry: effectFormats, directory: effectsDirectory,
-                                      capture: FrameCapturer(pipeline: pipeline, effects: effects)) { [weak effects] chain in
+                                      capture: frameCapturer) { [weak effects] chain in
             effects?.customEffects = chain
         }
         effectLibrary.mirrorsPreview = { [weak output] in output?.mirrorsPreview ?? false }
