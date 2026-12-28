@@ -12,6 +12,7 @@ struct EffectsView: View {
     @Bindable var viewModel: EffectsViewModel
     @Bindable var gestures: GesturesViewModel
     @Bindable var subtitles: SubtitlesViewModel
+    @Bindable var posture: PostureViewModel
     let placeholders: PlaceholderController
 
     var body: some View {
@@ -63,6 +64,7 @@ struct EffectsView: View {
                 SubtitlesSection(viewModel: subtitles)
                 GesturesSection(viewModel: gestures)
                 PlaceholdersSection(placeholders: placeholders)
+                PostureSection(viewModel: posture)
             }
             .formStyle(.grouped)
             .frame(minHeight: 420)
