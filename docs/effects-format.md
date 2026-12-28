@@ -1,0 +1,105 @@
+# Свои эффекты: форматы файлов
+
+Что можно добавить в «Эффекты» → «Свои эффекты» и как устроены файлы.
+
+| Файл | Формат | id в `effect.json` |
+|---|---|---|
+| `.cube` | LUT: 3D 17–65 точек, 1D 2–65536 | `lut.cube` |
+| `.png`, `.jpg`, `.heic` | Наложение | `image.overlay` |
+| `.png`, `.jpg`, `.heic` | Трафарет | `image.stencil` |
+| `.png`, `.jpg`, `.heic` | Фон-текстура | `image.texture` |
+| `.json` | Набор Core Image | `coreimage.chain` |
+| `.zorkoeffect` | Готовый эффект целиком | — |
+
+## Картинки
+Одна картинка годится трём форматам; какой нужен, выбирается при добавлении.
+
+- **Наложение** — поверх кадра: рамка, логотип, «скоро вернусь».
+- **Трафарет** — кадр виден сквозь рисунок. Рисунок — непрозрачное, а у картинки без прозрачности — светлое.
+  Вокруг — чёрное, белое или размытый кадр; можно наоборот.
+- **Фон-текстура** — вместо фона, на весь кадр или плиткой.
+
+Размер файла — до 50 МБ, картинка — до 100 мегапикселей. Сторона больше 4096 точек уменьшается, об этом сказано
+при добавлении. Место считается от того кадра, который видят собеседники, а не от кадра камеры.
+
+## Набор Core Image
+JSON с фильтрами, которые применяются по порядку. Своего кода в наборе нет: только фильтры и параметры из таблицы
+ниже. Незнакомое имя, лишнее поле или значение вне диапазона — отказ с причиной.
+
+```json
+{
+  "version": 1,
+  "filters": [
+    { "filter": "CISepiaTone", "parameters": { "intensity": 0.7 } },
+    { "filter": "CIPixellate", "parameters": { "scale": 18, "center": [0.5, 0.5] } }
+  ]
+}
+```
+
+- `version` — необязательно, сейчас `1`.
+- `filters` — от 1 до 12 фильтров; файл — до 64 КБ.
+- `parameters` — необязательно. Имена как у Apple, без приставки `input`: `inputRadius` → `radius`. Чего нет в файле,
+  берётся по умолчанию.
+
+| Вид параметра | Как писать |
+|---|---|
+| Число | `0.5` |
+| Длина («т.» в таблице) | в точках кадра высотой 1080: на любой камере вид одинаковый |
+| Угол | в градусах |
+| Точка | `[x, y]`, доли видимого кадра от левого нижнего угла; по умолчанию центр |
+| Цвет | `[r, g, b]`, каждое от 0 до 1 |
+
+### Разрешённые фильтры
+
+| Фильтр | Параметры |
+|---|---|
+| `CIColorControls` | `saturation` 0…2; `brightness` −1…1; `contrast` 0.25…4 |
+| `CIExposureAdjust` | `EV` −5…5 |
+| `CIGammaAdjust` | `power` 0.25…4 |
+| `CIHueAdjust` | `angle` −180…180° |
+| `CIVibrance` | `amount` −1…1 |
+| `CISepiaTone` | `intensity` 0…1 |
+| `CIColorMonochrome` | `color` цвет; `intensity` 0…1 |
+| `CIFalseColor` | `color0` цвет; `color1` цвет |
+| `CIColorInvert` | — |
+| `CIColorPosterize` | `levels` 2…30 |
+| `CIPhotoEffectChrome` | — |
+| `CIPhotoEffectFade` | — |
+| `CIPhotoEffectInstant` | — |
+| `CIPhotoEffectMono` | — |
+| `CIPhotoEffectNoir` | — |
+| `CIPhotoEffectProcess` | — |
+| `CIPhotoEffectTonal` | — |
+| `CIPhotoEffectTransfer` | — |
+| `CIThermal` | — |
+| `CIXRay` | — |
+| `CIDither` | `intensity` 0…1 |
+| `CIVignette` | `intensity` −1…1; `radius` 0…2 |
+| `CIVignetteEffect` | `center` точка; `radius` 0…2000 т., обычно 700; `intensity` −1…1; `falloff` 0…1 |
+| `CIHighlightShadowAdjust` | `highlightAmount` 0…1; `shadowAmount` −1…1; `radius` 0…20 т., обычно 0 |
+| `CIGaussianBlur` | `radius` 0…100 т., обычно 10 |
+| `CIBoxBlur` | `radius` 1…100 т., обычно 10 |
+| `CIMotionBlur` | `radius` 0…100 т., обычно 20; `angle` −180…180° |
+| `CIZoomBlur` | `center` точка; `amount` −100…100 т., обычно 20 |
+| `CIBloom` | `radius` 0…100 т., обычно 10; `intensity` 0…1 |
+| `CIGloom` | `radius` 0…100 т., обычно 10; `intensity` 0…1 |
+| `CISharpenLuminance` | `sharpness` 0…2; `radius` 0…20 т., обычно 2 |
+| `CIUnsharpMask` | `radius` 0…100 т., обычно 3; `intensity` 0…1 |
+| `CINoiseReduction` | `noiseLevel` 0…0.1; `sharpness` 0…2 |
+| `CIMedianFilter` | — |
+| `CIPixellate` | `center` точка; `scale` 2…200 т., обычно 16 |
+| `CIHexagonalPixellate` | `center` точка; `scale` 2…200 т., обычно 16 |
+| `CICrystallize` | `center` точка; `radius` 2…100 т., обычно 20 |
+| `CIPointillize` | `center` точка; `radius` 2…100 т., обычно 20 |
+| `CIEdges` | `intensity` 0…10 |
+| `CIComicEffect` | — |
+| `CIDotScreen` | `center` точка; `angle` −180…180°; `width` 2…100 т., обычно 12; `sharpness` 0…1 |
+| `CILineScreen` | `center` точка; `angle` −180…180°; `width` 2…100 т., обычно 12; `sharpness` 0…1 |
+| `CICMYKHalftone` | `center` точка; `angle` −180…180°; `width` 2…100 т., обычно 12; `sharpness` 0…1; `GCR` 0…1; `UCR` 0…1 |
+| `CIBumpDistortion` | `center` точка; `radius` 0…1000 т., обычно 300; `scale` −1…1 |
+| `CIPinchDistortion` | `center` точка; `radius` 0…1000 т., обычно 300; `scale` 0…1 |
+| `CITwirlDistortion` | `center` точка; `radius` 0…1000 т., обычно 300; `angle` −720…720° |
+
+## `.zorkoeffect`
+Zip: `effect.json` и файлы эффекта. Проще всего получить его через «Экспорт…». Проверяются версия, размер (до 50 МБ),
+пути и типы файлов.

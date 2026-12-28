@@ -1,6 +1,7 @@
 import Foundation
 import os
 import ZorkoCore
+import ZorkoEffectFilters
 import ZorkoEffectImage
 import ZorkoEffectLUT
 import ZorkoEffects
@@ -179,7 +180,7 @@ public final class AppContainer {
 
     /// Форматы своих эффектов. Новый формат — новый модуль и строка здесь.
     public nonisolated static var effectFormats: EffectFormatRegistry {
-        EffectFormatRegistry([LUTFormat(), OverlayFormat(), StencilFormat(), TextureFormat()])
+        EffectFormatRegistry([LUTFormat(), OverlayFormat(), StencilFormat(), TextureFormat(), FilterChainFormat()])
     }
 
     /// Настоящие устройства. `usesOwnExtension` — выводить в своё расширение «Zorko Camera», а не в OBS.
