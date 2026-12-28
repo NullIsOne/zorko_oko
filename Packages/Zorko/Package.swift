@@ -30,6 +30,7 @@ let package = Package(
         .library(name: "ZorkoProcessing", targets: ["ZorkoProcessing"]),
         .library(name: "ZorkoEffects", targets: ["ZorkoEffects"]),
         .library(name: "ZorkoEffectLUT", targets: ["ZorkoEffectLUT"]),
+        .library(name: "ZorkoEffectImage", targets: ["ZorkoEffectImage"]),
         .library(name: "ZorkoGestures", targets: ["ZorkoGestures"]),
         .library(name: "ZorkoApp", targets: ["ZorkoApp"]),
         .library(name: "ZvonkoInput", targets: ["ZvonkoInput"]),
@@ -61,6 +62,7 @@ let package = Package(
         .target(name: "ZorkoEffects", dependencies: ["ZorkoCore"]),
         // Форматы эффектов: каждый — свой модуль поверх ядра.
         .target(name: "ZorkoEffectLUT", dependencies: ["ZorkoEffects"]),
+        .target(name: "ZorkoEffectImage", dependencies: ["ZorkoEffects"]),
 
         // Уровень 2: модули одного уровня, зависят только от ZorkoCore (ZorkoProcessing — ещё от ядра эффектов).
         .target(name: "ZorkoInput", dependencies: ["ZorkoCore"]),
@@ -107,8 +109,8 @@ let package = Package(
         .target(
             name: "ZorkoApp",
             dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing",
-                           "ZorkoEffects", "ZorkoEffectLUT", "ZorkoGestures", "ZorkoKinectDevice", "ZvonkoKit",
-                           "ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoSpeech"]
+                           "ZorkoEffects", "ZorkoEffectLUT", "ZorkoEffectImage", "ZorkoGestures",
+                           "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoSpeech"]
         ),
 
         // Фейки и синтетические кадры и звук для тестов.
@@ -125,6 +127,8 @@ let package = Package(
         .testTarget(name: "ZorkoEffectsTests", dependencies: ["ZorkoEffects", "ZorkoTestSupport"]),
         // Обработчик кадра — чтобы проверять LUT на настоящем пути кадра.
         .testTarget(name: "ZorkoEffectLUTTests", dependencies: ["ZorkoEffectLUT", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
+        .testTarget(name: "ZorkoEffectImageTests",
+                    dependencies: ["ZorkoEffectImage", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoGesturesTests", dependencies: ["ZorkoGestures", "ZorkoTestSupport"]),
         .testTarget(
             name: "ZorkoAppTests",
