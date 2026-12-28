@@ -1,0 +1,39 @@
+import CoreGraphics
+
+/// Мимика и поворот головы для аватара — общие для 2D и 3D. В 0.8a только тип и место в кадре
+/// (`VideoFrame.avatarRig`); считает его ZorkoVision с 0.8d.
+/// Координаты в долях кадра (0…1), начало — левый нижний угол (как у `FaceFeatures`).
+public struct AvatarRig: Sendable, Equatable {
+    /// Рамка лица.
+    public var faceRect: CGRect
+    /// Открытость глаз 0…1.
+    public var leftEyeOpen: Double
+    public var rightEyeOpen: Double
+    /// Взгляд −1…1 по каждой оси: 0 — прямо.
+    public var gaze: CGPoint
+    /// Открытость рта 0…1.
+    public var mouthOpen: Double
+    /// Подъём бровей −1…1: 0 — спокойно.
+    public var browRaise: Double
+    /// Поворот головы, радианы.
+    public var roll: Double
+    public var yaw: Double
+    public var pitch: Double
+    /// Видимость 0…1: аватар плавно появляется и гаснет вместе с лицом.
+    public var opacity: Double
+
+    public init(faceRect: CGRect, leftEyeOpen: Double = 1, rightEyeOpen: Double = 1, gaze: CGPoint = .zero,
+                mouthOpen: Double = 0, browRaise: Double = 0, roll: Double = 0, yaw: Double = 0, pitch: Double = 0,
+                opacity: Double = 1) {
+        self.faceRect = faceRect
+        self.leftEyeOpen = leftEyeOpen
+        self.rightEyeOpen = rightEyeOpen
+        self.gaze = gaze
+        self.mouthOpen = mouthOpen
+        self.browRaise = browRaise
+        self.roll = roll
+        self.yaw = yaw
+        self.pitch = pitch
+        self.opacity = opacity
+    }
+}

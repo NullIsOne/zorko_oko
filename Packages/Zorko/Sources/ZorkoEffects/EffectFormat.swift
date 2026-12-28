@@ -1,0 +1,98 @@
+import Foundation
+
+/// Файл эффекта в памяти.
+public struct EffectFile: Equatable, Sendable {
+    public var name: String
+    public var data: Data
+
+    public init(name: String, data: Data) {
+        self.name = name
+        self.data = data
+    }
+
+    /// Расширение строчными буквами.
+    public var type: String { (name as NSString).pathExtension.lowercased() }
+}
+
+/// Числовой параметр эффекта: ползунок в окне и значение в `effect.json`.
+public struct EffectParameter: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let range: ClosedRange<Double>
+    public let defaultValue: Double
+
+    public init(id: String, title: String, range: ClosedRange<Double>, defaultValue: Double) {
+        self.id = id
+        self.title = title
+        self.range = range
+        self.defaultValue = defaultValue
+    }
+
+    /// Значение в пределах ползунка; нет или не число — по умолчанию.
+    public func value(in values: [String: Double]) -> Double {
+        guard let value = values[id], value.isFinite else {
+            return defaultValue
+        }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+}
+
+/// Встроенный пример формата: файл делается по запросу и проходит обычный импорт.
+public struct EffectSample: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let makeFile: @Sendable () -> EffectFile
+
+    public init(id: String, title: String, makeFile: @escaping @Sendable () -> EffectFile) {
+        self.id = id
+        self.title = title
+        self.makeFile = makeFile
+    }
+}
+
+/// Формат эффектов: LUT, картинка, шейдер, аватар… Живёт в своём модуле и подключается через
+/// `EffectFormatRegistry` — ядро о конкретных форматах не знает.
+public protocol EffectFormat: Sendable {
+    /// Постоянный id в `effect.json` («lut.cube»): после выпуска не меняется.
+    var id: String { get }
+    /// Версия формата: растёт, когда меняется смысл файлов или параметров.
+    var version: Int { get }
+    var title: String { get }
+    /// Расширения файлов, из которых формат делает эффект («Добавить эффект…»).
+    var importTypes: [String] { get }
+    /// Расширения файлов, допустимых внутри эффекта этого формата.
+    var resourceTypes: [String] { get }
+    var parameters: [EffectParameter] { get }
+    var samples: [EffectSample] { get }
+
+    /// Файл пользователя → файлы эффекта по ролям («lut» → файл). Содержимое потом проверяет `load`.
+    func resources(from file: EffectFile) throws -> [String: EffectFile]
+    /// Проверить и загрузить файлы по ролям. Дорогая часть: вызывается один раз, не на главном потоке.
+    func load(_ resources: [String: Data]) throws -> any EffectContent
+    /// Эффект прежней версии формата → нынешняя.
+    func upgrade(_ reference: CustomEffect.FormatReference) -> CustomEffect.FormatReference
+}
+
+public extension EffectFormat {
+    var resourceTypes: [String] { importTypes }
+    var parameters: [EffectParameter] { [] }
+    var samples: [EffectSample] { [] }
+
+    func upgrade(_ reference: CustomEffect.FormatReference) -> CustomEffect.FormatReference {
+        var upgraded = reference
+        upgraded.version = version
+        return upgraded
+    }
+}
+
+/// Загруженное содержимое эффекта. Смена параметра делает новый шаг, но файлы заново не читает.
+public protocol EffectContent: Sendable {
+    /// Что нужно от источника. Область по маске добавляет ядро.
+    var capabilities: EffectCapabilities { get }
+    /// `parameters` — все параметры формата, уже в пределах ползунков.
+    func stage(parameters: [String: Double]) -> any EffectStage
+}
+
+public extension EffectContent {
+    var capabilities: EffectCapabilities { [] }
+}
