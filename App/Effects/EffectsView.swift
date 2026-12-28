@@ -13,6 +13,7 @@ struct EffectsView: View {
     @Bindable var gestures: GesturesViewModel
     @Bindable var subtitles: SubtitlesViewModel
     @Bindable var posture: PostureViewModel
+    let customEffects: CustomEffectsViewModel
     let placeholders: PlaceholderController
 
     var body: some View {
@@ -70,6 +71,7 @@ struct EffectsView: View {
                 depthSection
                 nightSection
                 privacySection
+                CustomEffectsSection(viewModel: customEffects)
                 SubtitlesSection(viewModel: subtitles)
                 GesturesSection(viewModel: gestures)
                 PlaceholdersSection(placeholders: placeholders)
@@ -85,6 +87,7 @@ struct EffectsView: View {
         }
         .padding(16)
         .frame(width: 420)
+        .effectImportSheet(customEffects)
     }
 }
 

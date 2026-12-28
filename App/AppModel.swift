@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Observation
 import ZorkoApp
 import ZorkoCore
@@ -21,9 +22,13 @@ final class AppModel {
     }()
 
     let installer = ExtensionInstaller()
+    /// Файлы эффектов открыли из Finder: меняется каждый раз, чтобы строка меню показала окно «Эффекты».
+    private(set) var openedEffectFiles = 0
     @ObservationIgnored let container: AppContainer
     /// Модель окна «Эффекты» (новый паттерн: своя модель через `init`).
     @ObservationIgnored let effects: EffectsViewModel
+    /// Модель раздела «Свои эффекты».
+    @ObservationIgnored let customEffects: CustomEffectsViewModel
     /// Модель окна «Звук» и строки микрофона в панели.
     @ObservationIgnored let audio: AudioViewModel
     /// Модель раздела «Жесты» и превью «Скелет» окна «Эффекты».
@@ -36,6 +41,7 @@ final class AppModel {
     init(container: AppContainer = .live(usesOwnExtension: AppModel.usesOwnExtension)) {
         self.container = container
         self.effects = EffectsViewModel(effects: container.effects, output: container.output)
+        self.customEffects = CustomEffectsViewModel(library: container.effectLibrary, effects: container.effects)
         self.audio = AudioViewModel(audio: container.audio)
         self.gestures = GesturesViewModel(gestures: container.gestures, effects: container.effects,
                                           output: container.output, sources: container.sources,
@@ -140,6 +146,12 @@ final class AppModel {
 
     func shutdown() {
         container.shutdown()
+    }
+
+    /// Двойной клик по `.zorkoeffect` в Finder: превью и «Добавить» — в окне «Эффекты».
+    func openEffectFiles(_ urls: [URL]) {
+        openedEffectFiles += 1
+        customEffects.open(urls)
     }
 
     func applyTilt() {

@@ -24,7 +24,7 @@ struct ZorkoOkoApp: App {
 
         Window("Эффекты", id: EffectsView.windowID) {
             EffectsView(viewModel: model.effects, gestures: model.gestures, subtitles: model.subtitles, posture: model.posture,
-                        placeholders: model.container.placeholders)
+                        customEffects: model.customEffects, placeholders: model.container.placeholders)
         }
         .windowResizability(.contentSize)
 
@@ -44,6 +44,10 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         icon
+            .onChange(of: model.openedEffectFiles) {
+                openWindow(id: EffectsView.windowID)
+                NSApp.activate(ignoringOtherApps: true)
+            }
             .task {
                 guard !started else {
                     return
@@ -90,9 +94,36 @@ private extension MenuBarLabel {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    @MainActor static var model: AppModel?
+    @MainActor static var model: AppModel? {
+        didSet {
+            openPendingFiles()
+        }
+    }
+    /// Файлы, с которыми приложение запустили: модели ещё нет.
+    @MainActor private static var pendingFiles: [URL] = []
+
+    /// Файлы `.zorkoeffect` из Finder.
+    func application(_: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            Self.pendingFiles += urls.filter(\.isFileURL)
+            Self.openPendingFiles()
+        }
+    }
 
     func applicationWillTerminate(_: Notification) {
         MainActor.assumeIsolated { Self.model?.shutdown() }
+    }
+}
+
+// MARK: - Private
+
+private extension AppDelegate {
+    @MainActor static func openPendingFiles() {
+        guard let model, !pendingFiles.isEmpty else {
+            return
+        }
+        let files = pendingFiles
+        pendingFiles = []
+        model.openEffectFiles(files)
     }
 }
