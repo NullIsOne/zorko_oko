@@ -105,6 +105,9 @@ public final class AppContainer {
                                       capture: frameCapturer) { [weak effects] chain in
             effects?.customEffects = chain
         }
+        pipeline.onEffectFailure = { [weak effectLibrary] id, error in
+            Task { @MainActor in effectLibrary?.stop(id, because: error) }
+        }
         effectLibrary.mirrorsPreview = { [weak output] in output?.mirrorsPreview ?? false }
         let placeholders = PlaceholderController(store: settings, target: pipeline, directory: placeholdersDirectory)
         self.placeholders = placeholders

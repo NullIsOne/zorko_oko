@@ -20,6 +20,8 @@ public final class EffectLibrary {
         public var isEnabled: Bool
         /// Почему эффект не работает; nil — всё в порядке.
         public var failure: String?
+        /// Почему исправный эффект выключился сам: сломался на ходу или слишком медленный.
+        public var stopReason: String?
         /// Загруженный эффект; у сломанного — nil.
         public var loaded: LoadedEffect?
 
@@ -175,9 +177,30 @@ public final class EffectLibrary {
     // MARK: - Действия
 
     public func setEnabled(_ enabled: Bool, for id: UUID) {
-        change(id) { $0.isEnabled = enabled }
+        change(id) {
+            $0.isEnabled = enabled
+            if enabled, $0.stopReason != nil {
+                // Второй шанс: прошлый отказ забывается.
+                $0.stopReason = nil
+                $0.loaded = $0.loaded?.restarted()
+            }
+        }
         saveSettings()
         publish()
+    }
+
+    /// Эффект отказал на ходу: выключить и показать причину. Кадр в звонке остаётся прежним.
+    public func stop(_ id: UUID, because error: EffectError) {
+        guard items.contains(where: { $0.id == id && $0.isEnabled }) else {
+            return
+        }
+        change(id) {
+            $0.isEnabled = false
+            $0.stopReason = "Выключен. \(error.localizedDescription)"
+        }
+        saveSettings()
+        publish()
+        Self.log.notice("effect stopped: \(error.localizedDescription, privacy: .public)")
     }
 
     public func rename(_ id: UUID, to name: String) {
@@ -343,6 +366,10 @@ private extension EffectLibrary {
         let preview = await Task.detached {
             (live ?? CapturedFrame.testCard()).flatMap { EffectPreview.make(loaded, on: $0, mirrored: mirrored) }
         }.value
+        // Сломался уже на превью (завис на GPU) — в звонок такому нельзя.
+        if let failure = loaded.failure {
+            throw failure
+        }
         return PendingImport(id: id, name: uniqueName(package.effect.name), preview: preview, isTestCard: live == nil,
                              package: package, loaded: loaded, source: source)
     }

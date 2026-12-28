@@ -3,6 +3,7 @@ import CoreMedia
 import Foundation
 import os
 import ZorkoCore
+import ZorkoEffects
 
 private let previewLog = Logger(subsystem: "io.github.nullisone.zorkooko", category: "preview")
 private let pipelineLog = Logger(subsystem: "io.github.nullisone.zorkooko", category: "pipeline")
@@ -72,6 +73,12 @@ public final class FramePipeline: @unchecked Sendable {
 
     /// Замер своих эффектов, примерно 2 раза в секунду, пока включён `measuresEffects`.
     public var onEffectTimes: (@Sendable (EffectTimes) -> Void)?
+
+    /// Свой эффект отказал на ходу: его пора выключить и показать причину. Вызывается не на главном потоке.
+    public var onEffectFailure: (@Sendable (UUID, EffectError) -> Void)? {
+        get { effects.onEffectFailure }
+        set { effects.onEffectFailure = newValue }
+    }
 
     /// Мерить каждый свой эффект отдельно (отладка): раз в полсекунды лишний рендер, поэтому по умолчанию выключено.
     public var measuresEffects: Bool {

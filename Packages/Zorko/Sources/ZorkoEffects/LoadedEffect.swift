@@ -13,7 +13,7 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
 
     init(_ effect: CustomEffect, format: any EffectFormat, content: any EffectContent) {
         self.effect = effect
-        body = .format(format, content, content.stage(parameters: Self.values(of: effect, format: format)))
+        body = .format(format, content, Self.stage(of: effect, format: format, content: content))
     }
 
     init(_ effect: CustomEffect, group: [LoadedEffect]) {
@@ -46,10 +46,18 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
 
     /// Ползунки эффекта; у группы их нет.
     public var parameters: [EffectParameter] {
-        guard case .format(let format, _, _) = body else {
+        guard case .format(let format, let content, _) = body else {
             return []
         }
-        return format.parameters
+        return format.parameters + content.parameters
+    }
+
+    /// Почему эффект перестал работать на ходу; у группы — причина первого такого вложенного.
+    public var failure: EffectError? {
+        switch body {
+        case .format(_, _, let stage): stage.failure
+        case .group(let effects): effects.lazy.compactMap(\.failure).first
+        }
     }
 
     /// Что это: название формата или состав группы.
@@ -65,9 +73,21 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
         var updated = self
         updated.effect = effect
         if case .format(let format, let content, _) = body, effect.content != self.effect.content {
-            updated.body = .format(format, content, content.stage(parameters: Self.values(of: effect, format: format)))
+            updated.body = .format(format, content, Self.stage(of: effect, format: format, content: content))
         }
         return updated
+    }
+
+    /// Тот же эффект с чистого листа: прошлая причина отказа забыта (его снова включили).
+    public func restarted() -> LoadedEffect {
+        var restarted = self
+        switch body {
+        case .format(let format, let content, _):
+            restarted.body = .format(format, content, Self.stage(of: effect, format: format, content: content))
+        case .group(let effects):
+            restarted.body = .group(effects.map { $0.restarted() })
+        }
+        return restarted
     }
 
     public func apply(to frame: EffectFrame) -> CIImage {
@@ -97,11 +117,14 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
 // MARK: - Private
 
 private extension LoadedEffect {
-    static func values(of effect: CustomEffect, format: any EffectFormat) -> [String: Double] {
-        guard case .format(let reference) = effect.content else {
-            return [:]
+    static func stage(of effect: CustomEffect, format: any EffectFormat, content: any EffectContent) -> any EffectStage {
+        var values: [String: Double] = [:]
+        if case .format(let reference) = effect.content {
+            for parameter in format.parameters + content.parameters {
+                values[parameter.id] = parameter.value(in: reference.parameters)
+            }
         }
-        return Dictionary(uniqueKeysWithValues: format.parameters.map { ($0.id, $0.value(in: reference.parameters)) })
+        return content.stage(parameters: values)
     }
 }
 
