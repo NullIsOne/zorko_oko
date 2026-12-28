@@ -52,6 +52,16 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "ZorkoEffectLUTTests"
+               BuildableName = "ZorkoEffectLUTTests"
+               BlueprintName = "ZorkoEffectLUTTests"
+               ReferencedContainer = "container:Packages/Zorko">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "ZorkoInputTests"
                BuildableName = "ZorkoInputTests"
                BlueprintName = "ZorkoInputTests"
