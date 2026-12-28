@@ -65,6 +65,46 @@ func tone(_ value: Double, area: CustomEffect.Area = .frame, needs: EffectCapabi
         #expect(effect.references.map(\.id) == ["test.double"])
     }
 
+    /// Пользователь выбрал, каким форматом открыть файл: область и начальные значения — от этого формата.
+    @Test func chosenFormatIsUsed() throws {
+        var other = ToneFormat()
+        other.id = "test.other"
+        other.defaultArea = .background
+        other.suggested = ["scale": 2]
+        let shared = EffectFormatRegistry([ToneFormat(), other])
+        #expect(shared.formats(importing: "TONE").map(\.id) == ["test.tone", "test.other"])
+        let first = try EffectPackage.open(toneFile("0.1"), registry: shared).package.effect
+        #expect(first.references.first?.id == "test.tone")
+        #expect(first.area == .frame)
+        #expect(first.references.first?.parameters == [:])
+        let chosen = try EffectPackage.open(toneFile("0.1"), registry: shared, as: "test.other").package.effect
+        #expect(chosen.references.first?.id == "test.other")
+        #expect(chosen.area == .background)
+        #expect(chosen.references.first?.parameters == ["scale": 2])
+        // Готовый эффект знает свой формат сам.
+        let package = EffectPackage(effect: chosen, files: ["value.tone": Data("0.1".utf8)])
+        let file = EffectFile(name: "x.zorkoeffect", data: try package.archive())
+        #expect(try EffectPackage.open(file, registry: shared, as: "test.tone").package.effect == chosen)
+    }
+
+    /// Выбор из списка: целый номер варианта в пределах списка.
+    @Test func optionsAreWholeNumbers() {
+        let parameter = EffectParameter(id: "mode", title: "Как", options: ["а", "б", "в"], defaultOption: 1)
+        #expect(parameter.value(in: [:]) == 1)
+        #expect(parameter.value(in: ["mode": 1.7]) == 2)
+        #expect(parameter.value(in: ["mode": 9]) == 2)
+        #expect(parameter.value(in: ["mode": -1]) == 0)
+    }
+
+    /// Что сказал формат, видно и у составного эффекта.
+    @Test func noticesReachGroup() throws {
+        var format = ToneFormat()
+        format.notices = ["уменьшено"]
+        let registry = EffectFormatRegistry([format])
+        let package = try EffectPackage.open(toneFile("0.1"), registry: registry).package
+        #expect(try EffectPackage.group([package, package], name: "Набор").load(registry).notices == ["уменьшено", "уменьшено"])
+    }
+
     /// Повторная регистрация заменяет формат.
     @Test func registrationReplacesSameID() throws {
         var registry = registry

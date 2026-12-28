@@ -36,6 +36,14 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
         return effect.area == .frame ? own : own.union(.personMask)
     }
 
+    /// Что сказать при импорте, вместе с вложенными эффектами.
+    public var notices: [String] {
+        switch body {
+        case .format(_, let content, _): content.notices
+        case .group(let effects): effects.flatMap(\.notices)
+        }
+    }
+
     /// Ползунки эффекта; у группы их нет.
     public var parameters: [EffectParameter] {
         guard case .format(let format, _, _) = body else {
