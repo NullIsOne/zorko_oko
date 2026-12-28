@@ -12,6 +12,7 @@ struct EffectsView: View {
     @Bindable var viewModel: EffectsViewModel
     @Bindable var gestures: GesturesViewModel
     @Bindable var subtitles: SubtitlesViewModel
+    @Bindable var posture: PostureViewModel
     let placeholders: PlaceholderController
 
     var body: some View {
@@ -24,6 +25,9 @@ struct EffectsView: View {
                     #if DEBUG
                     if subtitles.showsDebug {
                         SubtitleDebugOverlay(viewModel: subtitles)
+                    }
+                    if posture.showsDebug {
+                        PostureDebugOverlay(viewModel: posture)
                     }
                     #endif
                 }
@@ -52,6 +56,12 @@ struct EffectsView: View {
                     .help("Промежуточный и финальный текст, язык с уверенностью, задержка и буквы изо рта — поверх превью")
                 #endif
             }
+            #if DEBUG
+            Toggle("Осанка (отладка)", isOn: $posture.showsDebug)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .help("Положение головы против эталона, порог и график за две минуты — поверх превью")
+            #endif
             if viewModel.showsDarkHint {
                 darkBanner
             }
@@ -63,6 +73,7 @@ struct EffectsView: View {
                 SubtitlesSection(viewModel: subtitles)
                 GesturesSection(viewModel: gestures)
                 PlaceholdersSection(placeholders: placeholders)
+                PostureSection(viewModel: posture)
             }
             .formStyle(.grouped)
             .frame(minHeight: 420)

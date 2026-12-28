@@ -5,43 +5,98 @@ import os
 import Vision
 import ZorkoCore
 
+/// Рамка самого крупного лица из одного запуска Vision — для осанки.
+public struct FaceObservation: Sendable {
+    /// Время запуска (часы анализатора), с.
+    public var time: TimeInterval
+    /// Рамка в долях кадра (Vision, начало внизу слева); nil — лица нет.
+    public var box: CGRect?
+    public var frameSize: CGSize
+    /// Глубина того же кадра (Kinect).
+    public var depth: DepthFrame?
+
+    public init(time: TimeInterval, box: CGRect?, frameSize: CGSize, depth: DepthFrame? = nil) {
+        self.time = time
+        self.box = box
+        self.frameSize = frameSize
+        self.depth = depth
+    }
+}
+
 /// Глаза и рот самого крупного лица (`VNDetectFaceLandmarksRequest`) для мягкой приватности. Считает на своей
 /// очереди не чаще 15 раз в секунду, кадр не ждёт: к кадру прикладываются последние ориентиры (`FaceTrack`:
 /// держатся и сглаживаются между запусками, гаснут плавно только после 0,5 с подряд без лица). Работает, только
 /// когда эффекты просят `.faceLandmarks`. Лицо сначала ищется в вырезке вокруг прошлого лица (`headRegion`);
 /// не нашлось — в том же запуске по всему кадру.
 ///
+/// Рамку лица слушает осанка (`onObservation`, 2 раза в секунду): из того же запуска, что для эффектов, а если
+/// эффектам лицо не нужно — запрос идёт только с этой частотой.
+///
 /// Стоит перед следующим анализатором (положение головы, маска людей) и передаёт кадр ему.
 public final class FaceLandmarksAnalyzer: FrameAnalyzer, @unchecked Sendable {
     public static let minimumInterval: TimeInterval = 1.0 / 15
+    /// Как часто рамка лица отдаётся в `onObservation`.
+    public static let observationInterval: TimeInterval = 0.5
     /// Область поиска — рамка прошлого лица, увеличенная во столько раз (голова успевает сдвинуться за запуск).
     public static let regionScale: CGFloat = 2
 
+    /// Лицо в вырезке (доли кадра) или во всём кадре (nil); рамка — в долях всего кадра. Подставляется в тестах.
+    typealias Detector = @Sendable (CVPixelBuffer, CGRect?) -> DetectedFace?
+
+    struct DetectedFace {
+        var box: CGRect
+        var features: FaceFeatures?
+    }
+
     /// Следующий анализатор цепочки.
     public let next: FrameAnalyzer?
+    private let detector: Detector
+    private let clock: @Sendable () -> TimeInterval
     private let queue = DispatchQueue(label: "zorko.landmarks", qos: .userInteractive)
     private let lock = NSLock()
     // Под `lock`.
     private var busy = false
     private var lastStartedAt: TimeInterval = -.infinity
     private var track = FaceTrack()
+    private var lastObservedAt: TimeInterval = -.infinity
+    private var lockedOnObservation: (@Sendable (FaceObservation) -> Void)?
     /// Рамка прошлого лица в долях кадра (Vision, начало внизу слева) — только на очереди анализа.
     private var lastFaceBox: CGRect?
 
-    public init(next: FrameAnalyzer?) {
+    public convenience init(next: FrameAnalyzer?) {
+        self.init(next: next, detector: FaceLandmarksAnalyzer.visionDetector) { ProcessInfo.processInfo.systemUptime }
+    }
+
+    /// `detector` и `clock` — для тестов.
+    init(next: FrameAnalyzer?, detector: @escaping Detector, clock: @escaping @Sendable () -> TimeInterval) {
         self.next = next
+        self.detector = detector
+        self.clock = clock
+    }
+
+    /// Рамка лица 2 раза в секунду; вызывается на очереди анализа. nil — никто не слушает, и ради рамки Vision
+    /// не запускается.
+    public var onObservation: (@Sendable (FaceObservation) -> Void)? {
+        get { lock.withLock { lockedOnObservation } }
+        set { lock.withLock { lockedOnObservation = newValue } }
     }
 
     public func analyze(_ frame: VideoFrame, requirements: FrameRequirements) -> VideoFrame {
         var result = frame
-        if requirements.contains(.faceLandmarks) {
-            start(frame.pixelBuffer)
-            let now = ProcessInfo.processInfo.systemUptime
+        let wantsFeatures = requirements.contains(.faceLandmarks)
+        start(frame, wantsFeatures: wantsFeatures)
+        if wantsFeatures {
+            let now = clock()
             result.face = lock.withLock { track.current(now: now) }
         } else {
             lock.withLock { track.reset() }
         }
         return next?.analyze(result, requirements: requirements) ?? result
+    }
+
+    /// Дождаться текущего запуска (для тестов).
+    func waitUntilIdle() {
+        queue.sync {}
     }
 
     /// Где искать лицо: рамка прошлого лица, увеличенная в `regionScale` раз и обрезанная по кадру; nil — по всему кадру.
@@ -75,41 +130,52 @@ public final class FaceLandmarksAnalyzer: FrameAnalyzer, @unchecked Sendable {
 private extension FaceLandmarksAnalyzer {
     static let log = Logger(subsystem: "io.github.nullisone.zorkooko", category: "vision")
 
-    func start(_ pixelBuffer: CVPixelBuffer) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let go = lock.withLock { () -> Bool in
-            guard !busy, now - lastStartedAt >= Self.minimumInterval else {
-                return false
+    /// Запуск Vision, если пора: для эффектов — 15 раз в секунду, только для осанки — 2 раза.
+    func start(_ frame: VideoFrame, wantsFeatures: Bool) {
+        let now = clock()
+        let run = lock.withLock { () -> (go: Bool, observer: (@Sendable (FaceObservation) -> Void)?) in
+            let observer = now - lastObservedAt >= Self.observationInterval ? lockedOnObservation : nil
+            // Эффектам лицо нужно — осанка ждёт их ближайшего запуска, лишнего не делает.
+            let due = wantsFeatures ? now - lastStartedAt >= Self.minimumInterval : observer != nil
+            guard !busy, due else {
+                return (false, nil)
             }
             busy = true
             lastStartedAt = now
-            return true
+            if observer != nil {
+                lastObservedAt = now
+            }
+            return (true, observer)
         }
-        guard go else {
+        guard run.go else {
             return
         }
-        nonisolated(unsafe) let buffer = pixelBuffer
+        nonisolated(unsafe) let buffer = frame.pixelBuffer
+        let depth = run.observer == nil ? nil : frame.depth
+        let size = CGSize(width: frame.width, height: frame.height)
         queue.async { [weak self] in
-            self?.detect(buffer)
+            let box = self?.detect(buffer)
+            run.observer?(FaceObservation(time: now, box: box, frameSize: size, depth: depth))
         }
     }
 
-    func detect(_ pixelBuffer: CVPixelBuffer) {
+    /// Рамка найденного лица; ориентиры уходят в `track`.
+    func detect(_ pixelBuffer: CVPixelBuffer) -> CGRect? {
         // Сначала вырезка вокруг прошлого лица (быстрее), не нашлось — весь кадр в этом же запуске.
-        var found = Self.region(of: pixelBuffer, around: lastFaceBox).flatMap { detect(pixelBuffer, in: $0) }
+        var found = Self.region(of: pixelBuffer, around: lastFaceBox).flatMap { detector(pixelBuffer, $0) }
         if found == nil {
-            found = detect(pixelBuffer, in: nil)
+            found = detector(pixelBuffer, nil)
         }
         lastFaceBox = found?.box
-        let features = found.flatMap { Self.features($0.face, box: $0.box) }
         lock.withLock {
             busy = false
-            track.update(features, now: ProcessInfo.processInfo.systemUptime)
+            track.update(found?.features, now: clock())
         }
+        return found?.box
     }
 
     /// Самое крупное лицо в вырезке `region` (доли кадра) или во всём кадре; рамка — в долях всего кадра.
-    func detect(_ pixelBuffer: CVPixelBuffer, in region: CGRect?) -> (face: VNFaceObservation, box: CGRect)? {
+    static let visionDetector: Detector = { pixelBuffer, region in
         let request = VNDetectFaceLandmarksRequest()
         let handler: VNImageRequestHandler
         if let region {
@@ -126,13 +192,14 @@ private extension FaceLandmarksAnalyzer {
         do {
             try handler.perform([request])
         } catch {
-            Self.log.error("landmarks failed: \(error.localizedDescription, privacy: .public)")
+            log.error("landmarks failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
         guard let face = request.results?.max(by: { area($0) < area($1) }), face.landmarks != nil else {
             return nil
         }
-        return (face, Self.fullFrameRect(face.boundingBox, in: region))
+        let box = fullFrameRect(face.boundingBox, in: region)
+        return DetectedFace(box: box, features: features(face, box: box))
     }
 
     /// Вырезка вокруг прошлого лица, выровненная по целым пикселям, в долях кадра; nil — искать по всему кадру.
@@ -151,7 +218,7 @@ private extension FaceLandmarksAnalyzer {
                       height: pixels.height / height)
     }
 
-    func area(_ face: VNFaceObservation) -> CGFloat {
+    static func area(_ face: VNFaceObservation) -> CGFloat {
         face.boundingBox.width * face.boundingBox.height
     }
 

@@ -30,6 +30,8 @@ final class AppModel {
     @ObservationIgnored let gestures: GesturesViewModel
     /// Модель раздела «Субтитры» и строки в панели.
     @ObservationIgnored let subtitles: SubtitlesViewModel
+    /// Модель раздела «Осанка».
+    @ObservationIgnored let posture: PostureViewModel
 
     init(container: AppContainer = .live(usesOwnExtension: AppModel.usesOwnExtension)) {
         self.container = container
@@ -40,6 +42,7 @@ final class AppModel {
                                           sensor: container.sensorPreview, drawing: container.drawing,
                                           palmItem: container.palmItem)
         self.subtitles = SubtitlesViewModel(controller: container.subtitles)
+        self.posture = PostureViewModel(controller: container.posture)
     }
 
     var permissions: PermissionsService { container.permissions }

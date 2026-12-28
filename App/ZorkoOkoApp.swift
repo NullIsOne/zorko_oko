@@ -23,7 +23,7 @@ struct ZorkoOkoApp: App {
         .windowResizability(.contentSize)
 
         Window("Эффекты", id: EffectsView.windowID) {
-            EffectsView(viewModel: model.effects, gestures: model.gestures, subtitles: model.subtitles,
+            EffectsView(viewModel: model.effects, gestures: model.gestures, subtitles: model.subtitles, posture: model.posture,
                         placeholders: model.container.placeholders)
         }
         .windowResizability(.contentSize)
@@ -43,7 +43,7 @@ private struct MenuBarLabel: View {
     @State private var started = false
 
     var body: some View {
-        Image(systemName: model.cameraConnected ? "eye.fill" : "eye")
+        icon
             .task {
                 guard !started else {
                     return
@@ -65,6 +65,28 @@ private struct MenuBarLabel: View {
                 }
             }
     }
+}
+
+// MARK: - Private
+
+private extension MenuBarLabel {
+    /// Глаз, а пока поза плохая — оранжевый сидящий человек.
+    @ViewBuilder
+    var icon: some View {
+        if model.container.posture.isAlerting, let slouching = Self.slouchingIcon {
+            Image(nsImage: slouching)
+        } else {
+            Image(systemName: model.cameraConnected ? "eye.fill" : "eye")
+        }
+    }
+
+    /// Строка меню рисует символы одним цветом; чтобы остался акцент, картинка — не шаблон.
+    static let slouchingIcon: NSImage? = {
+        let image = NSImage(systemSymbolName: "figure.seated.side", accessibilityDescription: "Zorko Oko: выпрямитесь")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .semibold).applying(.init(paletteColors: [.systemOrange])))
+        image?.isTemplate = false
+        return image
+    }()
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

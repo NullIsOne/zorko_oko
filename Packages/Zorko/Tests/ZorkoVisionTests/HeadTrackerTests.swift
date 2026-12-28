@@ -2,6 +2,7 @@ import CoreVideo
 import Foundation
 import Testing
 import ZorkoCore
+import ZorkoTestSupport
 @testable import ZorkoVision
 
 @Suite struct HeadTrackerTests {
@@ -94,5 +95,55 @@ import ZorkoCore
         CVPixelBufferCreate(nil, 64, 48, kCVPixelFormatType_32BGRA, nil, &buffer)
         let out = analyzer.analyze(VideoFrame(pixelBuffer: try #require(buffer)), requirements: [])
         #expect(out.face == nil)
+    }
+
+    /// Кадры 30 к/с в течение секунды; сколько раз запускался Vision и что пришло осанке.
+    func runSecond(requirements: FrameRequirements, listens: Bool, face: CGRect?) throws -> (runs: Int, seen: [FaceObservation]) {
+        let time = Box<TimeInterval>(10)
+        let runs = Box(0)
+        let seen = Box<[FaceObservation]>([])
+        let analyzer = FaceLandmarksAnalyzer(next: nil, detector: { _, region in
+            if region == nil {
+                runs.update { $0 += 1 }
+            }
+            return region == nil ? face.map { .init(box: $0, features: nil) } : nil
+        }, clock: { time.value })
+        if listens {
+            analyzer.onObservation = { observation in seen.update { $0.append(observation) } }
+        }
+        let depth = DepthFrame(width: 2, height: 1, millimeters: [700, 700])
+        let frame = VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 64, height: 48), depth: depth)
+        for step in 0 ..< 30 {
+            time.value = 10 + Double(step) / 30
+            _ = analyzer.analyze(frame, requirements: requirements)
+            analyzer.waitUntilIdle()
+        }
+        return (runs.value, seen.value)
+    }
+
+    /// Осанка получает рамку 2 раза в секунду. Эффектам лицо не нужно — столько же и запусков Vision; нужно —
+    /// лишних запусков нет; не слушает никто — Vision не запускается.
+    @Test func postureTapDoesNotAddRequests() throws {
+        let box = CGRect(x: 0.4, y: 0.5, width: 0.2, height: 0.3)
+        let posture = try runSecond(requirements: [], listens: true, face: box)
+        #expect(posture.runs == 2)
+        #expect(posture.seen.map(\.box) == [box, box])
+        #expect(posture.seen.first?.frameSize == CGSize(width: 64, height: 48))
+        #expect(posture.seen.first?.depth?.millimeters == [700, 700])
+
+        let effects = try runSecond(requirements: .faceLandmarks, listens: false, face: box)
+        #expect(effects.seen.isEmpty)
+        let both = try runSecond(requirements: .faceLandmarks, listens: true, face: box)
+        #expect(both.runs == effects.runs)
+        #expect(both.seen.count == 2)
+
+        #expect(try runSecond(requirements: [], listens: false, face: box).runs == 0)
+    }
+
+    /// Лица нет — осанка узнаёт и об этом.
+    @Test func postureTapReportsMissingFace() throws {
+        let result = try runSecond(requirements: [], listens: true, face: nil)
+        #expect(result.seen.count == 2)
+        #expect(result.seen.allSatisfy { $0.box == nil })
     }
 }

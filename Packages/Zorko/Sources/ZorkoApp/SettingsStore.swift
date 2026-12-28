@@ -69,6 +69,12 @@ public final class SettingsStore {
         get { load(SubtitleSettings.self, forKey: Keys.subtitles) ?? SubtitleSettings() }
         set { save(newValue, forKey: Keys.subtitles) }
     }
+
+    /// Осанка: напоминания и эталоны по камерам.
+    public var posture: PostureSettings {
+        get { load(PostureSettings.self, forKey: Keys.posture) ?? PostureSettings() }
+        set { save(newValue, forKey: Keys.posture) }
+    }
 }
 
 // MARK: - Private
@@ -84,6 +90,7 @@ private extension SettingsStore {
         static let placeholders = "placeholders.settings"
         static let gestures = "gestures.settings"
         static let subtitles = "subtitles.settings"
+        static let posture = "posture.settings"
     }
 
     func save(_ value: some Encodable, forKey key: String) {

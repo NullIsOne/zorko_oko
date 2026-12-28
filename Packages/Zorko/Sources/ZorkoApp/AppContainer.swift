@@ -43,6 +43,8 @@ public final class AppContainer {
     public let palmItem: PalmItemController
     /// Субтитры в кадре.
     public let subtitles: SubtitleController
+    /// Осанка: напоминания о сутулости.
+    public let posture: PostureController
 
     private let pipeline: FramePipeline
 
@@ -59,7 +61,8 @@ public final class AppContainer {
                 palmItemDirectory: URL = PalmItemController.defaultDirectory,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil,
                 speechModels: any SpeechModelProviding = SpeechModels.live(),
-                makeTranscriber: @escaping (SubtitleLanguage) -> any SpeechTranscribing = SubtitleController.liveTranscriber) {
+                makeTranscriber: @escaping (SubtitleLanguage) -> any SpeechTranscribing = SubtitleController.liveTranscriber,
+                postureNotifier: (any PostureNotifying)? = nil) {
         // Присутствие — первым в цепочке (работает, только пока включено «Скоро вернусь»), за ним руки
         // (только пока включены жесты).
         let hands = HandPoseAnalyzer(next: analyzer)
@@ -122,6 +125,8 @@ public final class AppContainer {
         subtitles = SubtitleController(store: settings, renderer: subtitleRenderer, pipeline: audio.controller.processor.pipeline,
                                        permission: permissions.speech, models: speechModels,
                                        makeTranscriber: makeTranscriber)
+        posture = PostureController(store: settings, analyzer: analyzer as? FaceLandmarksAnalyzer,
+                                    permission: permissions.notifications, notifier: postureNotifier ?? PostureNotifier())
         // Мьют микрофона: субтитры молчат и стираются.
         audio.controller.onMuteChange = { [weak subtitles] muted in
             subtitles?.microphoneMuted = muted
@@ -196,9 +201,11 @@ public final class AppContainer {
         audio.start()
         effects.startNightMonitor()
         subtitles.start()
+        posture.start()
     }
 
     public func shutdown() {
+        posture.shutdown()
         subtitles.shutdown()
         effects.stopNightMonitor()
         audio.shutdown()
@@ -222,9 +229,11 @@ private extension AppContainer {
     func bind() {
         output.onOutputInUse = { [weak self] inUse in
             self?.kinect.outputInUseChanged(inUse)
+            self?.posture.cameraInUse = inUse
         }
         sources.onStateChange = { [weak self] state, selection in
             self?.kinect.kinectRunningChanged(selection == .kinect && state == .running)
+            self?.posture.sourceChanged(to: PostureSource(selection))
             self?.updateEffectsSource()
         }
         kinect.onModeChange = { [weak self] mode in
@@ -245,10 +254,27 @@ private extension AppContainer {
         output.onBrightness = { [weak self] brightness in
             self?.effects.brightnessChanged(brightness)
         }
+        bindPosture()
         if effects.settings.nightMode, kinect.mode != .infrared {
             kinect.mode = .infrared
         }
         updateEffectsSource()
+    }
+
+    /// Осанка: звонок виден и по микрофону (мост OBS не говорит, читают ли камеру), на Kinect нужна глубина,
+    /// наклон мотора сбрасывает эталон.
+    func bindPosture() {
+        posture.sourceChanged(to: PostureSource(sources.selection))
+        audio.output.onListenedChange = { [weak self] listened in
+            self?.posture.microphoneListened = listened
+        }
+        kinect.onTiltChange = { [weak self] in
+            self?.posture.kinectTiltChanged()
+        }
+        effects.postureNeedsDepth = posture.settings.enabled
+        posture.onEnabledChange = { [weak self] enabled in
+            self?.effects.postureNeedsDepth = enabled
+        }
     }
 
     /// «Цвет» в панели выключает ночной режим; «ИК» без него — сырая ИК-картинка, как в 0.1.
