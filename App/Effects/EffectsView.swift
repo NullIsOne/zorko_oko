@@ -26,6 +26,9 @@ struct EffectsView: View {
                     if subtitles.showsDebug {
                         SubtitleDebugOverlay(viewModel: subtitles)
                     }
+                    if posture.showsDebug {
+                        PostureDebugOverlay(viewModel: posture)
+                    }
                     #endif
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -53,6 +56,12 @@ struct EffectsView: View {
                     .help("Промежуточный и финальный текст, язык с уверенностью, задержка и буквы изо рта — поверх превью")
                 #endif
             }
+            #if DEBUG
+            Toggle("Осанка (отладка)", isOn: $posture.showsDebug)
+                .toggleStyle(.checkbox)
+                .font(.caption)
+                .help("Положение головы против эталона, порог и график за две минуты — поверх превью")
+            #endif
             if viewModel.showsDarkHint {
                 darkBanner
             }

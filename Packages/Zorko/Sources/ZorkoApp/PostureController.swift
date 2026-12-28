@@ -34,6 +34,10 @@ public final class PostureController {
     public static let settleTime: TimeInterval = 1
     /// Кадров нет дольше — считаем, что лица не видно, с.
     public static let silenceAfter: TimeInterval = 1.5
+    /// История для отладочного графика, с.
+    public static let historyTime: TimeInterval = 120
+    /// «Напомнить сейчас»: сколько держать значок, с.
+    public static let previewTime: TimeInterval = 10
 
     public var settings: PostureSettings {
         didSet {
@@ -57,6 +61,12 @@ public final class PostureController {
     public private(set) var tiltDroppedReference = false
     /// Почему последнего напоминания не было; nil — было или не нужно.
     public private(set) var lastSkip: PostureReminderSkip?
+    /// Оценки за последние `historyTime` секунд (отладка).
+    public private(set) var history: [PostureReading] = []
+    /// Идёт «Запись позы для разбора»: сколько секунд записано; nil — не идёт.
+    public private(set) var recordedSeconds: TimeInterval?
+    /// Как человек сидит сейчас — разметка записи.
+    public var recordingLabel = PostureRecording.Label.straight
 
     /// Читает ли звонок камеру; nil — определить нельзя (мост OBS).
     @ObservationIgnored public var cameraInUse: Bool?
@@ -81,6 +91,10 @@ public final class PostureController {
     /// За эту сутулость уже напоминали: ждём следующего раза, это не пропуск.
     @ObservationIgnored private var remindedThisTime = false
     @ObservationIgnored private var captured: [PosturePosition] = []
+    @ObservationIgnored private var recording: PostureRecording?
+    @ObservationIgnored private var recordingSource: PostureSource?
+    /// До какого времени держать значок после «Напомнить сейчас».
+    @ObservationIgnored private var previewUntil: TimeInterval?
 
     /// `analyzer` — nil в тестах (образцы подаются через `observe`).
     public init(store: SettingsStore, analyzer: FaceLandmarksAnalyzer?, permission: NotificationPermission,
@@ -163,7 +177,53 @@ public final class PostureController {
             captured.append(sample.position)
         }
         finishCaptureIfDue(now: time)
-        handle(evaluator.update(sample, reference: reference, time: time))
+        let new = evaluator.update(sample, reference: reference, time: time)
+        handle(new)
+        record(sample, state: new.state, time: time)
+    }
+
+    /// «Напомнить сейчас» (отладка): уведомление и значок без сутулости и без проверок интервала и звонка.
+    public func remindNow() {
+        Self.log.notice("reminder sent by hand")
+        previewUntil = clock() + Self.previewTime
+        setAlerting(true)
+        notifier.remind()
+    }
+
+    /// Начать «Запись позы для разбора». Без эталона разбирать нечего — false.
+    @discardableResult
+    public func startRecording() -> Bool {
+        guard settings.enabled, let reference else {
+            return false
+        }
+        recording = PostureRecording(sensitivity: settings.sensitivity, reference: reference)
+        recordingSource = source
+        recordingLabel = .straight
+        recordedSeconds = 0
+        Self.log.notice("posture recording started")
+        return true
+    }
+
+    /// Закончить запись; nil — запись не шла.
+    public func stopRecording() -> PostureRecording? {
+        defer {
+            recording = nil
+            recordedSeconds = nil
+        }
+        if let recording {
+            Self.log.notice("posture recording stopped, \(recording.duration, privacy: .public) s")
+        }
+        return recording
+    }
+
+    /// Сохранить запись в папку (вне репозитория) как posture-ГГГГММДД-ЧЧММСС.json; возвращает путь.
+    public nonisolated static func save(_ recording: PostureRecording, to folder: URL) throws -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let url = folder.appendingPathComponent("posture-\(formatter.string(from: recording.created)).json")
+        try recording.encoded().write(to: url, options: .atomic)
+        return url
     }
 
     /// Раз в секунду: кадров нет — лица не видно; звонок кончился или прошёл интервал — пора напомнить.
@@ -228,6 +288,8 @@ private extension PostureController {
         captured = []
         lastSkip = nil
         remindedThisTime = false
+        history = []
+        previewUntil = nil
         setAlerting(false)
     }
 
@@ -249,6 +311,11 @@ private extension PostureController {
     func handle(_ new: PostureReading) {
         let old = reading?.state
         reading = new
+        history.append(new)
+        history.removeAll { new.time - $0.time > Self.historyTime }
+        if let until = previewUntil, new.time >= until {
+            previewUntil = nil
+        }
         if new.state != old {
             Self.log.notice("posture \(old?.rawValue ?? "-", privacy: .public) → \(new.state.rawValue, privacy: .public)")
             lastSkip = nil
@@ -261,8 +328,17 @@ private extension PostureController {
                 notifier.withdraw()
             }
         }
-        setAlerting(new.state == .bad)
+        setAlerting(new.state == .bad || previewUntil != nil)
         remindIfNeeded(now: new.time)
+    }
+
+    /// В записи — только камера, с которой её начали: эталон у неё один.
+    func record(_ sample: PostureSample?, state: PostureState, time: TimeInterval) {
+        guard recording != nil, source == recordingSource else {
+            return
+        }
+        recording?.append(.init(time: time, position: sample?.position, label: recordingLabel, state: state))
+        recordedSeconds = recording?.duration
     }
 
     func setAlerting(_ alerting: Bool) {
