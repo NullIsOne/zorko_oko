@@ -5,6 +5,7 @@ import ZorkoCore
 import ZorkoEffectLUT
 import ZorkoEffects
 import ZorkoProcessing
+import ZorkoShaderCompiler
 import ZorkoTestSupport
 @testable import ZorkoApp
 
@@ -193,7 +194,7 @@ private final class LibraryFixture {
 
     /// Формат один — выбирать нечего; у встроенного примера он тоже уже выбран.
     @Test func noChoiceForSingleFormat() async throws {
-        let library = await fixture.library(AppContainer.effectFormats)
+        let library = await fixture.library(AppContainer.effectFormats(shaders: LocalShaderCompiler()))
         let sample = try #require(library.samples.first { $0.format == "image.texture" })
         await library.open(sample)
         #expect(library.pending?.format == "image.texture")
@@ -354,7 +355,7 @@ private final class LibraryFixture {
 @Suite struct AppEffectFormatsTests {
     /// Все форматы приложения: id не повторяются, каждый пример открывается и переживает экспорт.
     @Test func everySampleSurvivesExport() throws {
-        let registry = AppContainer.effectFormats
+        let registry = AppContainer.effectFormats(shaders: LocalShaderCompiler())
         #expect(Set(registry.formats.map(\.id)).count == registry.formats.count)
         #expect(Set(registry.samples.map(\.id)).count == registry.samples.count)
         for sample in registry.samples {

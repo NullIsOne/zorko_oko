@@ -1,0 +1,226 @@
+import CoreImage
+import CoreVideo
+import Foundation
+import Testing
+import ZorkoCore
+import ZorkoEffects
+import ZorkoProcessing
+import ZorkoShaderCompiler
+import ZorkoTestSupport
+@testable import ZorkoEffectShader
+
+/// Шейдеры на настоящем пути кадра — через `EffectProcessor`; компиляция — в процессе тестов.
+@Suite(.serialized, .enabled(if: LocalShaderCompiler.isSupported, "нужны динамические библиотеки Metal"))
+struct ShaderRenderTests {
+    let processor = EffectProcessor()
+    let registry = EffectFormatRegistry([ShaderFormat(compiler: LocalShaderCompiler())])
+
+    func effect(_ body: String, _ parameters: [String: Double] = [:], header: String = "") throws -> LoadedEffect {
+        let text = header + "\nfloat4 effect(float2 uv, Frame frame, Parameters p) { \(body) }\n"
+        var package = try EffectPackage.open(EffectFile(name: "a.metal", data: Data(text.utf8)), registry: registry).package
+        if case .format(var reference) = package.effect.content {
+            reference.parameters = parameters
+            package.effect.content = .format(reference)
+        }
+        return try package.load(registry)
+    }
+
+    /// Кадр: красный растёт слева направо, зелёный — сверху вниз.
+    func gradient(width: Int = 256, height: Int = 144) throws -> CVPixelBuffer {
+        try SyntheticFrames.make(width: width, height: height) { x, y in
+            (UInt8(x * 255 / (width - 1)), UInt8(y * 255 / (height - 1)), 50)
+        }
+    }
+
+    func configuration(_ effect: LoadedEffect, hasDepth: Bool = false) -> EffectsConfiguration {
+        var configuration = EffectsConfiguration()
+        configuration.customEffects = CustomEffectChain([effect])
+        configuration.sourceHasDepth = hasDepth
+        return configuration
+    }
+
+    func expect(_ buffer: CVPixelBuffer, _ x: Int, _ y: Int, _ color: [UInt8], tolerance: Int = 2,
+                sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let pixel = try SyntheticFrames.pixel(buffer, x, y)
+        #expect(zip(pixel, color).allSatisfy { abs(Int($0) - Int($1)) <= tolerance }, "(\(x), \(y)): \(pixel), а не \(color)",
+                sourceLocation: sourceLocation)
+    }
+
+    /// Шейдер, который возвращает кадр, ничего не меняет: ни цвет, ни стороны.
+    @Test func identityKeepsFrame() throws {
+        let source = try gradient()
+        let loaded = try effect("return frame.color(uv);")
+        let out = try #require(processor.process(VideoFrame(pixelBuffer: source), configuration: configuration(loaded)))
+        for (x, y) in [(0, 0), (255, 0), (0, 143), (255, 143), (100, 30)] {
+            try expect(out, x, y, try SyntheticFrames.pixel(source, x, y), tolerance: 1)
+        }
+    }
+
+    /// Ползунки: значение по умолчанию, своё и за пределами.
+    @Test func slidersReachShader() throws {
+        let header = "// @slider red \"Красный\" 0 1 0.2\n// @slider green \"Зелёный\" 0 1 0.4"
+        let source = VideoFrame(pixelBuffer: try gradient())
+        for (parameters, color) in [([:], [51, 102, 0]), (["green": 1], [51, 255, 0]), (["red": 9], [255, 102, 0])]
+            as [([String: Double], [UInt8])] {
+            let loaded = try effect("return float4(p.red, p.green, 0, 1);", parameters, header: header)
+            #expect(loaded.parameters.map(\.title) == ["Красный", "Зелёный"])
+            try expect(try #require(processor.process(source, configuration: configuration(loaded))), 10, 10, color)
+        }
+    }
+
+    /// Кадр 4:3 обрезается до 16:9: `uv` и `size` — от видимой части, y сверху.
+    @Test func coordinatesFollowVisibleFrame() throws {
+        let source = VideoFrame(pixelBuffer: try gradient(width: 640, height: 480))
+        let loaded = try effect("return float4(uv, frame.size.y / 720.0, 1);")
+        let out = try #require(processor.render(source, configuration: configuration(loaded), to: .hd720))
+        try expect(out, 20, 20, [4, 7, 128], tolerance: 3)
+        try expect(out, 1260, 700, [251, 248, 128], tolerance: 3)
+    }
+
+    /// Маска: без неё эффект недоступен источнику, с ней виден человек.
+    @Test func maskReachesShader() throws {
+        var mask = Mask8(width: 256, height: 144)
+        for y in 0 ..< 72 {
+            for x in 0 ..< 256 {
+                mask.bytes[y * 256 + x] = 255
+            }
+        }
+        let loaded = try effect("return float4(float3(frame.mask(uv)), 1);")
+        #expect(loaded.capabilities == .personMask)
+        let frame = VideoFrame(pixelBuffer: try gradient(), personMask: mask.pixelBuffer())
+        let out = try #require(processor.process(frame, configuration: configuration(loaded)))
+        try expect(out, 128, 20, [255, 255, 255])
+        try expect(out, 128, 120, [0, 0, 0])
+    }
+
+    /// Глубина — в метрах; на вебке эффект недоступен и кадр прежний.
+    @Test func depthReachesShader() throws {
+        let loaded = try effect("return float4(float3(frame.depth(uv) / 4.0), 1);")
+        #expect(loaded.capabilities == .depth)
+        let millimeters = (0 ..< 64 * 36).map { UInt16($0 % 64 < 32 ? 1000 : 3000) }
+        let frame = VideoFrame(pixelBuffer: try gradient(), depth: DepthFrame(width: 64, height: 36, millimeters: millimeters))
+        let out = try #require(processor.process(frame, configuration: configuration(loaded, hasDepth: true)))
+        try expect(out, 20, 70, [64, 64, 64])
+        try expect(out, 230, 70, [191, 191, 191])
+        let webcam = configuration(loaded)
+        #expect(webcam.customEffects.active(available: webcam.availableCapabilities).isEmpty)
+        #expect(loaded.capabilities.missingReason?.contains("Kinect") == true)
+    }
+
+    /// Ошибки в тексте: номер строки пользователя; нет функции или не та сигнатура — подсказка.
+    @Test func compileErrorsAreReadable() {
+        func reason(_ text: String) -> String {
+            let error = #expect(throws: EffectError.self) {
+                try registry.importFile(EffectFile(name: "a.metal", data: Data(text.utf8)))
+            }
+            return error?.localizedDescription ?? ""
+        }
+        #expect(reason("// раз\nfloat4 effect(float2 uv, Frame frame, Parameters p) {\n    return nothing(uv);\n}")
+            .hasPrefix("Шейдер не собрался, строка 3: "))
+        for text in ["float4 other(float2 uv) { return 1; }", "float4 effect(float2 uv) { return 1; }"] {
+            #expect(reason(text) == "В шейдере нужна функция \(ShaderSource.signature)")
+        }
+    }
+
+    /// Два шейдера подряд не путаются: у каждого своя библиотека.
+    @Test func shadersDoNotMix() throws {
+        let red = try effect("return float4(1, 0, 0, 1);")
+        let swap = try effect("return frame.color(uv).gbra;")
+        var both = configuration(red)
+        both.customEffects.effects.append(swap)
+        let out = try #require(processor.process(VideoFrame(pixelBuffer: try gradient()), configuration: both))
+        try expect(out, 100, 100, [0, 0, 255])
+    }
+
+    /// Экспорт в `.zorkoeffect` и обратно.
+    @Test func survivesExport() throws {
+        let sample = try #require(registry.samples.first)
+        let package = try EffectPackage.open(sample.makeFile(), registry: registry).package
+        let file = EffectFile(name: "x.zorkoeffect", data: try package.archive())
+        #expect(try EffectPackage.open(file, registry: registry).package == package)
+    }
+
+    /// Слишком медленный на подставном времени: кадр прежний, об отказе сказано один раз, повторное включение — с нуля.
+    @Test func slowShaderIsSwitchedOff() throws {
+        let renderer = try renderer("float4 effect(float2 uv, Frame frame, Parameters p) { return float4(1); }")
+        let format = StubFormat(stage: { ShaderStage(renderer: renderer, values: []) })
+        let slow = EffectFormatRegistry([format])
+        let loaded = try EffectPackage.open(EffectFile(name: "a.stub", data: Data("x".utf8)), registry: slow).loaded
+        let failures = Failures()
+        processor.onEffectFailure = { failures.add($0, $1) }
+        let source = VideoFrame(pixelBuffer: try gradient())
+        try expect(try #require(processor.process(source, configuration: configuration(loaded))), 0, 0, [255, 255, 255])
+        (format.last.value as? ShaderStage)?.budget.fail(.tooSlow(milliseconds: 20, limit: 8))
+        for _ in 0 ..< 3 {
+            try expect(try #require(processor.process(source, configuration: configuration(loaded))), 0, 0, [0, 0, 50])
+        }
+        #expect(failures.all == [.tooSlow(milliseconds: 20, limit: 8)])
+        let again = loaded.restarted()
+        #expect(again.failure == nil)
+        try expect(try #require(processor.process(source, configuration: configuration(again))), 0, 0, [255, 255, 255])
+    }
+
+    /// Примеры укладываются в бюджет эффекта (лучший проход: чужая нагрузка только прибавляет).
+    @Test func samplesFitBudget() throws {
+        let depth = DepthFrame(width: 640, height: 480, millimeters: Array(repeating: 2000, count: 640 * 480))
+        let frame = EffectFrame(image: CIImage(cvPixelBuffer: try gradient(width: 1280, height: 720)), depth: depth)
+        for sample in ShaderSample.allCases {
+            let renderer = try renderer(sample.source)
+            let times = try (0 ..< 8).map { _ in try renderer.render(frame, values: [2, 1], time: 1).time }
+            let best = times.min() ?? .infinity
+            print(String(format: "Шейдер «%@» 1280×720: %.2f мс GPU", sample.title, best * 1000))
+            #expect(best < EffectBudget.limit)
+        }
+    }
+
+    private func renderer(_ text: String) throws -> ShaderRenderer {
+        let content = try ShaderFormat(compiler: LocalShaderCompiler()).load(["shader": Data(text.utf8)])
+        return try #require(content as? ShaderContent).renderer
+    }
+}
+
+/// Отказы, о которых сообщил обработчик.
+private final class Failures: @unchecked Sendable {
+    private let lock = NSLock()
+    private var errors: [EffectError] = []
+
+    var all: [EffectError] { lock.withLock { errors } }
+
+    func add(_: UUID, _ error: EffectError) {
+        lock.withLock { errors.append(error) }
+    }
+}
+
+/// Последний шаг, который сделал формат.
+private final class LastStage: @unchecked Sendable {
+    var value: (any EffectStage)?
+}
+
+/// Формат с шагом, до которого тест может дотянуться.
+private struct StubFormat: EffectFormat {
+    struct Content: EffectContent {
+        let make: @Sendable () -> any EffectStage
+        let last: LastStage
+
+        func stage(parameters _: [String: Double]) -> any EffectStage {
+            let stage = make()
+            last.value = stage
+            return stage
+        }
+    }
+
+    let id = "test.stub"
+    let version = 1
+    let title = "Заготовка"
+    let importTypes = ["stub"]
+    let stage: @Sendable () -> any EffectStage
+    let last = LastStage()
+
+    func resources(from file: EffectFile) throws -> [String: EffectFile] {
+        ["stub": file]
+    }
+
+    func load(_: [String: Data]) throws -> any EffectContent {
+        Content(make: stage, last: last)
+    }
+}
