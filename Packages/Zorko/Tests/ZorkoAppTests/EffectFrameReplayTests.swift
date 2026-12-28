@@ -3,7 +3,7 @@ import Testing
 import ZorkoCore
 import ZorkoEffects
 import ZorkoProcessing
-@testable import ZorkoEffectLUT
+@testable import ZorkoApp
 
 /// Прогон эффектов по «Кадрам-образцам» — только если путь к ним задан
 /// (`TEST_RUNNER_ZORKO_EFFECT_FRAMES=/путь/папка xcodebuild … test`): в кадрах лицо, в репозиторий они не попадают.
@@ -18,14 +18,14 @@ import ZorkoProcessing
             }
         }
 
-    /// Каждый пример LUT в каждой области: рендер есть и укладывается в кадр.
+    /// Каждый встроенный пример всех форматов в каждой области: рендер есть и укладывается в кадр.
     @Test(.enabled(if: !EffectFrameReplayTests.samples.isEmpty, "нужен путь к кадрам-образцам"))
     func ownerFrames() throws {
-        let registry = EffectFormatRegistry([LUTFormat()])
+        let registry = AppContainer.effectFormats
         for url in Self.samples {
             let captured = try EffectFrameSample.load(url)
             for sample in registry.samples {
-                var (package, _) = try EffectPackage.open(sample.makeFile(), registry: registry)
+                var (package, _) = try EffectPackage.open(sample.makeFile(), registry: registry, as: sample.format)
                 for area in CustomEffect.Area.allCases {
                     package.effect.area = area
                     var configuration = captured.configuration
