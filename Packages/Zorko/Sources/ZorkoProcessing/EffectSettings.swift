@@ -1,4 +1,5 @@
 import ZorkoCore
+import ZorkoEffects
 
 /// Настройки эффектов из окна «Эффекты». Хранятся в `SettingsStore` как JSON; новые поля этапов 0.2+
 /// читаются с умолчаниями, поэтому старые настройки не теряются.
@@ -166,6 +167,8 @@ public struct EffectsConfiguration: Equatable, Sendable {
     public var speech: SpeechPulse
     /// Включены жесты: нужны руки и плечи (`.hands`). Жесты в 0.5 только с Kinect.
     public var wantsHands: Bool
+    /// Свои эффекты пользователя по порядку: поверх фона и приватности.
+    public var customEffects = CustomEffectChain()
 
     public init(settings: EffectSettings = EffectSettings(), sourceHasDepth: Bool = false, isInfrared: Bool = false,
                 speech: SpeechPulse = .silent, wantsHands: Bool = false) {
@@ -185,12 +188,27 @@ public struct EffectsConfiguration: Equatable, Sendable {
     /// Голограмма рисуется по глубине, без неё (вебка) недоступна.
     public var isHologramActive: Bool { settings.privacy == .hologram && sourceHasDepth }
 
-    public var isActive: Bool { settings.needsPersonMask || isNightActive || isHologramActive }
+    public var isActive: Bool { settings.needsPersonMask || isNightActive || isHologramActive || hasCustomEffects }
+
+    /// Что источник даёт своим эффектам. `AvatarRig` появится с расчётом мимики (0.8d).
+    public var availableCapabilities: EffectCapabilities {
+        sourceHasDepth ? [.personMask, .face, .depth] : [.personMask, .face]
+    }
+
+    /// Есть свои эффекты, которым хватает возможностей источника.
+    public var hasCustomEffects: Bool { !customEffects.active(available: availableCapabilities).isEmpty }
+
+    /// Маска человека нужна фону и приватности (голограмма рисуется без неё) или своим эффектам.
+    public var needsPersonMask: Bool {
+        (settings.needsPersonMask && !isHologramActive) || customCapabilities.contains(.personMask)
+    }
 
     /// Kinect: маска по порогу глубины с краями от Vision (в цвете). Вебка: маска Vision,
     /// со стеной — только самый крупный человек. Голограмме нужна только глубина. Без эффектов — ничего.
     public var requirements: FrameRequirements {
-        baseRequirements.union(showsFaceFeatures ? .faceLandmarks : []).union(wantsHands && sourceHasDepth ? .hands : [])
+        baseRequirements
+            .union(showsFaceFeatures || customCapabilities.contains(.face) ? .faceLandmarks : [])
+            .union(wantsHands && sourceHasDepth ? .hands : [])
     }
 
     /// Мягкая приватность работает поверх силуэта, стилизации и голограммы.
@@ -198,16 +216,18 @@ public struct EffectsConfiguration: Equatable, Sendable {
         settings.showFaceFeatures && (settings.privacyNeedsMask || isHologramActive)
     }
 
-    var baseRequirements: FrameRequirements {
-        if isHologramActive {
-            return [.depth]
-        }
-        guard settings.needsPersonMask else {
-            return []
-        }
+    /// Откуда берётся маска человека у этого источника.
+    var maskRequirements: FrameRequirements {
         if sourceHasDepth {
             return isInfrared ? [.depth] : [.depth, .personMask]
         }
         return settings.invisibleWall ? [.personMask, .largestPersonOnly] : [.personMask]
     }
+
+    var baseRequirements: FrameRequirements {
+        let depth: FrameRequirements = isHologramActive || customCapabilities.contains(.depth) ? [.depth] : []
+        return needsPersonMask ? depth.union(maskRequirements) : depth
+    }
+
+    var customCapabilities: EffectCapabilities { customEffects.capabilities(available: availableCapabilities) }
 }

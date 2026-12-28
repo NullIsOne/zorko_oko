@@ -2,6 +2,7 @@ import CoreImage.CIFilterBuiltins
 import CoreVideo
 import Metal
 import ZorkoCore
+import ZorkoEffects
 
 /// Эффект кадра на Core Image. `mask` — растушёванная маска людей (красный канал: 1 — человек) размера кадра;
 /// nil — эффекту маска не нужна.
@@ -310,6 +311,20 @@ private extension EffectProcessor {
             nightLevels.reset()
             return image
         }
+        let mask = configuration.needsPersonMask
+            ? maskImage(for: frame, configuration: configuration, extent: image.extent)
+            : nil
+        let base = baseImage(frame, image: image, mask: mask, configuration: configuration)
+        guard configuration.hasCustomEffects else {
+            return base
+        }
+        // Свои эффекты — поверх фона, приватности и «глаз и рта».
+        let input = EffectFrame(image: base, mask: mask, depth: frame.depth, face: frame.face, avatarRig: frame.avatarRig)
+        return configuration.customEffects.apply(to: input, available: configuration.availableCapabilities)
+    }
+
+    /// Встроенные эффекты: голограмма или ночь, фон и приватность, поверх — «глаза и рот».
+    func baseImage(_ frame: VideoFrame, image: CIImage, mask: CIImage?, configuration: EffectsConfiguration) -> CIImage {
         if configuration.isHologramActive {
             let hologram = hologramImage(frame, configuration: configuration, extent: image.extent)
             return withFaceFeatures(hologram, original: image, frame: frame, configuration: configuration)
@@ -321,12 +336,10 @@ private extension EffectProcessor {
         } else {
             nightLevels.reset()
         }
-        let mask = configuration.settings.needsPersonMask
-            ? maskImage(for: frame, configuration: configuration, extent: image.extent)
-            : nil
         var effect = PersonEffect(settings: configuration.settings, images: images)
         effect.speech = configuration.activeSpeech
-        let applied = effect.apply(to: output, mask: mask)
+        // Маска могла понадобиться только своим эффектам.
+        let applied = effect.apply(to: output, mask: configuration.settings.needsPersonMask ? mask : nil)
         return withFaceFeatures(applied, original: output, frame: frame, configuration: configuration)
     }
 
