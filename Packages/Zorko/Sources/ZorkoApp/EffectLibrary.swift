@@ -26,15 +26,26 @@ public final class EffectLibrary {
         public var id: UUID { effect.id }
     }
 
+    /// Как можно использовать файл: формат из реестра.
+    public struct FormatChoice: Equatable, Identifiable, Sendable {
+        public let id: String
+        public let title: String
+    }
+
     /// Новый эффект, который ждёт «Добавить» или «Отмена».
     public struct PendingImport: Identifiable {
-        public let id = UUID()
+        /// Постоянный, пока файл тот же: иначе при смене формата лист превью закрывался бы и открывался заново.
+        public let id: UUID
         public var name: String
         public let preview: EffectPreview?
         /// Живого кадра не было — превью на рисованном.
         public let isTestCard: Bool
         let package: EffectPackage
         public let loaded: LoadedEffect
+        fileprivate let source: EffectSource
+
+        /// Каким форматом открыт файл.
+        public var format: String? { package.effect.references.first?.id }
     }
 
     public private(set) var items: [Item] = []
@@ -99,6 +110,38 @@ public final class EffectLibrary {
     public func open(_ sample: EffectSample) async {
         queue.append(.sample(sample))
         await openNext()
+    }
+
+    /// Как ещё можно использовать новый файл: картинка — наложение, трафарет или фон. Выбирать не из чего — пусто.
+    public var pendingFormats: [FormatChoice] {
+        guard let type = pending?.source.fileType else {
+            return []
+        }
+        let choices = store.registry.formats(importing: type).map { FormatChoice(id: $0.id, title: $0.title) }
+        return choices.count > 1 ? choices : []
+    }
+
+    /// Открыть новый файл другим форматом: имя и лист остаются, превью и настройки — заново.
+    public func choosePendingFormat(_ format: String) async {
+        guard let current = pending, !isImporting, current.format != format else {
+            return
+        }
+        isImporting = true
+        errorMessage = nil
+        do {
+            var changed = try await load(current.source, as: format, id: current.id)
+            // Пока файл читался, имя могли поменять, а лист — закрыть.
+            if let pending, pending.id == current.id {
+                changed.name = pending.name
+                self.pending = changed
+            }
+        } catch {
+            report(error, action: "import")
+        }
+        isImporting = false
+        if pending == nil {
+            await openNext()
+        }
     }
 
     public func renamePending(_ name: String) {
@@ -226,10 +269,18 @@ private enum EffectSource: Sendable {
     case url(URL)
     case sample(EffectSample)
 
-    func open(_ registry: EffectFormatRegistry) throws -> (package: EffectPackage, loaded: LoadedEffect) {
+    /// Расширение файла пользователя; у примера формат уже выбран.
+    var fileType: String? {
         switch self {
-        case .url(let url): try EffectPackage.open(url, registry: registry)
-        case .sample(let sample): try EffectPackage.open(sample.makeFile(), registry: registry)
+        case .url(let url): url.pathExtension
+        case .sample: nil
+        }
+    }
+
+    func open(_ registry: EffectFormatRegistry, as format: String?) throws -> (package: EffectPackage, loaded: LoadedEffect) {
+        switch self {
+        case .url(let url): try EffectPackage.open(url, registry: registry, as: format)
+        case .sample(let sample): try EffectPackage.open(sample.makeFile(), registry: registry, as: format ?? sample.format)
         }
     }
 }
@@ -275,9 +326,7 @@ private extension EffectLibrary {
         while pending == nil, !queue.isEmpty {
             let source = queue.removeFirst()
             do {
-                let registry = store.registry
-                let (package, loaded) = try await Task.detached { try source.open(registry) }.value
-                pending = await makePending(package, loaded)
+                pending = try await load(source)
             } catch {
                 report(error, action: "import")
             }
@@ -285,14 +334,17 @@ private extension EffectLibrary {
         isImporting = false
     }
 
-    func makePending(_ package: EffectPackage, _ loaded: LoadedEffect) async -> PendingImport {
+    /// Прочитать файл и сделать превью; разбор и рендер — не на главном потоке.
+    func load(_ source: EffectSource, as format: String? = nil, id: UUID = UUID()) async throws -> PendingImport {
+        let registry = store.registry
+        let (package, loaded) = try await Task.detached { try source.open(registry, as: format) }.value
         let live = await capture?.captureFrame()
         let mirrored = live != nil && mirrorsPreview()
         let preview = await Task.detached {
             (live ?? CapturedFrame.testCard()).flatMap { EffectPreview.make(loaded, on: $0, mirrored: mirrored) }
         }.value
-        return PendingImport(name: uniqueName(package.effect.name), preview: preview, isTestCard: live == nil,
-                             package: package, loaded: loaded)
+        return PendingImport(id: id, name: uniqueName(package.effect.name), preview: preview, isTestCard: live == nil,
+                             package: package, loaded: loaded, source: source)
     }
 
     /// Новый эффект всегда получает свой id: тот же файл можно добавить дважды.
