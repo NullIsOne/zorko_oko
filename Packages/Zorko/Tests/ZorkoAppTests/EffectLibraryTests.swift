@@ -203,6 +203,18 @@ private final class LibraryFixture {
         #expect(library.items.first?.effect.area == .background)
     }
 
+    /// «Новогодний» добавляется из примеров: четыре ползунка, глубина не обязательна.
+    @Test(.enabled(if: LocalShaderCompiler.isSupported, "нужны динамические библиотеки Metal"))
+    func newYearSampleIsAdded() async throws {
+        let library = await fixture.library(AppContainer.effectFormats(shaders: LocalShaderCompiler()))
+        await library.open(try #require(library.samples.first { $0.title == "Новогодний" }))
+        await library.confirmImport()
+        let item = try #require(library.items.first)
+        #expect(item.effect.name == "Новогодний")
+        #expect(item.loaded?.parameters.map(\.title) == ["Густота снега", "Скорость снега", "Скорость мигания", "Яркость гирлянды"])
+        #expect(item.loaded?.capabilities == .personMask)
+    }
+
     /// Несколько файлов сразу показываются по одному.
     @Test func filesAreQueued() async throws {
         let library = await fixture.library()

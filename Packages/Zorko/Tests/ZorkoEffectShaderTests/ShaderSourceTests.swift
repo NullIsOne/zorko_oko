@@ -26,6 +26,13 @@ import ZorkoEffects
         #expect(try parse(Self.body + "float a(Frame f, float2 uv) { return f.depth(uv); }").capabilities == .depth)
     }
 
+    /// Необязательная глубина не мешает вебке; маска остаётся нужной.
+    @Test func depthCanBeOptional() throws {
+        let code = Self.body + "float a(Frame f, float2 uv) { return f.depth(uv) + f.mask(uv); }"
+        #expect(try parse(code).capabilities == [.depth, .personMask])
+        #expect(try parse("// @optional depth\n" + code).capabilities == .personMask)
+    }
+
     @Test(arguments: [
         ("kernel void a() {}", "а не ядро"),
         ("void a(device float *x) {}", "«device»"),
@@ -44,6 +51,7 @@ import ZorkoEffects
         ("// @slider amount Сила 0 1 0.5", "строка 2: ползунок пишется так"),
         ("// @slider amount \"Сила\" 1 0 0.5", "строка 2: у ползунка неверные пределы"),
         ("// @slider amount \"Сила\" 0 1 5", "строка 2: у ползунка неверные пределы"),
+        ("// @optional mask", "строка 2: необязательной бывает только глубина"),
         ("// @slider a \"А\" 0 1 0\n// @slider a \"Б\" 0 1 0", "строка 3: ползунок «a» уже есть"),
     ])
     func rejectsWithReason(text: String, reason: String) {

@@ -160,17 +160,80 @@ struct ShaderRenderTests {
         try expect(try #require(processor.process(source, configuration: configuration(again))), 0, 0, [255, 255, 255])
     }
 
-    /// Примеры укладываются в бюджет эффекта (лучший проход: чужая нагрузка только прибавляет).
-    @Test func samplesFitBudget() throws {
-        let depth = DepthFrame(width: 640, height: 480, millimeters: Array(repeating: 2000, count: 640 * 480))
-        let frame = EffectFrame(image: CIImage(cvPixelBuffer: try gradient(width: 1280, height: 720)), depth: depth)
-        for sample in ShaderSample.allCases {
-            let renderer = try renderer(sample.source)
-            let times = try (0 ..< 8).map { _ in try renderer.render(frame, values: [2, 1], time: 1).time }
-            let best = times.min() ?? .infinity
-            print(String(format: "Шейдер «%@» 1280×720: %.2f мс GPU", sample.title, best * 1000))
-            #expect(best < EffectBudget.limit)
+    /// «Новогодний»: снег за человеком, шапка на верхнем крае, лампочки на контуре; с глубиной снег и перед человеком.
+    @Test func newYearSample() throws {
+        let sample = try sampleRenderer(.newYear)
+        #expect(sample.capabilities == .personMask)
+        let values = Dictionary(uniqueKeysWithValues: zip(sample.parameters.map(\.id), sample.parameters.indices))
+        func render(_ changes: [String: Float], depth: DepthFrame? = nil, time: TimeInterval = 5) throws -> CVPixelBuffer {
+            var numbers = sample.parameters.map { Float($0.defaultValue) }
+            for (id, value) in changes {
+                numbers[try #require(values[id])] = value
+            }
+            let frame = EffectFrame(image: Self.gray, mask: Self.person, depth: depth)
+            return try pixels(try sample.renderer.render(frame, values: numbers, time: time).image)
         }
+        /// Сколько точек области не серые.
+        func changed(_ buffer: CVPixelBuffer, _ xs: Range<Int>, _ ys: Range<Int>) throws -> Int {
+            var count = 0
+            for y in stride(from: ys.lowerBound, to: ys.upperBound, by: 3) {
+                for x in stride(from: xs.lowerBound, to: xs.upperBound, by: 3)
+                    where try SyntheticFrames.pixel(buffer, x, y).contains(where: { abs(Int($0) - 128) > 20 }) {
+                    count += 1
+                }
+            }
+            return count
+        }
+        // Человек — столбец x 440…840 от y 300 вниз; его середина далеко от контура и от шапки.
+        let inside = (500 ..< 780, 380 ..< 720), wall = (0 ..< 380, 0 ..< 720), side = (425 ..< 455, 400 ..< 700)
+
+        let webcam = try render(["density": 1])
+        #expect(try changed(webcam, inside.0, inside.1) == 0)
+        #expect(try changed(webcam, wall.0, wall.1) > 50)
+        #expect(try SyntheticFrames.pixel(webcam, 640, 304).allSatisfy { $0 > 180 })
+        #expect(try changed(webcam, side.0, side.1) > 20)
+
+        let near = DepthFrame(width: 64, height: 36, millimeters: Array(repeating: 1500, count: 64 * 36))
+        #expect(try changed(try render(["density": 1], depth: near), inside.0, inside.1) > 10)
+
+        let off = try render(["density": 0, "glow": 0])
+        #expect(try changed(off, 0 ..< 1280, 0 ..< 720) == 0)
+
+        // Без мигания лампочки не меняются со временем, с миганием — меняются.
+        func bulbs(_ blink: Float, _ time: TimeInterval) throws -> Int {
+            try changed(try render(["density": 0, "blink": blink], time: time), side.0, side.1)
+        }
+        #expect(try bulbs(0, 5) == bulbs(0, 5.7))
+        #expect(try bulbs(1, 5) != bulbs(1, 5.5))
+    }
+
+    /// Примеры укладываются в бюджет эффекта (лучший проход: чужая нагрузка только прибавляет).
+    @Test(arguments: ShaderSample.allCases)
+    func samplesFitBudget(sample: ShaderSample) throws {
+        let content = try sampleRenderer(sample)
+        let depth = DepthFrame(width: 640, height: 480, millimeters: Array(repeating: 2000, count: 640 * 480))
+        let frame = EffectFrame(image: Self.gray, mask: Self.person, depth: depth)
+        let values = content.parameters.map { Float($0.defaultValue) }
+        let best = try (0 ..< 30).map { try content.renderer.render(frame, values: values, time: Double($0)).time }.min() ?? .infinity
+        print(String(format: "Шейдер «%@» 1280×720: %.2f мс GPU", sample.title, best * 1000))
+        #expect(best < 0.002)
+    }
+
+    /// Серый кадр 1280×720 и маска: человек — прямоугольник от нижнего края (у Core Image y снизу).
+    private static let gray = CIImage(color: CIColor(red: 128 / 255, green: 128 / 255, blue: 128 / 255))
+        .cropped(to: CGRect(x: 0, y: 0, width: 1280, height: 720))
+    private static let person = CIImage(color: .white).cropped(to: CGRect(x: 440, y: 0, width: 400, height: 420))
+        .composited(over: CIImage(color: .black).cropped(to: gray.extent))
+
+    private func pixels(_ image: CIImage) throws -> CVPixelBuffer {
+        let buffer = try gradient(width: 1280, height: 720)
+        CIContext(options: [.workingColorSpace: NSNull()]).render(image, to: buffer, bounds: image.extent, colorSpace: nil)
+        return buffer
+    }
+
+    private func sampleRenderer(_ sample: ShaderSample) throws -> ShaderContent {
+        let content = try ShaderFormat(compiler: LocalShaderCompiler()).load(["shader": Data(sample.source.utf8)])
+        return try #require(content as? ShaderContent)
     }
 
     private func renderer(_ text: String) throws -> ShaderRenderer {

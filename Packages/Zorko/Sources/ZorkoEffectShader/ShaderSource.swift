@@ -26,11 +26,12 @@ struct ShaderSource: Equatable {
         parameters = try Self.sliders(self.text)
         let code = Self.code(self.text)
         try Self.check(code)
+        let isDepthOptional = try Self.isDepthOptional(self.text)
         var capabilities: EffectCapabilities = []
         if code.contains(/\.\s*mask\s*\(/) {
             capabilities.insert(.personMask)
         }
-        if code.contains(/\.\s*depth\s*\(/) {
+        if code.contains(/\.\s*depth\s*\(/), !isDepthOptional {
             capabilities.insert(.depth)
         }
         self.capabilities = capabilities
@@ -116,6 +117,19 @@ private extension ShaderSource {
     static func code(_ text: String) -> String {
         text.replacing(/\\[ \t]*\n/, with: "")
             .replacing(/(?s)\/\*.*?\*\/|\/\/[^\n]*/, with: " ")
+    }
+
+    /// `// @optional depth`: без глубины шейдер тоже работает (`frame.depth` даёт 0), поэтому вебка ему подходит.
+    static func isDepthOptional(_ text: String) throws -> Bool {
+        var isOptional = false
+        for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
+            where line.contains(/^\s*\/\/\s*@optional\b/) {
+            guard line.contains(/@optional\s+depth\s*$/) else {
+                throw failure("строка \(index + 1): необязательной бывает только глубина: // @optional depth")
+            }
+            isOptional = true
+        }
+        return isOptional
     }
 
     /// `// @slider имя "Название" от до по_умолчанию`.
