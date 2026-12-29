@@ -48,9 +48,9 @@ struct CustomEffectsSection: View {
         } header: {
             Text("Свои эффекты")
         } footer: {
-            Text("LUT (.cube), картинка (PNG, JPEG, HEIC), набор фильтров (.json), шейдер (.metal) "
+            Text("LUT (.cube), картинка (PNG, JPEG, HEIC), набор фильтров (.json), шейдер (.metal), аватар из картинок (.zip) "
                 + "или готовый эффект (.zorkoeffect). Применяются сверху вниз поверх фона и приватности; "
-                + "порядок меняется перетаскиванием")
+                + "порядок меняется перетаскиванием. Аватар включён только один: новый выключает прежний")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -92,7 +92,7 @@ private extension CustomEffectsSection {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = viewModel.importTypes.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true
-        panel.message = "LUT (.cube), картинка, набор фильтров (.json), шейдер (.metal) или эффект Zorko Oko (.zorkoeffect)"
+        panel.message = "LUT (.cube), картинка, набор фильтров (.json), шейдер (.metal), аватар (.zip) или эффект Zorko Oko (.zorkoeffect)"
         guard panel.runModal() == .OK else {
             return
         }
@@ -145,12 +145,14 @@ private struct CustomEffectRow: View {
                 menu
             }
             if item.isEnabled, let loaded = item.loaded {
-                Picker("Область", selection: areaBinding) {
-                    ForEach(CustomEffect.Area.allCases, id: \.self) { area in
-                        Text(area.title).tag(area)
+                if loaded.supportsArea {
+                    Picker("Область", selection: areaBinding) {
+                        ForEach(CustomEffect.Area.allCases, id: \.self) { area in
+                            Text(area.title).tag(area)
+                        }
                     }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
                 ForEach(loaded.parameters) { parameter in
                     if parameter.options.isEmpty {
                         LabeledContent(parameter.title) {
@@ -336,7 +338,7 @@ private extension EffectImportSheet {
 }
 
 #if DEBUG
-/// Превью «Свои эффекты (отладка)» (только в окне, не в звонок): время каждого эффекта и кадра целиком.
+/// Превью «Свои эффекты (отладка)» (только в окне, не в звонок): время каждого эффекта, кадра целиком и мимика.
 struct CustomEffectsDebugOverlay: View {
     let viewModel: CustomEffectsViewModel
 
@@ -344,6 +346,21 @@ struct CustomEffectsDebugOverlay: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(viewModel.debugLines.enumerated()), id: \.offset) { _, line in
                 Text(line).lineLimit(1)
+            }
+            ForEach(viewModel.rigBars) { bar in
+                HStack(spacing: 4) {
+                    Text(bar.id).frame(width: 74, alignment: .leading)
+                    // Полоска идёт от нуля: у величин со знаком он в середине.
+                    GeometryReader { geometry in
+                        let zero = bar.isSigned ? 0.5 : 0, end = bar.isSigned ? (bar.value + 1) / 2 : bar.value
+                        Rectangle()
+                            .fill(.green)
+                            .frame(width: max(abs(end - zero) * geometry.size.width, 1))
+                            .offset(x: min(zero, end) * geometry.size.width)
+                    }
+                    .frame(width: 80, height: 6)
+                    .background(.white.opacity(0.2))
+                }
             }
         }
         .font(.caption2.monospacedDigit())

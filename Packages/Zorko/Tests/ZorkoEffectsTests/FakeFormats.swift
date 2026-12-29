@@ -89,10 +89,18 @@ struct DoubleContent: EffectContent, EffectStage {
     }
 }
 
-/// Аватар — белый квадрат на месте лица.
+/// Аватар — белый квадрат на месте лица. `count` — сколько раз его рисовали.
 struct SquareAvatarFormat: AvatarFormat {
+    final class Counter: @unchecked Sendable {
+        var value = 0
+    }
+
     struct Renderer: AvatarRenderer {
+        let hasBody: Bool
+        let count: Counter
+
         func render(_ rig: AvatarRig, size: CGSize) -> CIImage? {
+            count.value += 1
             let face = CGRect(x: rig.faceRect.minX * size.width, y: rig.faceRect.minY * size.height,
                               width: rig.faceRect.width * size.width, height: rig.faceRect.height * size.height)
             return CIImage(color: .white).cropped(to: face)
@@ -103,13 +111,15 @@ struct SquareAvatarFormat: AvatarFormat {
     let version = 1
     let title = "Квадрат"
     let importTypes = ["square"]
+    var hasBody = false
+    var count = Counter()
 
     func resources(from file: EffectFile) throws -> [String: EffectFile] {
         ["model": file]
     }
 
     func makeRenderer(_: [String: Data]) throws -> any AvatarRenderer {
-        Renderer()
+        Renderer(hasBody: hasBody, count: count)
     }
 }
 

@@ -24,12 +24,29 @@ public struct PersonEffect: Effect {
         guard let mask else {
             return image
         }
-        let extent = image.extent
+        return withPerson(image, over: backdrop(image), mask: mask)
+    }
+
+    /// Человека заменил аватар с телом: фон — весь кадр, вместе с самим человеком. Приватность применяется до размытия:
+    /// иначе из-под силуэта проступило бы настоящее размытое тело.
+    func withoutPerson(_ image: CIImage, mask: CIImage) -> CIImage {
+        switch settings.privacy {
+        case .off, .hologram: backdrop(image)
+        case .silhouette, .stylized: backdrop(withPerson(image, over: image, mask: mask))
+        }
+    }
+}
+
+// MARK: - Private
+
+private extension PersonEffect {
+    /// Человек по маске поверх `background`, с приватностью и её контуром.
+    func withPerson(_ image: CIImage, over background: CIImage, mask: CIImage) -> CIImage {
         let blend = CIFilter.blendWithRedMask()
         blend.inputImage = personLayer(image)
-        blend.backgroundImage = backdrop(image)
+        blend.backgroundImage = background
         blend.maskImage = mask
-        let composed = blend.outputImage?.cropped(to: extent) ?? image
+        let composed = blend.outputImage?.cropped(to: image.extent) ?? image
         switch settings.privacy {
         case .silhouette:
             // Контур пульсирует в такт речи: толще и ярче, когда говорят.
@@ -42,11 +59,7 @@ public struct PersonEffect: Effect {
             return composed
         }
     }
-}
 
-// MARK: - Private
-
-private extension PersonEffect {
     func backdrop(_ image: CIImage) -> CIImage {
         let extent = image.extent
         switch settings.effectiveBackground {
@@ -272,6 +285,7 @@ public final class EffectProcessor: @unchecked Sendable {
             return []
         }
         chainInput = nil
+        input = configuration.customEffects.prepared(input, available: configuration.availableCapabilities)
         // Вход и маска готовятся заранее, чтобы их цена не досталась первому эффекту.
         input.mask = input.mask.map { rendered($0) }
         input.image = rendered(input.image)
@@ -405,8 +419,24 @@ private extension EffectProcessor {
         var effect = PersonEffect(settings: configuration.settings, images: images)
         effect.speech = configuration.activeSpeech
         // Маска могла понадобиться только своим эффектам.
-        let applied = effect.apply(to: output, mask: configuration.settings.needsPersonMask ? mask : nil)
-        return withFaceFeatures(applied, original: output, frame: frame, configuration: configuration)
+        let effectMask = configuration.settings.needsPersonMask ? mask : nil
+        // Аватар с телом рисуется позже, поверх: под ним и вокруг него — только фон, поэтому его силуэт здесь не нужен.
+        let replacement = configuration.settings.effectiveBackground == .off ? 0 : configuration.personReplacement(frame.avatarRig)
+        let withoutPerson = replacement > 0 ? effectMask.map { effect.withoutPerson(output, mask: $0) } : nil
+        if let withoutPerson, replacement >= 1 {
+            return withoutPerson
+        }
+        let applied = withFaceFeatures(effect.apply(to: output, mask: effectMask), original: output, frame: frame,
+                                       configuration: configuration)
+        guard let withoutPerson else {
+            return applied
+        }
+        // Аватар появляется или гаснет — человек возвращается в фон и из фона так же плавно.
+        let dissolve = CIFilter.dissolveTransition()
+        dissolve.inputImage = applied
+        dissolve.targetImage = withoutPerson
+        dissolve.time = Float(replacement)
+        return dissolve.outputImage?.cropped(to: image.extent) ?? withoutPerson
     }
 
     /// Мягкая приватность: глаза и рот из настоящего кадра поверх эффекта, со светлым тонким контуром.

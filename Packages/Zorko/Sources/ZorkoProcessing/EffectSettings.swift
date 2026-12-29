@@ -135,11 +135,15 @@ public struct EffectSettings: Codable, Equatable, Sendable {
         nightTint = try container.decodeIfPresent(NightTint.self, forKey: .nightTint) ?? defaults.nightTint
         irBrightness = try container.decodeIfPresent(Int.self, forKey: .irBrightness)
         nightAutoSwitch = try container.decodeIfPresent(Bool.self, forKey: .nightAutoSwitch) ?? defaults.nightAutoSwitch
-        privacy = try container.decodeIfPresent(Privacy.self, forKey: .privacy) ?? defaults.privacy
+        // Режима «Аватар» больше нет: человека в нём закрывал силуэт.
+        let wasAvatar = (try? container.decode(String.self, forKey: .privacy)) == "avatar"
+        privacy = wasAvatar ? .silhouette : try container.decodeIfPresent(Privacy.self, forKey: .privacy) ?? defaults.privacy
         silhouetteColor = try container.decodeIfPresent(RGB.self, forKey: .silhouetteColor) ?? defaults.silhouetteColor
         hologramStyle = try container.decodeIfPresent(HologramStyle.self, forKey: .hologramStyle) ?? defaults.hologramStyle
         speechReactive = try container.decodeIfPresent(Bool.self, forKey: .speechReactive) ?? defaults.speechReactive
-        showFaceFeatures = try container.decodeIfPresent(Bool.self, forKey: .showFaceFeatures) ?? defaults.showFaceFeatures
+        // «Аватар» настоящие глаза и рот не показывал — после перевода в силуэт они не должны открыться сами.
+        showFaceFeatures = try !wasAvatar && container.decodeIfPresent(Bool.self, forKey: .showFaceFeatures)
+            ?? defaults.showFaceFeatures
     }
 
     /// Радиус размытия в пикселях кадра 640×480.
@@ -190,13 +194,21 @@ public struct EffectsConfiguration: Equatable, Sendable {
 
     public var isActive: Bool { settings.needsPersonMask || isNightActive || isHologramActive || hasCustomEffects }
 
-    /// Что источник даёт своим эффектам. `AvatarRig` появится с расчётом мимики (0.8d).
+    /// Что источник даёт своим эффектам.
     public var availableCapabilities: EffectCapabilities {
-        sourceHasDepth ? [.personMask, .face, .depth] : [.personMask, .face]
+        sourceHasDepth ? [.personMask, .face, .avatarRig, .depth] : [.personMask, .face, .avatarRig]
     }
 
     /// Есть свои эффекты, которым хватает возможностей источника.
     public var hasCustomEffects: Bool { !customEffects.active(available: availableCapabilities).isEmpty }
+
+    /// Насколько человека заменил аватар с телом, 0…1: вместе с аватаром плавно появляется и исчезает.
+    func personReplacement(_ rig: AvatarRig?) -> Double {
+        guard let rig, customEffects.active(available: availableCapabilities).contains(where: \.replacesPerson) else {
+            return 0
+        }
+        return min(max(rig.opacity, 0), 1)
+    }
 
     /// Маска человека нужна фону и приватности (голограмма рисуется без неё) или своим эффектам.
     public var needsPersonMask: Bool {
@@ -208,6 +220,7 @@ public struct EffectsConfiguration: Equatable, Sendable {
     public var requirements: FrameRequirements {
         baseRequirements
             .union(showsFaceFeatures || customCapabilities.contains(.face) ? .faceLandmarks : [])
+            .union(customCapabilities.contains(.avatarRig) ? .avatarRig : [])
             .union(wantsHands && sourceHasDepth ? .hands : [])
     }
 

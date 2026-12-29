@@ -13,6 +13,7 @@ final class ShaderRenderer: @unchecked Sendable {
         var size: SIMD2<Float>
         var time: Float
         var flags: UInt32
+        var avatar: SIMD2<Float>
     }
 
     /// Общее для всех шейдеров.
@@ -143,7 +144,8 @@ private extension ShaderRenderer {
                            Float(visible.width / extent.width), Float(visible.height / extent.height)),
             size: SIMD2(Float(visible.width), Float(visible.height)),
             time: Float(time.truncatingRemainder(dividingBy: 3600)),
-            flags: (frame.mask == nil ? 0 : 1) | (depth == nil ? 0 : 2)
+            flags: (frame.mask == nil ? 0 : 1) | (depth == nil ? 0 : 2),
+            avatar: SIMD2(Float(frame.replacement?.opacity ?? 0), Float(frame.replacement?.distance ?? 0))
         )
         var values = values + Array(repeating: 0, count: max(ShaderSource.maximumParameters - values.count, 0))
         encoder.setComputePipelineState(pipeline)

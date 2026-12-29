@@ -1,6 +1,7 @@
 import Foundation
 import os
 import ZorkoCore
+import ZorkoEffectAvatar2D
 import ZorkoEffectFilters
 import ZorkoEffectImage
 import ZorkoEffectLUT
@@ -187,7 +188,7 @@ public final class AppContainer {
     /// в приложении отдельный процесс, в тестах — сам процесс тестов.
     public nonisolated static func effectFormats(shaders: any ShaderCompiling = XPCShaderCompiler()) -> EffectFormatRegistry {
         EffectFormatRegistry([LUTFormat(), OverlayFormat(), StencilFormat(), TextureFormat(), FilterChainFormat(),
-                              ShaderFormat(compiler: shaders)])
+                              ShaderFormat(compiler: shaders), SpriteAvatarFormat()])
     }
 
     /// Настоящие устройства. `usesOwnExtension` — выводить в своё расширение «Zorko Camera», а не в OBS.

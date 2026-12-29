@@ -23,10 +23,11 @@ public struct FaceObservation: Sendable {
     }
 }
 
-/// Глаза и рот самого крупного лица (`VNDetectFaceLandmarksRequest`) для мягкой приватности. Считает на своей
+/// Глаза и рот самого крупного лица (`VNDetectFaceLandmarksRequest`) для мягкой приватности и мимика для аватара
+/// (`AvatarRigTrack`, с Kinect поворот головы уточняется по глубине). Считает на своей
 /// очереди не чаще 15 раз в секунду, кадр не ждёт: к кадру прикладываются последние ориентиры (`FaceTrack`:
 /// держатся и сглаживаются между запусками, гаснут плавно только после 0,5 с подряд без лица). Работает, только
-/// когда эффекты просят `.faceLandmarks`. Лицо сначала ищется в вырезке вокруг прошлого лица (`headRegion`);
+/// когда эффекты просят `.faceLandmarks` или `.avatarRig`. Лицо сначала ищется в вырезке вокруг прошлого лица (`headRegion`);
 /// не нашлось — в том же запуске по всему кадру.
 ///
 /// Рамку лица слушает осанка (`onObservation`, 2 раза в секунду): из того же запуска, что для эффектов, а если
@@ -46,6 +47,8 @@ public final class FaceLandmarksAnalyzer: FrameAnalyzer, @unchecked Sendable {
     struct DetectedFace {
         var box: CGRect
         var features: FaceFeatures?
+        /// Точки для мимики аватара.
+        var points: FacePoints?
     }
 
     /// Следующий анализатор цепочки.
@@ -58,6 +61,7 @@ public final class FaceLandmarksAnalyzer: FrameAnalyzer, @unchecked Sendable {
     private var busy = false
     private var lastStartedAt: TimeInterval = -.infinity
     private var track = FaceTrack()
+    private var rigTrack = AvatarRigTrack()
     private var lastObservedAt: TimeInterval = -.infinity
     private var lockedOnObservation: (@Sendable (FaceObservation) -> Void)?
     /// Рамка прошлого лица в долях кадра (Vision, начало внизу слева) — только на очереди анализа.
@@ -83,13 +87,20 @@ public final class FaceLandmarksAnalyzer: FrameAnalyzer, @unchecked Sendable {
 
     public func analyze(_ frame: VideoFrame, requirements: FrameRequirements) -> VideoFrame {
         var result = frame
-        let wantsFeatures = requirements.contains(.faceLandmarks)
-        start(frame, wantsFeatures: wantsFeatures)
-        if wantsFeatures {
-            let now = clock()
-            result.face = lock.withLock { track.current(now: now) }
-        } else {
-            lock.withLock { track.reset() }
+        let wantsFeatures = requirements.contains(.faceLandmarks), wantsRig = requirements.contains(.avatarRig)
+        start(frame, wantsFeatures: wantsFeatures || wantsRig)
+        let now = clock()
+        lock.withLock {
+            if wantsFeatures {
+                result.face = track.current(now: now)
+            } else {
+                track.reset()
+            }
+            if wantsRig {
+                result.avatarRig = rigTrack.current(now: now)
+            } else {
+                rigTrack.reset()
+            }
         }
         return next?.analyze(result, requirements: requirements) ?? result
     }
@@ -151,25 +162,30 @@ private extension FaceLandmarksAnalyzer {
             return
         }
         nonisolated(unsafe) let buffer = frame.pixelBuffer
-        let depth = run.observer == nil ? nil : frame.depth
+        let depth = frame.depth
         let size = CGSize(width: frame.width, height: frame.height)
         queue.async { [weak self] in
-            let box = self?.detect(buffer)
+            let box = self?.detect(buffer, depth: depth)
             run.observer?(FaceObservation(time: now, box: box, frameSize: size, depth: depth))
         }
     }
 
-    /// Рамка найденного лица; ориентиры уходят в `track`.
-    func detect(_ pixelBuffer: CVPixelBuffer) -> CGRect? {
+    /// Рамка найденного лица; ориентиры уходят в `track`, мимика — в `rigTrack`.
+    func detect(_ pixelBuffer: CVPixelBuffer, depth: DepthFrame?) -> CGRect? {
         // Сначала вырезка вокруг прошлого лица (быстрее), не нашлось — весь кадр в этом же запуске.
         var found = Self.region(of: pixelBuffer, around: lastFaceBox).flatMap { detector(pixelBuffer, $0) }
         if found == nil {
             found = detector(pixelBuffer, nil)
         }
         lastFaceBox = found?.box
+        let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+        let measures = found?.points.flatMap { FaceMeasures($0, size: size) }
+        let pose = measures.flatMap { face in depth.flatMap { FaceDepthPose($0, box: face.box) } }
         lock.withLock {
             busy = false
-            track.update(found?.features, now: clock())
+            let now = clock()
+            track.update(found?.features, now: now)
+            rigTrack.update(measures, depth: pose, now: now)
         }
         return found?.box
     }
@@ -199,7 +215,7 @@ private extension FaceLandmarksAnalyzer {
             return nil
         }
         let box = fullFrameRect(face.boundingBox, in: region)
-        return DetectedFace(box: box, features: features(face, box: box))
+        return DetectedFace(box: box, features: features(face, box: box), points: points(face, box: box))
     }
 
     /// Вырезка вокруг прошлого лица, выровненная по целым пикселям, в долях кадра; nil — искать по всему кадру.
@@ -234,5 +250,19 @@ private extension FaceLandmarksAnalyzer {
         return FaceFeatures(leftEye: imagePoints(leftEye, faceBox: box),
                             rightEye: imagePoints(rightEye, faceBox: box),
                             lips: imagePoints(lips, faceBox: box))
+    }
+
+    static func points(_ face: VNFaceObservation, box: CGRect) -> FacePoints? {
+        guard let landmarks = face.landmarks else {
+            return nil
+        }
+        func region(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] {
+            imagePoints(region?.normalizedPoints ?? [], faceBox: box)
+        }
+        // Кончик носа — самая нижняя точка спинки (в осях лица это её конец).
+        return FacePoints(box: box, leftEye: region(landmarks.leftEye), rightEye: region(landmarks.rightEye),
+                          leftPupil: region(landmarks.leftPupil).first, rightPupil: region(landmarks.rightPupil).first,
+                          leftBrow: region(landmarks.leftEyebrow), rightBrow: region(landmarks.rightEyebrow),
+                          innerLips: region(landmarks.innerLips), nose: region(landmarks.noseCrest).min { $0.y < $1.y })
     }
 }

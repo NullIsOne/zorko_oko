@@ -32,13 +32,27 @@ private final class LateMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
         for index in 1 ... 3 {
             pipeline.push(VideoFrame(pixelBuffer: source))
             pipeline.waitUntilIdle()
+            // Лица нет: мимику дольше полусекунды не ждём.
+            time.update { $0 += FramePipeline.rigTimeout }
             #expect(captured.value.count == (index == 1 ? 0 : 1))
         }
         let frame = try #require(captured.value.compactMap { $0 }.first).frame
         #expect(frame.personMask != nil)
         #expect(frame.pixelBuffer !== source)
         #expect(try SyntheticFrames.pixel(frame.pixelBuffer, 30, 28) == SyntheticFrames.pixel(source, 30, 28))
-        #expect(analyzer.requirements == [[.personMask], [.personMask], []])
+        #expect(analyzer.requirements == [[.personMask, .avatarRig], [.personMask, .avatarRig], []])
+    }
+
+    /// Мимика есть — в снимке она уже без плавного появления; лица нет — превью всё равно показывает аватар.
+    @Test func captureKeepsRig() throws {
+        var frame = VideoFrame(pixelBuffer: try checkerFrame())
+        frame.avatarRig = AvatarRig(faceRect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2), mouthOpen: 0.7, opacity: 0.3)
+        let captured = try #require(CapturedFrame(copying: frame, configuration: EffectsConfiguration()))
+        #expect(captured.frame.avatarRig?.mouthOpen == 0.7 && captured.frame.avatarRig?.opacity == 1)
+
+        let card = try #require(CapturedFrame.testCard())
+        let preview = try #require(EffectPreview.make(try WhiteFormat.effect(needs: .avatarRig), on: card))
+        #expect(try Self.pixel(preview.result, 240, 135).prefix(3).allSatisfy { $0 > 250 })
     }
 
     /// Маски нет до срока — снимок без неё; кадров нет вовсе — nil.
@@ -131,5 +145,25 @@ private final class LateMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
         #expect(measured.effects.allSatisfy { $0.duration > 0 })
         #expect(measured.frame > 0)
         #expect(try SyntheticFrames.pixel(try #require(sink.lastBuffer), 960, 540) == [255, 255, 255])
+    }
+
+    /// Мимика для отладки идёт с частотой превью и только по просьбе.
+    @Test func reportsRig() throws {
+        let time = Box<TimeInterval>(100)
+        let pipeline = FramePipeline(sink: FakeFrameSink()) { time.value }
+        let rigs = Box<[AvatarRig?]>([])
+        pipeline.onPreview = { _ in }
+        pipeline.wantsPreview = true
+        pipeline.onAvatarRig = { rig in rigs.update { $0.append(rig) } }
+        var frame = VideoFrame(pixelBuffer: try checkerFrame())
+        frame.avatarRig = AvatarRig(faceRect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2), mouthOpen: 0.7)
+        for measures in [false, true] {
+            pipeline.measuresEffects = measures
+            time.update { $0 += 1 }
+            pipeline.push(frame)
+            pipeline.waitUntilIdle()
+            #expect(rigs.value.count == (measures ? 1 : 0))
+        }
+        #expect(rigs.value.first??.mouthOpen == 0.7)
     }
 }

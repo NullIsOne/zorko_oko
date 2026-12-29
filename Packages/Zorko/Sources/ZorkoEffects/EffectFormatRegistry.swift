@@ -70,6 +70,10 @@ public struct EffectFormatRegistry: Sendable {
         guard effect.references.count <= Self.maximumFormats else {
             throw EffectError.tooComplex
         }
+        // О незнакомом формате скажет сама загрузка.
+        guard effect.references.filter({ (try? format($0.id))?.isAvatar == true }).count <= 1 else {
+            throw EffectError.severalAvatars
+        }
         return try load(effect, depth: 1, file: file)
     }
 }

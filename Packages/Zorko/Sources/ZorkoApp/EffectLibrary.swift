@@ -26,6 +26,8 @@ public final class EffectLibrary {
         public var loaded: LoadedEffect?
 
         public var id: UUID { effect.id }
+        /// Аватар или набор с аватаром; у сломанного неизвестно.
+        var isAvatar: Bool { loaded?.isAvatar == true }
     }
 
     /// Как можно использовать файл: формат из реестра.
@@ -176,6 +178,7 @@ public final class EffectLibrary {
 
     // MARK: - Действия
 
+    /// Включить или выключить. Аватар на экране один: включённый выключает прежний.
     public func setEnabled(_ enabled: Bool, for id: UUID) {
         change(id) {
             $0.isEnabled = enabled
@@ -184,6 +187,9 @@ public final class EffectLibrary {
                 $0.stopReason = nil
                 $0.loaded = $0.loaded?.restarted()
             }
+        }
+        if enabled {
+            keepOnlyAvatar(id)
         }
         saveSettings()
         publish()
@@ -334,6 +340,10 @@ private extension EffectLibrary {
             return item
         }
         .sorted { (known[$0.id] ?? .max, $0.effect.name) < (known[$1.id] ?? .max, $1.effect.name) }
+        // В настройках могло остаться несколько включённых аватаров: остаётся первый по порядку.
+        if let first = working.first(where: \.isAvatar), keepOnlyAvatar(first.id) {
+            saveSettings()
+        }
         Self.log.notice("effects loaded: \(self.items.count), enabled \(self.working.count)")
         publish()
     }
@@ -384,6 +394,7 @@ private extension EffectLibrary {
         package.effect.content = loaded.effect.content
         try store.add(package)
         items.append(Item(effect: package.effect, isEnabled: true, loaded: loaded.updated(with: package.effect)))
+        keepOnlyAvatar(package.effect.id)
         saveSettings()
         publish()
         errorMessage = nil
@@ -398,6 +409,22 @@ private extension EffectLibrary {
             return name
         }
         return (2...).lazy.map { "\(name) \($0)" }.first { !taken.contains($0) } ?? name
+    }
+
+    /// Если это аватар (или набор с аватаром) — выключить остальные. true — было что выключать.
+    @discardableResult
+    func keepOnlyAvatar(_ id: UUID) -> Bool {
+        guard items.contains(where: { $0.id == id && $0.isAvatar }) else {
+            return false
+        }
+        let others = working.filter { $0.id != id && $0.isAvatar }
+        for other in others {
+            change(other.id) { $0.isEnabled = false }
+        }
+        if !others.isEmpty {
+            Self.log.notice("only one avatar at a time: \(others.count) turned off")
+        }
+        return !others.isEmpty
     }
 
     func change(_ id: UUID, _ body: (inout Item) -> Void) {

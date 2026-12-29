@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import ZorkoEffects
 
 /// Картинка эффекта: повёрнута по метке камеры, приведена к sRGB и при нужде уменьшена.
-struct Picture: Sendable {
+package struct Picture: Sendable {
     static let fileTypes = ["png", "heic", "heif", "jpg", "jpeg"]
     static let maximumSide = 4096
     /// Предел исходника: картинка больше заняла бы при чтении сотни мегабайт, сколько бы ни весил файл.
@@ -14,7 +14,7 @@ struct Picture: Sendable {
     private static let smallestSide = 256
     private static let contentTypes = [UTType.png, .jpeg, .heic, .heif].map(\.identifier)
 
-    let size: CGSize
+    package let size: CGSize
     /// Размер исходника, если картинку пришлось уменьшить.
     let reducedFrom: CGSize?
     let hasTransparency: Bool
@@ -24,7 +24,7 @@ struct Picture: Sendable {
     /// 4096 точек на каждый кадр.
     private let levels: [CIImage]
 
-    init(_ data: Data) throws {
+    package init(_ data: Data) throws {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let type = CGImageSourceGetType(source) as String?, Self.contentTypes.contains(type) else {
             throw EffectError.invalidContent("Это не картинка: подходят PNG, JPEG и HEIC")
@@ -69,11 +69,19 @@ struct Picture: Sendable {
 
     /// Картинка точно в прямоугольнике, края ровные. Прямоугольник — в целых пикселях.
     func image(in rect: CGRect) -> CIImage {
-        let level = levels.last { $0.extent.width >= rect.width && $0.extent.height >= rect.height } ?? levels[0]
+        let level = level(atLeast: rect.size)
         return level.clampedToExtent()
             .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY)
                 .scaledBy(x: rect.width / level.extent.width, y: rect.height / level.extent.height))
             .cropped(to: rect)
+    }
+
+    /// Картинка размером `size` с левым нижним углом в нуле, затем `transform`; `scale` — во сколько раз он её
+    /// меняет. Края прозрачные: для частей персонажа, которые поворачиваются.
+    package func image(size: CGSize, transform: CGAffineTransform, scale: CGFloat) -> CIImage {
+        let level = level(atLeast: CGSize(width: size.width * scale, height: size.height * scale))
+        return level.transformed(by: CGAffineTransform(scaleX: size.width / level.extent.width, y: size.height / level.extent.height)
+            .concatenating(transform))
     }
 
     /// Плитка по всей плоскости: одна из них занимает `rect`.
@@ -87,6 +95,11 @@ struct Picture: Sendable {
 
 private extension Picture {
     static var damaged: EffectError { .invalidContent("Картинка повреждена") }
+
+    /// Самая мелкая копия, которую не придётся увеличивать.
+    func level(atLeast size: CGSize) -> CIImage {
+        levels.last { $0.extent.width >= size.width && $0.extent.height >= size.height } ?? levels[0]
+    }
 }
 
 /// Пиксели sRGB с умноженной прозрачностью. Конвейер кадра работает без управления цветом, поэтому картинка

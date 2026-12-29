@@ -36,7 +36,7 @@ public struct EffectCapabilities: OptionSet, Sendable, Hashable {
 public struct EffectFrame {
     /// Кадр после предыдущих эффектов.
     public var image: CIImage
-    /// Растушёванная маска людей размером с кадр (красный канал: 1 — человек).
+    /// Растушёванная маска людей размером с кадр (красный канал: 1 — человек). Если на экране аватар с телом — его силуэт.
     public var mask: CIImage?
     public var depth: DepthFrame?
     public var face: FaceFeatures?
@@ -44,6 +44,10 @@ public struct EffectFrame {
     /// Часть кадра, которую увидят собеседники: кадр Kinect 4:3 обрезается до 16:9 уже после эффектов. Всё, что
     /// ставится по краям и углам, считается от неё.
     public var visible: CGRect
+    /// Человека заменил аватар с телом; nil — нет.
+    public var replacement: AvatarReplacement?
+    /// Уже нарисованные аватары с телом.
+    var figures: [AvatarFigure] = []
 
     public init(image: CIImage, mask: CIImage? = nil, depth: DepthFrame? = nil, face: FaceFeatures? = nil,
                 avatarRig: AvatarRig? = nil, visible: CGRect? = nil) {
@@ -63,8 +67,13 @@ public protocol EffectStage: Sendable {
     /// Почему шаг больше не работает: сломался или слишком медленный. Кадр он тогда отдаёт как есть, а эффект
     /// выключается с этой причиной.
     var failure: EffectError? { get }
+    /// Целая фигура вместо человека (`EffectContent.replacesPerson`): прозрачная картинка в координатах кадра. Её рисует
+    /// ядро, а силуэт отдаёт остальным эффектам. nil — сейчас фигуры нет.
+    func figure(in frame: EffectFrame) -> CIImage?
 }
 
 public extension EffectStage {
     var failure: EffectError? { nil }
+
+    func figure(in frame: EffectFrame) -> CIImage? { nil }
 }

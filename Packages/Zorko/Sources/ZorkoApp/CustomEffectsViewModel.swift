@@ -142,6 +142,28 @@ public final class CustomEffectsViewModel {
             + [String(format: "Кадр целиком: %.1f из %.0f мс", times.frame * 1000, FramePipeline.EffectTimes.budget * 1000)]
     }
 
+    /// Полоска мимики: −1…1 от середины или 0…1 от края.
+    public struct RigBar: Identifiable, Equatable, Sendable {
+        /// Подпись.
+        public let id: String
+        public let value: Double
+        public let isSigned: Bool
+    }
+
+    /// Мимика аватара полосками; пусто — лица нет или аватар не включён.
+    public var rigBars: [RigBar] {
+        guard let rig = output.avatarRig else {
+            return []
+        }
+        let open = [("Левый глаз", rig.leftEyeOpen), ("Правый глаз", rig.rightEyeOpen), ("Рот", rig.mouthOpen),
+                    ("Видимость", rig.opacity)]
+        // Углы — в долях 45°.
+        let turns = [("Взгляд ↔", Double(rig.gaze.x)), ("Взгляд ↕", Double(rig.gaze.y)), ("Брови", rig.browRaise),
+                     ("Наклон", rig.roll / (.pi / 4)), ("Поворот", rig.yaw / (.pi / 4)), ("Кивок", rig.pitch / (.pi / 4))]
+        return open.map { RigBar(id: $0.0, value: $0.1, isSigned: false) }
+            + turns.map { RigBar(id: $0.0, value: min(max($0.1, -1), 1), isSigned: true) }
+    }
+
     public var isOverBudget: Bool {
         (output.effectTimes?.frame ?? 0) > FramePipeline.EffectTimes.budget
     }

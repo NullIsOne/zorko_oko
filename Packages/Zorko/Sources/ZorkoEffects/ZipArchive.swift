@@ -4,15 +4,20 @@ import zlib
 
 /// Небольшой zip в памяти для `.zorkoeffect`: в системе нет API для zip, а чужие архивы нужно проверять до
 /// распаковки. Файлы — без сжатия или deflate; шифрование, zip64 и многотомные архивы не поддерживаются.
-enum ZipArchive {
-    struct Entry: Equatable {
-        var path: String
-        var data: Data
+package enum ZipArchive {
+    package struct Entry: Equatable {
+        package var path: String
+        package var data: Data
+
+        package init(path: String, data: Data) {
+            self.path = path
+            self.data = data
+        }
     }
 
     /// `limit` — предел суммы распакованных файлов, байт: проверяется по оглавлению, до распаковки.
     /// Папки и служебные файлы macOS пропускаются.
-    static func read(_ archive: Data, limit: Int, maximumEntries: Int = 256) throws -> [Entry] {
+    package static func read(_ archive: Data, limit: Int, maximumEntries: Int = 256) throws -> [Entry] {
         let reader = ZipReader(data: archive)
         let headers = try reader.headers(maximumEntries: maximumEntries)
         var total = 0
@@ -25,7 +30,7 @@ enum ZipArchive {
         return try headers.map { Entry(path: $0.path, data: try reader.contents(of: $0)) }
     }
 
-    static func write(_ entries: [Entry]) throws -> Data {
+    package static func write(_ entries: [Entry]) throws -> Data {
         var archive = Data(), directory = Data()
         for entry in entries {
             let name = Data(entry.path.utf8)
