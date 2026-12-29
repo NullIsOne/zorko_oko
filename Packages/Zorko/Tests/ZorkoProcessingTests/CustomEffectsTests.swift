@@ -60,16 +60,16 @@ struct WhiteFormat: EffectFormat {
         #expect(configuration([try WhiteFormat.effect(area: .person)], depth: true).requirements == [.depth, .personMask])
         #expect(configuration([try WhiteFormat.effect(area: .person)], depth: true, infrared: true).requirements == [.depth])
         #expect(configuration([try WhiteFormat.effect(needs: .face)]).requirements == [.faceLandmarks])
+        #expect(configuration([try WhiteFormat.effect(needs: .avatarRig)]).requirements == [.avatarRig])
         #expect(configuration([try WhiteFormat.effect(needs: .depth)], depth: true).requirements == [.depth])
         // Голограмме маска не нужна, а эффекту по человеку поверх неё — нужна.
         let hologram = configuration([try WhiteFormat.effect(area: .person)], depth: true) { $0.privacy = .hologram }
         #expect(hologram.requirements == [.depth, .personMask])
     }
 
-    /// Недоступный эффект ничего не включает и кадр не меняет: глубина на вебке, мимика до 0.8d.
-    @Test(arguments: [EffectCapabilities.depth, .avatarRig])
-    func unavailableEffectDoesNothing(needs: EffectCapabilities) throws {
-        let configuration = configuration([try WhiteFormat.effect(needs: needs)])
+    /// Недоступный эффект ничего не включает и кадр не меняет: глубина на вебке.
+    @Test func unavailableEffectDoesNothing() throws {
+        let configuration = configuration([try WhiteFormat.effect(needs: .depth)])
         #expect(!configuration.isActive)
         #expect(configuration.requirements.isEmpty)
         #expect(EffectProcessor().process(VideoFrame(pixelBuffer: try checkerFrame()), configuration: configuration) == nil)

@@ -17,6 +17,8 @@ public struct FrameRequirements: OptionSet, Sendable, Hashable {
     public static let faceLandmarks = FrameRequirements(rawValue: 1 << 3)
     /// Руки и плечи (`VideoFrame.hands`, `VideoFrame.body`) для жестов.
     public static let hands = FrameRequirements(rawValue: 1 << 4)
+    /// Мимика и поворот головы (`VideoFrame.avatarRig`) для аватара.
+    public static let avatarRig = FrameRequirements(rawValue: 1 << 5)
 }
 
 /// Шаг конвейера до обработки: добавляет к кадру то, что требуют эффекты (маску Vision).

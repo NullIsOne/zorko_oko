@@ -190,9 +190,9 @@ public struct EffectsConfiguration: Equatable, Sendable {
 
     public var isActive: Bool { settings.needsPersonMask || isNightActive || isHologramActive || hasCustomEffects }
 
-    /// Что источник даёт своим эффектам. `AvatarRig` появится с расчётом мимики (0.8d).
+    /// Что источник даёт своим эффектам.
     public var availableCapabilities: EffectCapabilities {
-        sourceHasDepth ? [.personMask, .face, .depth] : [.personMask, .face]
+        sourceHasDepth ? [.personMask, .face, .avatarRig, .depth] : [.personMask, .face, .avatarRig]
     }
 
     /// Есть свои эффекты, которым хватает возможностей источника.
@@ -208,6 +208,7 @@ public struct EffectsConfiguration: Equatable, Sendable {
     public var requirements: FrameRequirements {
         baseRequirements
             .union(showsFaceFeatures || customCapabilities.contains(.face) ? .faceLandmarks : [])
+            .union(customCapabilities.contains(.avatarRig) ? .avatarRig : [])
             .union(wantsHands && sourceHasDepth ? .hands : [])
     }
 

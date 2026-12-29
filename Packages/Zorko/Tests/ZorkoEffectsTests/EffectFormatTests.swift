@@ -246,6 +246,50 @@ func tone(_ value: Double, area: CustomEffect.Area = .frame, needs: EffectCapabi
         #expect(Render.red(image, x: 8, y: 8) > 0.99)
         #expect(abs(Render.red(image, x: 1, y: 1) - 0.2) < 0.01)
     }
+
+    /// Область аватару не подходит: какая бы ни сохранилась, он целый и маски не просит — сам и в группе. Остальных
+    /// в группе её область по-прежнему ограничивает.
+    @Test(arguments: CustomEffect.Area.allCases)
+    func avatarIgnoresArea(area: CustomEffect.Area) throws {
+        let registry = EffectFormatRegistry([SquareAvatarFormat(), ToneFormat()])
+        var package = try EffectPackage.open(EffectFile(name: "a.square", data: Data()), registry: registry).package
+        package.effect.area = area
+        let avatar = try package.load(registry)
+        #expect(!avatar.supportsArea)
+        #expect(avatar.capabilities == .avatarRig)
+        var frame = EffectFrame(image: Render.gray(0.2))
+        frame.avatarRig = AvatarRig(faceRect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        // Квадрат аватара — на границе маски: половина на человеке, половина на фоне. Маски может и не быть.
+        for mask in [nil, Render.leftMask] {
+            frame.mask = mask
+            let image = avatar.apply(to: frame)
+            #expect(Render.red(image, x: 5, y: 8) > 0.99 && Render.red(image, x: 10, y: 8) > 0.99)
+        }
+        var group = EffectPackage.group([try EffectPackage.open(toneFile("0.5"), registry: registry).package, package], name: "Набор")
+        group.effect.area = area
+        let nested = EffectPackage.group([group], name: "Набор в наборе")
+        for loaded in [try group.load(registry), try nested.load(registry)] {
+            #expect(loaded.supportsArea)
+            let image = loaded.apply(to: frame)
+            #expect(Render.red(image, x: 5, y: 8) > 0.99 && Render.red(image, x: 10, y: 8) > 0.99)
+            #expect(abs(Render.red(image, x: 1, y: 8) - (area == .background ? 0.2 : 0.7)) < 0.01)
+            #expect(abs(Render.red(image, x: 14, y: 8) - (area == .person ? 0.2 : 0.7)) < 0.01)
+        }
+    }
+
+    /// Размер и плавное появление — общие для всех аватаров, рендер о них не знает.
+    @Test func scaleAndOpacityAreCommon() throws {
+        let registry = EffectFormatRegistry([SquareAvatarFormat()])
+        let avatar = try EffectPackage.open(EffectFile(name: "a.square", data: Data()), registry: registry).loaded
+        #expect(avatar.parameters.map(\.id) == ["scale"])
+        var frame = EffectFrame(image: Render.gray(0.2))
+        frame.avatarRig = AvatarRig(faceRect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), opacity: 0.5)
+        #expect(abs(Render.red(avatar.apply(to: frame), x: 8, y: 8) - 0.6) < 0.02)
+        frame.avatarRig?.opacity = 1
+        var effect = avatar.effect
+        effect.content = .format(.init(id: "test.avatar", version: 1, parameters: ["scale": 2]))
+        #expect(Render.red(avatar.updated(with: effect).apply(to: frame), x: 1, y: 1) > 0.99)
+    }
 }
 
 @Suite struct EffectBudgetTests {

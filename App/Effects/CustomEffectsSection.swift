@@ -145,12 +145,14 @@ private struct CustomEffectRow: View {
                 menu
             }
             if item.isEnabled, let loaded = item.loaded {
-                Picker("Область", selection: areaBinding) {
-                    ForEach(CustomEffect.Area.allCases, id: \.self) { area in
-                        Text(area.title).tag(area)
+                if loaded.supportsArea {
+                    Picker("Область", selection: areaBinding) {
+                        ForEach(CustomEffect.Area.allCases, id: \.self) { area in
+                            Text(area.title).tag(area)
+                        }
                     }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
                 ForEach(loaded.parameters) { parameter in
                     if parameter.options.isEmpty {
                         LabeledContent(parameter.title) {

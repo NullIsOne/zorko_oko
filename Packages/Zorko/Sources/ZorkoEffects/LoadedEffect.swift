@@ -33,7 +33,23 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
         case .format(_, let content, _): content.capabilities
         case .group(let effects): effects.reduce(into: []) { $0.formUnion($1.capabilities) }
         }
-        return effect.area == .frame ? own : own.union(.personMask)
+        return effect.area == .frame || !supportsArea ? own : own.union(.personMask)
+    }
+
+    /// Действует ли область: у группы — хотя бы на один вложенный эффект.
+    public var supportsArea: Bool {
+        switch body {
+        case .format(let format, _, _): format.supportsArea
+        case .group(let effects): effects.contains(where: \.supportsArea)
+        }
+    }
+
+    /// Рисует вместо человека целую фигуру — сам или вложенный эффект.
+    public var replacesPerson: Bool {
+        switch body {
+        case .format(_, let content, let stage): content.replacesPerson && stage.failure == nil
+        case .group(let effects): effects.contains(where: \.replacesPerson)
+        }
     }
 
     /// Что сказать при импорте, вместе с вложенными эффектами.
@@ -91,15 +107,43 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
     }
 
     public func apply(to frame: EffectFrame) -> CIImage {
-        let extent = frame.image.extent
+        apply(to: frame, within: [])
+    }
+}
+
+// MARK: - Private
+
+private extension LoadedEffect {
+    /// Внутри есть эффект, которому область не подходит.
+    var hasUnlimited: Bool {
+        switch body {
+        case .format(let format, _, _): !format.supportsArea
+        case .group(let effects): effects.contains(where: \.hasUnlimited)
+        }
+    }
+
+    /// `outer` — области групп, внутри которых стоит эффект, если группа не может применить их сама.
+    func apply(to frame: EffectFrame, within outer: [CustomEffect.Area]) -> CIImage {
+        let areas = [effect.area] + outer
         let result: CIImage
         switch body {
-        case .format(_, _, let stage):
-            result = stage.apply(to: frame).cropped(to: extent)
+        case .format(let format, _, let stage):
+            result = stage.apply(to: frame).cropped(to: frame.image.extent)
+            guard format.supportsArea else {
+                return result
+            }
+        case .group(let effects) where hasUnlimited:
+            // Аватар в группе не режется, поэтому область группы достаётся каждому из остальных отдельно.
+            return effects.reduce(into: frame) { $0.image = $1.apply(to: $0, within: areas) }.image
         case .group(let effects):
             result = effects.reduce(into: frame) { $0.image = $1.apply(to: $0) }.image
         }
-        guard effect.area != .frame else {
+        return areas.reduce(result) { Self.limit($0, to: $1, over: frame) }
+    }
+
+    /// Эффект только в своей области, вне её — прежний кадр.
+    static func limit(_ result: CIImage, to area: CustomEffect.Area, over frame: EffectFrame) -> CIImage {
+        guard area != .frame else {
             return result
         }
         // Маски ещё нет — кадр как есть.
@@ -107,16 +151,12 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
             return frame.image
         }
         let blend = CIFilter.blendWithRedMask()
-        blend.inputImage = effect.area == .person ? result : frame.image
-        blend.backgroundImage = effect.area == .person ? frame.image : result
+        blend.inputImage = area == .person ? result : frame.image
+        blend.backgroundImage = area == .person ? frame.image : result
         blend.maskImage = mask
-        return blend.outputImage?.cropped(to: extent) ?? frame.image
+        return blend.outputImage?.cropped(to: frame.image.extent) ?? frame.image
     }
-}
 
-// MARK: - Private
-
-private extension LoadedEffect {
     static func stage(of effect: CustomEffect, format: any EffectFormat, content: any EffectContent) -> any EffectStage {
         var values: [String: Double] = [:]
         if case .format(let reference) = effect.content {

@@ -82,6 +82,9 @@ public protocol EffectFormat: Sendable {
     var samples: [EffectSample] { get }
     /// Область нового эффекта: фон-текстуре нужен фон, а не весь кадр.
     var defaultArea: CustomEffect.Area { get }
+    /// Есть ли смысл в области. Нет (аватар стоит на лице и шире человека) — эффект всегда на весь кадр, выбора в окне
+    /// нет, а сохранённая область не действует.
+    var supportsArea: Bool { get }
 
     /// Файл пользователя → файлы эффекта по ролям («lut» → файл). Содержимое потом проверяет `load`.
     func resources(from file: EffectFile) throws -> [String: EffectFile]
@@ -96,6 +99,7 @@ public extension EffectFormat {
     var parameters: [EffectParameter] { [] }
     var samples: [EffectSample] { [] }
     var defaultArea: CustomEffect.Area { .frame }
+    var supportsArea: Bool { true }
 
     func upgrade(_ reference: CustomEffect.FormatReference) -> CustomEffect.FormatReference {
         var upgraded = reference
@@ -114,6 +118,8 @@ public protocol EffectContent: Sendable {
     var parameters: [EffectParameter] { get }
     /// Начальные значения параметров именно для этого файла; остальные — по умолчанию.
     var suggestedParameters: [String: Double] { get }
+    /// Рисует вместо человека целую фигуру с телом: всё настоящее вокруг неё, вместе с руками и плечами человека, — фон.
+    var replacesPerson: Bool { get }
     /// `parameters` — все параметры формата и файла, уже в пределах ползунков.
     func stage(parameters: [String: Double]) -> any EffectStage
 }
@@ -123,4 +129,5 @@ public extension EffectContent {
     var notices: [String] { [] }
     var parameters: [EffectParameter] { [] }
     var suggestedParameters: [String: Double] { [:] }
+    var replacesPerson: Bool { false }
 }
