@@ -33,9 +33,9 @@ public final class CustomEffectsViewModel {
     public var pendingFormats: [EffectLibrary.FormatChoice] { library.pendingFormats }
     public var canGroup: Bool { library.canGroup }
 
-    /// Почему эффект сейчас не виден в кадре: сломан или источнику чего-то не хватает; nil — всё в порядке.
+    /// Почему эффект сейчас не виден в кадре: сломан, выключился сам или источнику чего-то не хватает; nil — всё в порядке.
     public func problem(_ item: Item) -> String? {
-        item.failure ?? item.loaded.flatMap(unavailableReason)
+        item.failure ?? item.stopReason ?? item.loaded.flatMap(unavailableReason)
     }
 
     /// Почему новый эффект не будет виден с этим источником.

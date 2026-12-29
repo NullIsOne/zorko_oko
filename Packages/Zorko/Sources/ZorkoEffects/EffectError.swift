@@ -24,6 +24,8 @@ public enum EffectError: LocalizedError, Equatable {
     case newerFormat(String)
     /// Слишком много вложенных эффектов.
     case tooComplex
+    /// Эффект не укладывается во время кадра; сколько занял, мс.
+    case tooSlow(milliseconds: Double, limit: Double)
     /// Содержимое не прошло проверку формата; причина — от самого формата.
     case invalidContent(String)
 
@@ -41,6 +43,8 @@ public enum EffectError: LocalizedError, Equatable {
         case .unknownFormat(let id): "Формат «\(id)» этой версии Zorko Oko неизвестен"
         case .newerFormat(let title): "Формат «\(title)» в этом эффекте новее, чем понимает приложение, — обновите Zorko Oko"
         case .tooComplex: "В эффекте слишком много вложенных эффектов"
+        case .tooSlow(let milliseconds, let limit):
+            String(format: "Слишком медленный: %.0f мс на кадр, можно до %.0f", milliseconds, limit)
         case .invalidContent(let reason): reason
         }
     }

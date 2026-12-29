@@ -32,6 +32,8 @@ let package = Package(
         .library(name: "ZorkoEffectLUT", targets: ["ZorkoEffectLUT"]),
         .library(name: "ZorkoEffectImage", targets: ["ZorkoEffectImage"]),
         .library(name: "ZorkoEffectFilters", targets: ["ZorkoEffectFilters"]),
+        .library(name: "ZorkoEffectShader", targets: ["ZorkoEffectShader"]),
+        .library(name: "ZorkoShaderCompiler", targets: ["ZorkoShaderCompiler"]),
         .library(name: "ZorkoGestures", targets: ["ZorkoGestures"]),
         .library(name: "ZorkoApp", targets: ["ZorkoApp"]),
         .library(name: "ZvonkoInput", targets: ["ZvonkoInput"]),
@@ -65,6 +67,10 @@ let package = Package(
         .target(name: "ZorkoEffectLUT", dependencies: ["ZorkoEffects"]),
         .target(name: "ZorkoEffectImage", dependencies: ["ZorkoEffects"]),
         .target(name: "ZorkoEffectFilters", dependencies: ["ZorkoEffects"]),
+        .target(name: "ZorkoEffectShader", dependencies: ["ZorkoEffects", "ZorkoShaderCompiler"]),
+        // Компиляция чужих шейдеров: XPC-сервис (цель ZorkoShaderService) и его клиент. Ни от чего не зависит:
+        // в сервис не должно попасть ничего лишнего.
+        .target(name: "ZorkoShaderCompiler"),
 
         // Уровень 2: модули одного уровня, зависят только от ZorkoCore (ZorkoProcessing — ещё от ядра эффектов).
         .target(name: "ZorkoInput", dependencies: ["ZorkoCore"]),
@@ -111,7 +117,8 @@ let package = Package(
         .target(
             name: "ZorkoApp",
             dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing",
-                           "ZorkoEffects", "ZorkoEffectLUT", "ZorkoEffectImage", "ZorkoEffectFilters", "ZorkoGestures",
+                           "ZorkoEffects", "ZorkoEffectLUT", "ZorkoEffectImage", "ZorkoEffectFilters",
+                           "ZorkoEffectShader", "ZorkoShaderCompiler", "ZorkoGestures",
                            "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoSpeech"]
         ),
 
@@ -133,10 +140,13 @@ let package = Package(
                     dependencies: ["ZorkoEffectImage", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoEffectFiltersTests",
                     dependencies: ["ZorkoEffectFilters", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
+        .testTarget(name: "ZorkoEffectShaderTests",
+                    dependencies: ["ZorkoEffectShader", "ZorkoShaderCompiler", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoGesturesTests", dependencies: ["ZorkoGestures", "ZorkoTestSupport"]),
         .testTarget(
             name: "ZorkoAppTests",
-            dependencies: ["ZorkoApp", "ZorkoEffects", "ZorkoEffectLUT", "ZorkoGestures", "ZorkoTestSupport", "ZvonkoTestSupport"]
+            dependencies: ["ZorkoApp", "ZorkoEffects", "ZorkoEffectLUT", "ZorkoShaderCompiler", "ZorkoGestures", "ZorkoTestSupport",
+                           "ZvonkoTestSupport"]
         ),
         .testTarget(name: "ZvonkoInputTests", dependencies: ["ZvonkoInput", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoInputKinectTests", dependencies: ["ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoTestSupport"]),

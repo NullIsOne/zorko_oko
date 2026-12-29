@@ -4,6 +4,7 @@ import ZorkoCore
 import ZorkoEffectFilters
 import ZorkoEffectImage
 import ZorkoEffectLUT
+import ZorkoEffectShader
 import ZorkoEffects
 import ZorkoGestures
 import ZorkoInput
@@ -11,6 +12,7 @@ import ZorkoInputKinect
 import ZorkoKinectDevice
 import ZorkoOutput
 import ZorkoProcessing
+import ZorkoShaderCompiler
 import ZorkoVision
 import ZvonkoInputKinect
 import ZvonkoKit
@@ -68,7 +70,7 @@ public final class AppContainer {
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 palmItemDirectory: URL = PalmItemController.defaultDirectory,
                 effectsDirectory: URL = EffectLibrary.defaultDirectory,
-                effectFormats: EffectFormatRegistry = AppContainer.effectFormats,
+                effectFormats: EffectFormatRegistry = AppContainer.effectFormats(),
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil,
                 speechModels: any SpeechModelProviding = SpeechModels.live(),
                 makeTranscriber: @escaping (SubtitleLanguage) -> any SpeechTranscribing = SubtitleController.liveTranscriber,
@@ -104,6 +106,9 @@ public final class AppContainer {
         effectLibrary = EffectLibrary(settings: settings, registry: effectFormats, directory: effectsDirectory,
                                       capture: frameCapturer) { [weak effects] chain in
             effects?.customEffects = chain
+        }
+        pipeline.onEffectFailure = { [weak effectLibrary] id, error in
+            Task { @MainActor in effectLibrary?.stop(id, because: error) }
         }
         effectLibrary.mirrorsPreview = { [weak output] in output?.mirrorsPreview ?? false }
         let placeholders = PlaceholderController(store: settings, target: pipeline, directory: placeholdersDirectory)
@@ -178,9 +183,11 @@ public final class AppContainer {
         bind()
     }
 
-    /// Форматы своих эффектов. Новый формат — новый модуль и строка здесь.
-    public nonisolated static var effectFormats: EffectFormatRegistry {
-        EffectFormatRegistry([LUTFormat(), OverlayFormat(), StencilFormat(), TextureFormat(), FilterChainFormat()])
+    /// Форматы своих эффектов. Новый формат — новый модуль и строка здесь. `shaders` — кто компилирует шейдеры:
+    /// в приложении отдельный процесс, в тестах — сам процесс тестов.
+    public nonisolated static func effectFormats(shaders: any ShaderCompiling = XPCShaderCompiler()) -> EffectFormatRegistry {
+        EffectFormatRegistry([LUTFormat(), OverlayFormat(), StencilFormat(), TextureFormat(), FilterChainFormat(),
+                              ShaderFormat(compiler: shaders)])
     }
 
     /// Настоящие устройства. `usesOwnExtension` — выводить в своё расширение «Zorko Camera», а не в OBS.

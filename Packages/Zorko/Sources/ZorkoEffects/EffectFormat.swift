@@ -110,14 +110,17 @@ public protocol EffectContent: Sendable {
     var capabilities: EffectCapabilities { get }
     /// Что сказать пользователю при импорте: например, картинка уменьшена.
     var notices: [String] { get }
+    /// Параметры, которые описаны в самом файле (ползунки шейдера), — вдобавок к параметрам формата.
+    var parameters: [EffectParameter] { get }
     /// Начальные значения параметров именно для этого файла; остальные — по умолчанию.
     var suggestedParameters: [String: Double] { get }
-    /// `parameters` — все параметры формата, уже в пределах ползунков.
+    /// `parameters` — все параметры формата и файла, уже в пределах ползунков.
     func stage(parameters: [String: Double]) -> any EffectStage
 }
 
 public extension EffectContent {
     var capabilities: EffectCapabilities { [] }
     var notices: [String] { [] }
+    var parameters: [EffectParameter] { [] }
     var suggestedParameters: [String: Double] { [:] }
 }

@@ -17,6 +17,8 @@
 		A10000000000000000000109 /* ZvonkoOutput in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000307 /* ZvonkoOutput */; };
 		A1000000000000000000010A /* ZvonkoProcessing in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000308 /* ZvonkoProcessing */; };
 		A1000000000000000000010B /* ZorkoGestures in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000309 /* ZorkoGestures */; };
+		A1000000000000000000010C /* io.github.nullisone.zorkooko.shadercompiler.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = A10000000000000000000028 /* io.github.nullisone.zorkooko.shadercompiler.xpc */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, CodeSignOnCopy, ); }; };
+		A1000000000000000000010D /* ZorkoShaderCompiler in Frameworks */ = {isa = PBXBuildFile; productRef = A1000000000000000000030A /* ZorkoShaderCompiler */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -26,6 +28,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = A10000000000000000000503;
 			remoteInfo = ZvonkoMicPlugIn;
+		};
+		A10000000000000000000452 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000504;
+			remoteInfo = ZorkoShaderService;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -41,6 +50,17 @@
 			name = "Embed Zvonko Microphone";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000652 /* Embed XPC Services */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
+			files = (
+				A1000000000000000000010C /* io.github.nullisone.zorkooko.shadercompiler.xpc in Embed XPC Services */,
+			);
+			name = "Embed XPC Services";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -53,6 +73,7 @@
 		A10000000000000000000025 /* embed-libfreenect.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "embed-libfreenect.sh"; sourceTree = "<group>"; };
 		A10000000000000000000026 /* swiftlint.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = swiftlint.sh; sourceTree = "<group>"; };
 		A10000000000000000000027 /* ZvonkoMicPlugIn.driver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ZvonkoMicPlugIn.driver; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000028 /* io.github.nullisone.zorkooko.shadercompiler.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = io.github.nullisone.zorkooko.shadercompiler.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -69,6 +90,13 @@
 				Info.plist,
 			);
 			target = A10000000000000000000503 /* ZvonkoMicPlugIn */;
+		};
+		A10000000000000000000703 /* Exceptions for "ShaderService" folder in "ZorkoShaderService" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A10000000000000000000504 /* ZorkoShaderService */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -92,6 +120,14 @@
 				A10000000000000000000702 /* Exceptions for "ZvonkoMicPlugIn" folder in "ZvonkoMicPlugIn" target */,
 			);
 			path = ZvonkoMicPlugIn;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000804 /* ShaderService */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A10000000000000000000703 /* Exceptions for "ShaderService" folder in "ZorkoShaderService" target */,
+			);
+			path = ShaderService;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -127,6 +163,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000614 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000000000000000000010D /* ZorkoShaderCompiler in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -137,6 +181,7 @@
 				A10000000000000000000801 /* App */,
 				A10000000000000000000802 /* CameraExtension */,
 				A10000000000000000000803 /* ZvonkoMicPlugIn */,
+				A10000000000000000000804 /* ShaderService */,
 				A10000000000000000000012 /* Packages */,
 				A10000000000000000000013 /* Config */,
 				A10000000000000000000014 /* scripts */,
@@ -150,6 +195,7 @@
 				A10000000000000000000020 /* ZorkoOko.app */,
 				A10000000000000000000021 /* io.github.nullisone.zorkooko.camera.systemextension */,
 				A10000000000000000000027 /* ZvonkoMicPlugIn.driver */,
+				A10000000000000000000028 /* io.github.nullisone.zorkooko.shadercompiler.xpc */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -194,11 +240,13 @@
 				A10000000000000000000641 /* Embed libfreenect */,
 				A10000000000000000000642 /* Embed Zorko Camera */,
 				A10000000000000000000651 /* Embed Zvonko Microphone */,
+				A10000000000000000000652 /* Embed XPC Services */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				A10000000000000000000401 /* PBXTargetDependency */,
+				A10000000000000000000402 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000801 /* App */,
@@ -261,6 +309,29 @@
 			productReference = A10000000000000000000027 /* ZvonkoMicPlugIn.driver */;
 			productType = "com.apple.product-type.bundle";
 		};
+		A10000000000000000000504 /* ZorkoShaderService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000915 /* Build configuration list for PBXNativeTarget "ZorkoShaderService" */;
+			buildPhases = (
+				A10000000000000000000624 /* Sources */,
+				A10000000000000000000614 /* Frameworks */,
+				A10000000000000000000634 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A10000000000000000000804 /* ShaderService */,
+			);
+			name = ZorkoShaderService;
+			packageProductDependencies = (
+				A1000000000000000000030A /* ZorkoShaderCompiler */,
+			);
+			productName = ZorkoShaderService;
+			productReference = A10000000000000000000028 /* io.github.nullisone.zorkooko.shadercompiler.xpc */;
+			productType = "com.apple.product-type.xpc-service";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -278,6 +349,9 @@
 						CreatedOnToolsVersion = 27.2;
 					};
 					A10000000000000000000503 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					A10000000000000000000504 = {
 						CreatedOnToolsVersion = 27.3;
 					};
 				};
@@ -303,6 +377,7 @@
 				A10000000000000000000501 /* ZorkoOko */,
 				A10000000000000000000502 /* ZorkoCamera */,
 				A10000000000000000000503 /* ZvonkoMicPlugIn */,
+				A10000000000000000000504 /* ZorkoShaderService */,
 			);
 		};
 /* End PBXProject section */
@@ -323,6 +398,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A10000000000000000000633 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000634 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -413,6 +495,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A10000000000000000000624 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -420,6 +509,11 @@
 			isa = PBXTargetDependency;
 			target = A10000000000000000000503 /* ZvonkoMicPlugIn */;
 			targetProxy = A10000000000000000000451 /* PBXContainerItemProxy */;
+		};
+		A10000000000000000000402 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000504 /* ZorkoShaderService */;
+			targetProxy = A10000000000000000000452 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -617,6 +711,44 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000961 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ShaderService/ShaderService.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShaderService/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Zorko Shader Compiler";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.nullisone.zorkooko.shadercompiler;
+				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		A10000000000000000000962 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ShaderService/ShaderService.entitlements;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShaderService/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Zorko Shader Compiler";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.nullisone.zorkooko.shadercompiler;
+				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -652,6 +784,15 @@
 			buildConfigurations = (
 				A10000000000000000000951 /* Debug */,
 				A10000000000000000000952 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000915 /* Build configuration list for PBXNativeTarget "ZorkoShaderService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000961 /* Debug */,
+				A10000000000000000000962 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -710,6 +851,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
 			productName = ZorkoGestures;
+		};
+		A1000000000000000000030A /* ZorkoShaderCompiler */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000201 /* XCLocalSwiftPackageReference "Packages/Zorko" */;
+			productName = ZorkoShaderCompiler;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

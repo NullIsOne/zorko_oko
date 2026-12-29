@@ -5,12 +5,15 @@ import ZorkoCore
 import ZorkoEffectLUT
 import ZorkoEffects
 import ZorkoProcessing
+import ZorkoShaderCompiler
 import ZorkoTestSupport
 @testable import ZorkoApp
 
 /// Выдуманный формат: приложение получает его только через реестр.
 struct BlankFormat: EffectFormat {
     struct Content: EffectContent, EffectStage {
+        var failure: EffectError?
+
         func stage(parameters _: [String: Double]) -> any EffectStage {
             self
         }
@@ -24,6 +27,7 @@ struct BlankFormat: EffectFormat {
     let version = 1
     var title = "Белый лист"
     let importTypes = ["blank"]
+    var failure: EffectError?
 
     func resources(from file: EffectFile) throws -> [String: EffectFile] {
         guard !file.data.isEmpty else {
@@ -33,7 +37,7 @@ struct BlankFormat: EffectFormat {
     }
 
     func load(_: [String: Data]) throws -> any EffectContent {
-        Content()
+        Content(failure: failure)
     }
 }
 
@@ -161,15 +165,54 @@ private final class LibraryFixture {
         #expect(library.pending?.name == "b")
     }
 
+    /// Эффект отказал на ходу: выключен, причина видна и после включения забывается; выбор переживает перезапуск.
+    @Test func failedEffectIsStopped() async throws {
+        let library = await fixture.library()
+        try await fixture.add("a", "b", to: library)
+        let id = library.items[0].id
+        library.stop(id, because: .tooSlow(milliseconds: 12.3, limit: 8))
+        #expect(library.items.map(\.isEnabled) == [false, true])
+        #expect(library.items[0].stopReason == "Выключен. Слишком медленный: 12 мс на кадр, можно до 8")
+        #expect(fixture.chain.value.effects.map(\.effect.name) == ["b"])
+        #expect(fixture.settings.customEffects.enabled == [library.items[1].id])
+        library.setEnabled(true, for: id)
+        #expect(library.items[0].stopReason == nil)
+        #expect(fixture.chain.value.effects.count == 2)
+        // Уже выключенный повторно не трогаем: запоздалый отказ не должен оставить причину.
+        library.setEnabled(false, for: id)
+        library.stop(id, because: .unreadable)
+        #expect(library.items[0].stopReason == nil)
+    }
+
+    /// Шаг, который сломался уже на превью, в библиотеку не попадает.
+    @Test func brokenOnPreviewIsRefused() async throws {
+        let library = await fixture.library(EffectFormatRegistry([BlankFormat(failure: .invalidContent("завис"))]))
+        await library.open([try fixture.file("a.blank")])
+        #expect(library.pending == nil)
+        #expect(library.errorMessage == "завис")
+    }
+
     /// Формат один — выбирать нечего; у встроенного примера он тоже уже выбран.
     @Test func noChoiceForSingleFormat() async throws {
-        let library = await fixture.library(AppContainer.effectFormats)
+        let library = await fixture.library(AppContainer.effectFormats(shaders: LocalShaderCompiler()))
         let sample = try #require(library.samples.first { $0.format == "image.texture" })
         await library.open(sample)
         #expect(library.pending?.format == "image.texture")
         #expect(library.pendingFormats.isEmpty)
         await library.confirmImport()
         #expect(library.items.first?.effect.area == .background)
+    }
+
+    /// «Новогодний» добавляется из примеров: четыре ползунка, глубина не обязательна.
+    @Test(.enabled(if: LocalShaderCompiler.isSupported, "нужны динамические библиотеки Metal"))
+    func newYearSampleIsAdded() async throws {
+        let library = await fixture.library(AppContainer.effectFormats(shaders: LocalShaderCompiler()))
+        await library.open(try #require(library.samples.first { $0.title == "Новогодний" }))
+        await library.confirmImport()
+        let item = try #require(library.items.first)
+        #expect(item.effect.name == "Новогодний")
+        #expect(item.loaded?.parameters.map(\.title) == ["Густота снега", "Скорость снега", "Скорость мигания", "Яркость гирлянды"])
+        #expect(item.loaded?.capabilities == .personMask)
     }
 
     /// Несколько файлов сразу показываются по одному.
@@ -324,7 +367,7 @@ private final class LibraryFixture {
 @Suite struct AppEffectFormatsTests {
     /// Все форматы приложения: id не повторяются, каждый пример открывается и переживает экспорт.
     @Test func everySampleSurvivesExport() throws {
-        let registry = AppContainer.effectFormats
+        let registry = AppContainer.effectFormats(shaders: LocalShaderCompiler())
         #expect(Set(registry.formats.map(\.id)).count == registry.formats.count)
         #expect(Set(registry.samples.map(\.id)).count == registry.samples.count)
         for sample in registry.samples {

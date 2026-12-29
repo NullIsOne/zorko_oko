@@ -48,8 +48,8 @@ struct CustomEffectsSection: View {
         } header: {
             Text("Свои эффекты")
         } footer: {
-            Text("LUT (.cube), картинка (PNG, JPEG, HEIC), набор фильтров (.json) или готовый эффект (.zorkoeffect). "
-                + "Применяются сверху вниз поверх фона и приватности; "
+            Text("LUT (.cube), картинка (PNG, JPEG, HEIC), набор фильтров (.json), шейдер (.metal) "
+                + "или готовый эффект (.zorkoeffect). Применяются сверху вниз поверх фона и приватности; "
                 + "порядок меняется перетаскиванием")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -92,7 +92,7 @@ private extension CustomEffectsSection {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = viewModel.importTypes.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true
-        panel.message = "LUT (.cube), картинка, набор фильтров (.json) или эффект Zorko Oko (.zorkoeffect)"
+        panel.message = "LUT (.cube), картинка, набор фильтров (.json), шейдер (.metal) или эффект Zorko Oko (.zorkoeffect)"
         guard panel.runModal() == .OK else {
             return
         }

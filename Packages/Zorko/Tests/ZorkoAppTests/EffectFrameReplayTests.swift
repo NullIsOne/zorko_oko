@@ -3,6 +3,7 @@ import Testing
 import ZorkoCore
 import ZorkoEffects
 import ZorkoProcessing
+import ZorkoShaderCompiler
 @testable import ZorkoApp
 
 /// Прогон эффектов по «Кадрам-образцам» — только если путь к ним задан
@@ -21,7 +22,7 @@ import ZorkoProcessing
     /// Каждый встроенный пример всех форматов в каждой области: рендер есть и укладывается в кадр.
     @Test(.enabled(if: !EffectFrameReplayTests.samples.isEmpty, "нужен путь к кадрам-образцам"))
     func ownerFrames() throws {
-        let registry = AppContainer.effectFormats
+        let registry = AppContainer.effectFormats(shaders: LocalShaderCompiler())
         for url in Self.samples {
             let captured = try EffectFrameSample.load(url)
             for sample in registry.samples {

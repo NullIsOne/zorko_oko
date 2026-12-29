@@ -167,7 +167,11 @@ public final class EffectProcessor: @unchecked Sendable {
     private var maskGeneration = 0
     private var lastMaskStartedAt: TimeInterval = -.infinity
     private var maskTimings = MaskTimings()
+    /// Свой эффект перестал работать (сломался или слишком медленный) — один раз на отказ, на потоке обработки.
+    public var onEffectFailure: (@Sendable (UUID, EffectError) -> Void)?
     // Только на потоке обработки.
+    /// Об отказах этих эффектов уже сказано.
+    private var failedEffects: Set<UUID> = []
     /// Есть ли что сбрасывать: маска или сглаживание после прошлого кадра с эффектом.
     private var maskInUse = false
     /// Запомнить вход цепочки своих эффектов ближайшего кадра — для `measureCustomEffects`.
@@ -356,7 +360,24 @@ private extension EffectProcessor {
         if keepsChainInput {
             chainInput = input
         }
-        return configuration.customEffects.apply(to: input, available: configuration.availableCapabilities)
+        let result = configuration.customEffects.apply(to: input, available: configuration.availableCapabilities)
+        reportFailures(configuration)
+        return result
+    }
+
+    /// Сообщить о своих эффектах, которые отказали на этом кадре.
+    func reportFailures(_ configuration: EffectsConfiguration) {
+        var failed: Set<UUID> = []
+        for effect in configuration.customEffects.active(available: configuration.availableCapabilities) {
+            guard let failure = effect.failure else {
+                continue
+            }
+            failed.insert(effect.id)
+            if !failedEffects.contains(effect.id) {
+                onEffectFailure?(effect.id, failure)
+            }
+        }
+        failedEffects = failed
     }
 
     /// Картинка, отрендеренная в свой буфер.

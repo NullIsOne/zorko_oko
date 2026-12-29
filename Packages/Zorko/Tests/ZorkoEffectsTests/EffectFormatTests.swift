@@ -247,3 +247,48 @@ func tone(_ value: Double, area: CustomEffect.Area = .frame, needs: EffectCapabi
         #expect(abs(Render.red(image, x: 1, y: 1) - 0.2) < 0.01)
     }
 }
+
+@Suite struct EffectBudgetTests {
+    /// 30 медленных кадров подряд — отказ; один быстрый начинает счёт заново.
+    @Test func slowFramesInRow() {
+        let budget = EffectBudget()
+        for _ in 0 ..< 29 {
+            budget.record(0.012)
+        }
+        budget.record(0.004)
+        for _ in 0 ..< 29 {
+            budget.record(0.012)
+        }
+        #expect(budget.failure == nil)
+        budget.record(0.012)
+        #expect(budget.failure?.localizedDescription == "Слишком медленный: 12 мс на кадр, можно до 8")
+        // Отказ окончательный, пока эффект не включат снова.
+        budget.record(0.001)
+        #expect(budget.failure != nil)
+    }
+
+    /// На границе бюджета — ещё можно.
+    @Test func limitItselfIsFine() {
+        let budget = EffectBudget()
+        for _ in 0 ..< 100 {
+            budget.record(EffectBudget.limit)
+        }
+        #expect(budget.failure == nil)
+    }
+
+    /// Очень долгие кадры выключают эффект раньше тридцатого.
+    @Test func hugeFramesStopEarlier() {
+        let budget = EffectBudget()
+        budget.record(0.6)
+        #expect(budget.failure == nil)
+        budget.record(0.6)
+        #expect(budget.failure != nil)
+    }
+
+    @Test func firstFailureWins() {
+        let budget = EffectBudget()
+        budget.fail(.invalidContent("а"))
+        budget.fail(.invalidContent("б"))
+        #expect(budget.failure == .invalidContent("а"))
+    }
+}
