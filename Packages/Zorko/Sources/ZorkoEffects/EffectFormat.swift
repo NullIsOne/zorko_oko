@@ -85,6 +85,8 @@ public protocol EffectFormat: Sendable {
     /// Есть ли смысл в области. Нет (аватар стоит на лице и шире человека) — эффект всегда на весь кадр, выбора в окне
     /// нет, а сохранённая область не действует.
     var supportsArea: Bool { get }
+    /// Рисует аватар, 2D или 3D. Включён может быть только один.
+    var isAvatar: Bool { get }
 
     /// Файл пользователя → файлы эффекта по ролям («lut» → файл). Содержимое потом проверяет `load`.
     func resources(from file: EffectFile) throws -> [String: EffectFile]
@@ -100,6 +102,7 @@ public extension EffectFormat {
     var samples: [EffectSample] { [] }
     var defaultArea: CustomEffect.Area { .frame }
     var supportsArea: Bool { true }
+    var isAvatar: Bool { false }
 
     func upgrade(_ reference: CustomEffect.FormatReference) -> CustomEffect.FormatReference {
         var upgraded = reference

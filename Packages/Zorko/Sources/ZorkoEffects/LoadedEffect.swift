@@ -44,6 +44,14 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
         }
     }
 
+    /// Аватар — сам эффект или вложенный.
+    public var isAvatar: Bool {
+        switch body {
+        case .format(let format, _, _): format.isAvatar
+        case .group(let effects): effects.contains(where: \.isAvatar)
+        }
+    }
+
     /// Рисует вместо человека целую фигуру — сам или вложенный эффект.
     public var replacesPerson: Bool {
         switch body {
@@ -109,6 +117,16 @@ public struct LoadedEffect: Equatable, Identifiable, Sendable {
     public func apply(to frame: EffectFrame) -> CIImage {
         apply(to: frame, within: [])
     }
+
+    /// Аватары с телом на этом кадре — сам эффект или вложенные.
+    func figures(in frame: EffectFrame) -> [AvatarFigure] {
+        switch body {
+        case .format(_, _, let stage):
+            replacesPerson ? stage.figure(in: frame).map { [AvatarFigure(effect: effect, image: $0)] } ?? [] : []
+        case .group(let effects):
+            effects.flatMap { $0.figures(in: frame) }
+        }
+    }
 }
 
 // MARK: - Private
@@ -128,7 +146,9 @@ private extension LoadedEffect {
         let result: CIImage
         switch body {
         case .format(let format, _, let stage):
-            result = stage.apply(to: frame).cropped(to: frame.image.extent)
+            // Аватар с телом уже нарисован для маски — второй раз не рисуем.
+            let figure = frame.figures.first { $0.effect == effect }?.image
+            result = (figure?.composited(over: frame.image) ?? stage.apply(to: frame)).cropped(to: frame.image.extent)
             guard format.supportsArea else {
                 return result
             }
@@ -187,7 +207,15 @@ public struct CustomEffectChain: Equatable, Sendable {
         active(available: available).reduce(into: []) { $0.formUnion($1.capabilities) }
     }
 
+    /// Кадр для эффектов цепочки. Аватар с телом рисуется заранее: его силуэт вместо маски человека нужен всем эффектам,
+    /// где бы он ни стоял, а сам он ложится на кадр на своём месте.
+    public func prepared(_ frame: EffectFrame, available: EffectCapabilities) -> EffectFrame {
+        let needs = capabilities(available: available)
+        return frame.replacingPerson(with: active(available: available).flatMap { $0.figures(in: frame) },
+                                     needsSilhouette: !needs.isDisjoint(with: [.personMask, .depth]))
+    }
+
     public func apply(to frame: EffectFrame, available: EffectCapabilities) -> CIImage {
-        active(available: available).reduce(into: frame) { $0.image = $1.apply(to: $0) }.image
+        active(available: available).reduce(into: prepared(frame, available: available)) { $0.image = $1.apply(to: $0) }.image
     }
 }

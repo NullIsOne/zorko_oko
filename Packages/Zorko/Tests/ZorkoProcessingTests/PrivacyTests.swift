@@ -194,6 +194,21 @@ private struct WhiteAvatarFormat: AvatarFormat {
         #expect(try SyntheticFrames.pixel(untouched, Self.body.x, Self.body.y) == [0, 0, 255])
     }
 
+    /// Превью нового аватара — без прежнего: он выключится.
+    @Test func previewReplacesAvatar() throws {
+        let card = try #require(CapturedFrame.testCard())
+        let avatar = try WhiteAvatarFormat.effect(hasBody: true)
+        let clean = try #require(EffectPreview.make(avatar, on: card))
+        var large = avatar.effect
+        large.content = .format(.init(id: "test.avatar", version: 1, parameters: ["scale": 2]))
+        var configuration = card.configuration
+        configuration.customEffects = CustomEffectChain([avatar.updated(with: large)])
+        let live = CapturedFrame(frame: card.frame, configuration: configuration)
+        let preview = try #require(EffectPreview.make(avatar, on: live))
+        let bytes = [clean.result, preview.result, preview.original].map { $0.dataProvider?.data as Data? }
+        #expect(bytes[0] != nil && bytes[0] == bytes[1] && bytes[1] != bytes[2])
+    }
+
     /// Силуэт и стилизация: при замене человека нет вовсе, при размытии размывается уже закрытый человек.
     @Test func privacyStaysPrivate() throws {
         for privacy in [EffectSettings.Privacy.silhouette, .stylized] {

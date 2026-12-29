@@ -50,7 +50,7 @@ struct CustomEffectsSection: View {
         } footer: {
             Text("LUT (.cube), картинка (PNG, JPEG, HEIC), набор фильтров (.json), шейдер (.metal) "
                 + "или готовый эффект (.zorkoeffect). Применяются сверху вниз поверх фона и приватности; "
-                + "порядок меняется перетаскиванием")
+                + "порядок меняется перетаскиванием. Аватар включён только один: новый выключает прежний")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

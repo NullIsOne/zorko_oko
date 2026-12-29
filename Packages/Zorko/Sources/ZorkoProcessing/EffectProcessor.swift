@@ -285,6 +285,7 @@ public final class EffectProcessor: @unchecked Sendable {
             return []
         }
         chainInput = nil
+        input = configuration.customEffects.prepared(input, available: configuration.availableCapabilities)
         // Вход и маска готовятся заранее, чтобы их цена не досталась первому эффекту.
         input.mask = input.mask.map { rendered($0) }
         input.image = rendered(input.image)

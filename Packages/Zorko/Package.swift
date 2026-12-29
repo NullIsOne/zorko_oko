@@ -33,6 +33,7 @@ let package = Package(
         .library(name: "ZorkoEffectImage", targets: ["ZorkoEffectImage"]),
         .library(name: "ZorkoEffectFilters", targets: ["ZorkoEffectFilters"]),
         .library(name: "ZorkoEffectShader", targets: ["ZorkoEffectShader"]),
+        .library(name: "ZorkoEffectAvatar2D", targets: ["ZorkoEffectAvatar2D"]),
         .library(name: "ZorkoShaderCompiler", targets: ["ZorkoShaderCompiler"]),
         .library(name: "ZorkoGestures", targets: ["ZorkoGestures"]),
         .library(name: "ZorkoApp", targets: ["ZorkoApp"]),
@@ -68,6 +69,8 @@ let package = Package(
         .target(name: "ZorkoEffectImage", dependencies: ["ZorkoEffects"]),
         .target(name: "ZorkoEffectFilters", dependencies: ["ZorkoEffects"]),
         .target(name: "ZorkoEffectShader", dependencies: ["ZorkoEffects", "ZorkoShaderCompiler"]),
+        // Аватар из картинок; чтение и уменьшение картинок — как у форматов из одной картинки.
+        .target(name: "ZorkoEffectAvatar2D", dependencies: ["ZorkoCore", "ZorkoEffects", "ZorkoEffectImage"]),
         // Компиляция чужих шейдеров: XPC-сервис (цель ZorkoShaderService) и его клиент. Ни от чего не зависит:
         // в сервис не должно попасть ничего лишнего.
         .target(name: "ZorkoShaderCompiler"),
@@ -118,7 +121,7 @@ let package = Package(
             name: "ZorkoApp",
             dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing",
                            "ZorkoEffects", "ZorkoEffectLUT", "ZorkoEffectImage", "ZorkoEffectFilters",
-                           "ZorkoEffectShader", "ZorkoShaderCompiler", "ZorkoGestures",
+                           "ZorkoEffectShader", "ZorkoEffectAvatar2D", "ZorkoShaderCompiler", "ZorkoGestures",
                            "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoSpeech"]
         ),
 
@@ -142,6 +145,9 @@ let package = Package(
                     dependencies: ["ZorkoEffectFilters", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoEffectShaderTests",
                     dependencies: ["ZorkoEffectShader", "ZorkoShaderCompiler", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
+        .testTarget(name: "ZorkoEffectAvatar2DTests",
+                    dependencies: ["ZorkoEffectAvatar2D", "ZorkoEffectShader", "ZorkoShaderCompiler", "ZorkoEffects", "ZorkoProcessing",
+                                   "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoGesturesTests", dependencies: ["ZorkoGestures", "ZorkoTestSupport"]),
         .testTarget(
             name: "ZorkoAppTests",

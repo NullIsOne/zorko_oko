@@ -292,6 +292,87 @@ func tone(_ value: Double, area: CustomEffect.Area = .frame, needs: EffectCapabi
     }
 }
 
+/// Аватар с телом заменяет человека в маске для остальных эффектов. Человек — левая половина кадра 16×16, аватар —
+/// квадрат 8×8 в правой, без пересечения: x 8…16, y 4…12.
+@Suite struct AvatarSilhouetteTests {
+    let format = SquareAvatarFormat(hasBody: true)
+
+    func chain(_ area: CustomEffect.Area, avatarFirst: Bool, format: SquareAvatarFormat? = nil, grouped: Bool = false) throws -> CustomEffectChain {
+        let registry = EffectFormatRegistry([format ?? self.format, ToneFormat()])
+        var tone = try EffectPackage.open(EffectFile(name: "a.tone", data: Data("-0.5".utf8)), registry: registry).package
+        tone.effect.area = area
+        let avatar = try EffectPackage.open(EffectFile(name: "a.square", data: Data()), registry: registry).package
+        let packages = avatarFirst ? [avatar, tone] : [tone, avatar]
+        return CustomEffectChain(grouped ? [try EffectPackage.group(packages, name: "Набор").load(registry)]
+            : try packages.map { try $0.load(registry) })
+    }
+
+    func frame(opacity: Double = 1) -> EffectFrame {
+        EffectFrame(image: Render.gray(0.6), mask: Render.leftMask,
+                    avatarRig: AvatarRig(faceRect: CGRect(x: 0.5, y: 0.25, width: 0.5, height: 0.5), opacity: opacity))
+    }
+
+    /// «Фон» не закрывает аватар, где бы эффект ни стоял, а настоящий человек — уже фон.
+    @Test(arguments: [true, false], [true, false])
+    func backgroundKeepsAvatar(avatarFirst: Bool, grouped: Bool) throws {
+        let image = try chain(.background, avatarFirst: avatarFirst, grouped: grouped)
+            .apply(to: frame(), available: [.personMask, .avatarRig])
+        #expect(Render.red(image, x: 12, y: 8) > 0.99)
+        #expect(abs(Render.red(image, x: 3, y: 8) - 0.1) < 0.01 && abs(Render.red(image, x: 12, y: 1) - 0.1) < 0.01)
+    }
+
+    /// «Человек» — только силуэт аватара: после аватара эффект на нём, до него — под ним.
+    @Test(arguments: [true, false])
+    func personIsAvatar(avatarFirst: Bool) throws {
+        let image = try chain(.person, avatarFirst: avatarFirst).apply(to: frame(), available: [.personMask, .avatarRig])
+        #expect(abs(Render.red(image, x: 12, y: 8) - (avatarFirst ? 0.5 : 1)) < 0.01)
+        #expect(abs(Render.red(image, x: 3, y: 8) - 0.6) < 0.01 && abs(Render.red(image, x: 12, y: 1) - 0.6) < 0.01)
+    }
+
+    /// Аватар появляется — маска человека так же плавно уступает его силуэту.
+    @Test func maskFollowsOpacity() throws {
+        let chain = try chain(.background, avatarFirst: true)
+        for opacity in [0, 0.25, 0.5, 0.75, 1] {
+            let mask = try #require(chain.prepared(frame(opacity: opacity), available: [.personMask, .avatarRig]).mask)
+            #expect(mask.extent == Render.extent)
+            #expect(abs(Render.red(mask, x: 3, y: 8) - (1 - opacity)) < 0.01, "человек, \(opacity)")
+            #expect(abs(Render.red(mask, x: 12, y: 8) - opacity) < 0.01, "аватар, \(opacity)")
+            #expect(Render.red(mask, x: 12, y: 1) < 0.01)
+        }
+    }
+
+    /// Один рендер на кадр: и для маски, и для самого аватара.
+    @Test func avatarIsDrawnOnce() throws {
+        let chain = try chain(.background, avatarFirst: false)
+        format.count.value = 0
+        _ = chain.apply(to: frame(), available: [.personMask, .avatarRig])
+        #expect(format.count.value == 1)
+    }
+
+    /// Голова без тела маску не трогает; лица нет — тоже.
+    @Test func headKeepsPersonMask() throws {
+        let head = try chain(.background, avatarFirst: true, format: SquareAvatarFormat())
+        let image = head.apply(to: frame(), available: [.personMask, .avatarRig])
+        #expect(abs(Render.red(image, x: 3, y: 8) - 0.6) < 0.01 && abs(Render.red(image, x: 12, y: 8) - 0.5) < 0.01)
+        var lost = frame()
+        lost.avatarRig = nil
+        let prepared = try chain(.background, avatarFirst: true).prepared(lost, available: [.personMask, .avatarRig])
+        let mask = try #require(prepared.mask)
+        #expect(prepared.replacement == nil && Render.red(mask, x: 3, y: 8) > 0.99)
+    }
+
+    /// Расстояние до аватара — как до лица человека; глубины нет — обычное.
+    @Test func distanceIsFromFace() throws {
+        let chain = try chain(.background, avatarFirst: true)
+        var frame = frame()
+        #expect(chain.prepared(frame, available: [.personMask, .avatarRig]).replacement?.distance == 1)
+        // Верхняя половина кадра ближе, лицо — в ней.
+        frame.depth = DepthFrame(width: 16, height: 16, millimeters: (0 ..< 256).map { $0 < 128 ? 1500 : 3000 })
+        frame.avatarRig?.faceRect = CGRect(x: 0.25, y: 0.55, width: 0.3, height: 0.4)
+        #expect(chain.prepared(frame, available: [.personMask, .avatarRig]).replacement?.distance == 1.5)
+    }
+}
+
 @Suite struct EffectBudgetTests {
     /// 30 медленных кадров подряд — отказ; один быстрый начинает счёт заново.
     @Test func slowFramesInRow() {

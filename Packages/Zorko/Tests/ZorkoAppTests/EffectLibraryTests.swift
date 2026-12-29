@@ -41,6 +41,26 @@ struct BlankFormat: EffectFormat {
     }
 }
 
+/// Аватар: ядро и библиотека узнают его по формату, а не по рисованию.
+struct BlankAvatarFormat: AvatarFormat {
+    struct Renderer: AvatarRenderer {
+        func render(_: AvatarRig, size _: CGSize) -> CIImage? { nil }
+    }
+
+    var id = "test.avatar"
+    let version = 1
+    let title = "Аватар"
+    var importTypes = ["avatar"]
+
+    func resources(from file: EffectFile) throws -> [String: EffectFile] {
+        ["avatar": EffectFile(name: "file.\(importTypes[0])", data: file.data)]
+    }
+
+    func makeRenderer(_: [String: Data]) throws -> any AvatarRenderer {
+        Renderer()
+    }
+}
+
 private final class FakeCapture: FrameCapturing {
     var frame: CapturedFrame?
 
@@ -325,6 +345,97 @@ private final class LibraryFixture {
         try EffectDescription.encode(effect).write(to: folder.appendingPathComponent("effect.json"))
         let library = await fixture.library()
         #expect(library.items.first?.failure?.contains("Небезопасный путь") == true)
+    }
+}
+
+/// Включён может быть только один аватар, какого бы формата он ни был.
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct OnlyAvatarTests {
+    private let fixture = LibraryFixture()
+
+    /// Белый лист и два формата аватаров, как 2D и 3D.
+    private let registry = EffectFormatRegistry([BlankFormat(), BlankAvatarFormat(),
+                                                 BlankAvatarFormat(id: "test.avatar3d", importTypes: ["avatar3d"])])
+
+    private func library(adding names: String...) async throws -> EffectLibrary {
+        let library = await fixture.library(registry)
+        for name in names {
+            await library.open([try fixture.file(name)])
+            await library.confirmImport()
+        }
+        return library
+    }
+
+    private func enabled(_ library: EffectLibrary) -> [String] {
+        library.items.filter(\.isEnabled).map(\.effect.name)
+    }
+
+    /// Добавленный или включённый аватар выключает прежний, другого формата тоже; остальные эффекты не трогаются.
+    @Test func newAvatarReplacesPrevious() async throws {
+        let library = try await library(adding: "лист.blank", "а.avatar", "б.avatar3d", "второй.blank")
+        #expect(enabled(library) == ["лист", "б", "второй"])
+        library.setEnabled(true, for: library.items[1].id)
+        #expect(enabled(library) == ["лист", "а", "второй"])
+        #expect(fixture.chain.value.effects.map(\.effect.name) == ["лист", "а", "второй"])
+        #expect(library.items[2].stopReason == nil && library.errorMessage == nil)
+        // Обычный эффект аватар не выключает, а выключенный аватар прежний не возвращает.
+        library.setEnabled(false, for: library.items[0].id)
+        library.setEnabled(true, for: library.items[0].id)
+        #expect(enabled(library) == ["лист", "а", "второй"])
+        library.setEnabled(false, for: library.items[1].id)
+        #expect(enabled(library) == ["лист", "второй"])
+        let restarted = await fixture.library(registry)
+        #expect(restarted.items == library.items)
+    }
+
+    /// Сохранены два включённых аватара — остаётся первый по порядку, и это сразу сохраняется.
+    @Test func savedAvatarsAreReduced() async throws {
+        let library = try await library(adding: "а.avatar", "лист.blank", "б.avatar3d", "в.avatar")
+        library.move(library.items[2].id, to: library.items[0].id)
+        #expect(library.items.map(\.effect.name) == ["б", "а", "лист", "в"])
+        fixture.settings.customEffects.enabled = Set(library.items.map(\.id))
+        let restarted = await fixture.library(registry)
+        #expect(enabled(restarted) == ["б", "лист"])
+        #expect(fixture.chain.value.effects.map(\.effect.name) == ["б", "лист"])
+        #expect(fixture.settings.customEffects.enabled == Set(restarted.items.filter(\.isEnabled).map(\.id)))
+        #expect(fixture.settings.customEffects.order == library.items.map(\.id))
+    }
+
+    /// Набор с аватаром — тоже аватар.
+    @Test func groupCountsAsAvatar() async throws {
+        let library = try await library(adding: "лист.blank", "а.avatar")
+        library.groupEnabled(name: "Набор")
+        #expect(library.errorMessage == nil && enabled(library) == ["Набор"])
+        library.setEnabled(true, for: library.items[0].id)
+        library.setEnabled(true, for: library.items[1].id)
+        #expect(enabled(library) == ["лист", "а"])
+        library.setEnabled(true, for: library.items[2].id)
+        #expect(enabled(library) == ["лист", "Набор"])
+    }
+
+    /// Набор с двумя аватарами не импортируется, даже если они вложены глубже; прежний аватар остаётся включён.
+    @Test func groupWithTwoAvatarsIsRefused() async throws {
+        let library = try await library(adding: "а.avatar")
+        let packages = try ["avatar", "avatar3d"].map {
+            try EffectPackage.open(EffectFile(name: "x.\($0)", data: Data("x".utf8)), registry: registry).package
+        }
+        let nested = EffectPackage.group([packages[0], EffectPackage.group([packages[1]], name: "Внутри")], name: "Два")
+        for package in [EffectPackage.group(packages, name: "Два"), nested] {
+            #expect(throws: EffectError.severalAvatars) { try package.load(registry) }
+            let url = try fixture.file("Два.zorkoeffect")
+            try package.archive().write(to: url)
+            await library.open([url])
+            #expect(library.pending == nil && library.errorMessage?.contains("несколько аватаров") == true)
+        }
+        #expect(enabled(library) == ["а"])
+    }
+
+    /// Все аватары приложения узнаются по формату, встроенный «Кот» — тоже.
+    @Test func catIsAvatar() throws {
+        let registry = AppContainer.effectFormats(shaders: LocalShaderCompiler())
+        let cat = try #require(registry.samples.first { $0.title == "Кот" })
+        #expect(try EffectPackage.open(cat.makeFile(), registry: registry).loaded.isAvatar)
+        #expect(registry.formats.filter(\.isAvatar).map(\.id) == ["avatar.sprites"])
     }
 }
 

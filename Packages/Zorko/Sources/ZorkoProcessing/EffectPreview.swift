@@ -20,6 +20,10 @@ public struct EffectPreview: Sendable {
         guard let original = image(processor, frame, configuration, mirrored: mirrored) else {
             return nil
         }
+        if effect.isAvatar {
+            // Новый аватар выключит прежний.
+            configuration.customEffects.effects.removeAll(where: \.isAvatar)
+        }
         configuration.customEffects.effects.append(effect)
         guard let result = image(processor, frame, configuration, mirrored: mirrored) else {
             return nil

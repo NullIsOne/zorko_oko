@@ -258,6 +258,52 @@ struct ShaderRenderTests {
         #expect(try bulbs(1, 5) != bulbs(1, 5.5))
     }
 
+    /// Неон обводит аватар с телом, а не человека; погас аватар — снова человека. Порядок в цепочке не важен.
+    @Test(arguments: [true, false])
+    func neonFollowsAvatar(avatarFirst: Bool) throws {
+        let sample = try #require(ShaderFormat(compiler: LocalShaderCompiler()).samples.first { $0.id.hasSuffix("neon") })
+        let neon = try EffectPackage.open(sample.makeFile(), registry: registry).loaded
+        let block = EffectFile(name: "a.block", data: Data())
+        let avatar = try EffectPackage.open(block, registry: EffectFormatRegistry([BlockAvatarFormat()])).loaded
+        // Человек — слева, x 200…500; аватар — справа, x 768…1024, y снизу 180…540.
+        let person = CIImage(color: .white).cropped(to: CGRect(x: 200, y: 0, width: 300, height: 400))
+            .composited(over: CIImage(color: .black).cropped(to: Self.gray.extent))
+        var frame = EffectFrame(image: Self.gray, mask: person)
+        func glow(opacity: Double) throws -> (person: Int, avatar: Int) {
+            frame.avatarRig = AvatarRig(faceRect: CGRect(x: 0.6, y: 0.25, width: 0.2, height: 0.5), opacity: opacity)
+            let chain = CustomEffectChain(avatarFirst ? [avatar, neon] : [neon, avatar])
+            let out = try pixels(chain.apply(to: frame, available: [.personMask, .avatarRig]))
+            // Насколько точка рядом с краем, снаружи, ярче серой — по всем каналам вместе: цвет свечения бежит.
+            func added(_ x: Int) throws -> Int { try SyntheticFrames.pixel(out, x, 500).reduce(-3 * 128) { $0 + Int($1) } }
+            return (try added(505), try added(1028))
+        }
+        let shown = try glow(opacity: 1), hidden = try glow(opacity: 0), half = try glow(opacity: 0.5)
+        #expect(shown.avatar > 200 && abs(shown.person) <= 6)
+        #expect(hidden.person > 200 && abs(hidden.avatar) <= 6)
+        // Посередине перехода светятся оба. Сам плавный переход маски проверяет AvatarSilhouetteTests.
+        #expect(half.person > 50 && half.avatar > 50)
+        #expect(neon.failure == nil)
+    }
+
+    /// Камера глубины аватара не видит: шейдер получает в его силуэте расстояние до человека, рядом — настоящее.
+    @Test func depthFollowsAvatar() throws {
+        let body = "return float4(float3(frame.depth(uv) / 4.0), 1.0);"
+        let render = try renderer("float4 effect(float2 uv, Frame frame, Parameters p) { \(body) }")
+        let depth = DepthFrame(width: 64, height: 36, millimeters: (0 ..< 64 * 36).map { $0 % 64 < 32 ? 3200 : 0 })
+        var frame = EffectFrame(image: Self.gray, mask: Self.person, depth: depth)
+        func expectDepth(_ values: [UInt8]) throws {
+            let out = try pixels(try render.render(frame, values: [], time: 0).image)
+            for (x, value) in zip([100, 540, 740, 1200], values) {
+                try expect(out, x, 600, [value, value, value])
+            }
+        }
+        try expectDepth([204, 204, 0, 0])
+        frame.replacement = AvatarReplacement(opacity: 1, distance: 1)
+        try expectDepth([204, 64, 64, 0])
+        frame.replacement?.opacity = 0.5
+        try expectDepth([204, 134, 0, 0])
+    }
+
     /// Примеры укладываются в бюджет эффекта (лучший проход: чужая нагрузка только прибавляет).
     @Test(arguments: ShaderSample.allCases)
     func samplesFitBudget(sample: ShaderSample) throws {
@@ -290,6 +336,30 @@ struct ShaderRenderTests {
     private func renderer(_ text: String) throws -> ShaderRenderer {
         let content = try ShaderFormat(compiler: LocalShaderCompiler()).load(["shader": Data(text.utf8)])
         return try #require(content as? ShaderContent).renderer
+    }
+}
+
+/// Аватар с телом — белый прямоугольник на месте лица.
+private struct BlockAvatarFormat: AvatarFormat {
+    struct Renderer: AvatarRenderer {
+        let hasBody = true
+
+        func render(_ rig: AvatarRig, size: CGSize) -> CIImage? {
+            CIImage(color: .white).cropped(to: rig.faceRect.applying(CGAffineTransform(scaleX: size.width, y: size.height)))
+        }
+    }
+
+    let id = "test.block"
+    let version = 1
+    let title = "Прямоугольник"
+    let importTypes = ["block"]
+
+    func resources(from file: EffectFile) throws -> [String: EffectFile] {
+        ["model": file]
+    }
+
+    func makeRenderer(_: [String: Data]) throws -> any AvatarRenderer {
+        Renderer()
     }
 }
 

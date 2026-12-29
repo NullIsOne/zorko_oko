@@ -24,6 +24,7 @@ public protocol AvatarFormat: EffectFormat {
 public extension AvatarFormat {
     /// Уши и плечи аватара выходят за человека: по маске его бы обрезало.
     var supportsArea: Bool { false }
+    var isAvatar: Bool { true }
 
     func load(_ resources: [String: Data]) throws -> any EffectContent {
         AvatarContent(renderer: try makeRenderer(resources))
@@ -48,14 +49,18 @@ struct AvatarContent: EffectContent, EffectStage {
 
     /// Лица нет — кадр как есть.
     func apply(to frame: EffectFrame) -> CIImage {
+        figure(in: frame)?.composited(over: frame.image) ?? frame.image
+    }
+
+    func figure(in frame: EffectFrame) -> CIImage? {
         let extent = frame.image.extent
         guard var rig = frame.avatarRig, rig.opacity > 0 else {
-            return frame.image
+            return nil
         }
         rig.faceRect = scaled(rig.faceRect)
         rig.slowPose = rig.slowPose.map { AvatarRig.Pose(faceRect: scaled($0.faceRect), roll: $0.roll) }
         guard var avatar = renderer.render(rig, size: extent.size) else {
-            return frame.image
+            return nil
         }
         if rig.opacity < 1 {
             let fade = CIFilter.colorMatrix()
@@ -63,7 +68,7 @@ struct AvatarContent: EffectContent, EffectStage {
             fade.aVector = CIVector(x: 0, y: 0, z: 0, w: rig.opacity)
             avatar = fade.outputImage ?? avatar
         }
-        return avatar.transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY)).composited(over: frame.image)
+        return avatar.transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
     }
 }
 
