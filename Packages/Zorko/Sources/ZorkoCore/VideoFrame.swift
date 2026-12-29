@@ -17,6 +17,8 @@ public struct VideoFrame: @unchecked Sendable {
     public var hands: [HandPose]
     /// Плечи, шея и нос из того же распознавания, что и руки.
     public var body: BodyAnchors?
+    /// Мимика для аватара (с 0.8d; пока её никто не считает).
+    public var avatarRig: AvatarRig?
 
     public init(pixelBuffer: CVPixelBuffer, time: CMTime = CMClockGetTime(CMClockGetHostTimeClock()),
                 depth: DepthFrame? = nil, personMask: CVPixelBuffer? = nil, face: FaceFeatures? = nil,

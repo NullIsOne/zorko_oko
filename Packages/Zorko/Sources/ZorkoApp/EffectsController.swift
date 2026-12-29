@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import os
+import ZorkoEffects
 import ZorkoInput
 import ZorkoProcessing
 
@@ -49,6 +50,23 @@ public final class EffectsController {
     public var postureNeedsDepth = false {
         didSet {
             if postureNeedsDepth != oldValue {
+                apply()
+            }
+        }
+    }
+    /// Снимается кадр для превью эффекта или «Кадра-образца»: на Kinect нужна глубина.
+    public var captureNeedsDepth = false {
+        didSet {
+            if captureNeedsDepth != oldValue {
+                apply()
+            }
+        }
+    }
+    /// Включённые свои эффекты по порядку (из `EffectLibrary`).
+    public var customEffects = CustomEffectChain() {
+        didSet {
+            if customEffects != oldValue {
+                configuration.customEffects = customEffects
                 apply()
             }
         }
@@ -222,11 +240,12 @@ private extension EffectsController {
         let requirements = configuration.requirements
         // Жесты включены — глубина Kinect нужна зоне и когда он источник, и когда он датчик жестов при вебке.
         kinect.depthEnabled = requirements.contains(.depth) || gesturesNeedHands
-            || ((presenceNeedsDepth || postureNeedsDepth) && configuration.sourceHasDepth)
+            || ((presenceNeedsDepth || postureNeedsDepth || captureNeedsDepth) && configuration.sourceHasDepth)
         if let brightness = settings.irBrightness {
             kinect.irBrightness = brightness
         }
         let background = configuration.settings.effectiveBackground.rawValue
-        Self.log.notice("effects \(background, privacy: .public), requirements \(requirements.rawValue)")
+        let custom = configuration.customEffects.active(available: configuration.availableCapabilities).count
+        Self.log.notice("effects \(background, privacy: .public), custom \(custom), requirements \(requirements.rawValue)")
     }
 }

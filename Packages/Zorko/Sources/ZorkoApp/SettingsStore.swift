@@ -52,6 +52,12 @@ public final class SettingsStore {
         set { save(newValue, forKey: Keys.effects) }
     }
 
+    /// Свои эффекты: порядок и включение.
+    public var customEffects: CustomEffectSettings {
+        get { load(CustomEffectSettings.self, forKey: Keys.customEffects) ?? CustomEffectSettings() }
+        set { save(newValue, forKey: Keys.customEffects) }
+    }
+
     /// Заглушки: «камеры нет» и «Скоро вернусь».
     public var placeholders: PlaceholderSettings {
         get { load(PlaceholderSettings.self, forKey: Keys.placeholders) ?? PlaceholderSettings() }
@@ -87,6 +93,7 @@ private extension SettingsStore {
         static let recordingIndicator = "kinect.recordingIndicator"
         static let mirrorsPreview = "preview.mirrored"
         static let effects = "effects.settings"
+        static let customEffects = "effects.custom"
         static let placeholders = "placeholders.settings"
         static let gestures = "gestures.settings"
         static let subtitles = "subtitles.settings"

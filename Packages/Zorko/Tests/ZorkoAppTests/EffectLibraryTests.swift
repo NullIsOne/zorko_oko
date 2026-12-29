@@ -1,0 +1,292 @@
+import CoreImage
+import Foundation
+import Testing
+import ZorkoCore
+import ZorkoEffectLUT
+import ZorkoEffects
+import ZorkoProcessing
+import ZorkoTestSupport
+@testable import ZorkoApp
+
+/// Выдуманный формат: приложение получает его только через реестр.
+struct BlankFormat: EffectFormat {
+    struct Content: EffectContent, EffectStage {
+        func stage(parameters _: [String: Double]) -> any EffectStage {
+            self
+        }
+
+        func apply(to frame: EffectFrame) -> CIImage {
+            CIImage(color: .white).cropped(to: frame.image.extent)
+        }
+    }
+
+    let id = "test.blank"
+    let version = 1
+    let title = "Белый лист"
+    let importTypes = ["blank"]
+
+    func resources(from file: EffectFile) throws -> [String: EffectFile] {
+        guard !file.data.isEmpty else {
+            throw EffectError.invalidContent("пустой файл")
+        }
+        return ["blank": EffectFile(name: "file.blank", data: file.data)]
+    }
+
+    func load(_: [String: Data]) throws -> any EffectContent {
+        Content()
+    }
+}
+
+private final class FakeCapture: FrameCapturing {
+    var frame: CapturedFrame?
+
+    func captureFrame() async -> CapturedFrame? {
+        frame
+    }
+}
+
+@MainActor
+private final class LibraryFixture {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zorko-effects-\(UUID().uuidString)")
+    let settings = SettingsStore(defaults: makeTestDefaults())
+    let capture = FakeCapture()
+    let chain = Box(CustomEffectChain())
+
+    var directory: URL { folder.appendingPathComponent("Effects") }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    func library(_ registry: EffectFormatRegistry = EffectFormatRegistry([BlankFormat(), LUTFormat()])) async -> EffectLibrary {
+        let library = EffectLibrary(settings: settings, registry: registry, directory: directory, capture: capture) { [chain] in
+            chain.value = $0
+        }
+        library.start()
+        await library.waitUntilLoaded()
+        return library
+    }
+
+    func file(_ name: String, _ text: String = "x") throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    /// Добавить файлы с подтверждением.
+    func add(_ names: String..., to library: EffectLibrary) async throws {
+        for name in names {
+            await library.open([try file("\(name).blank")])
+            await library.confirmImport()
+        }
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct EffectLibraryTests {
+    private let fixture = LibraryFixture()
+
+    /// Импорт: до «Добавить» ничего не меняется, после — копия файла, включён и в цепочке; переживает перезапуск.
+    @Test func importAddsAfterConfirmation() async throws {
+        let library = await fixture.library()
+        let source = try fixture.file("Мой.blank")
+        await library.open([source])
+        let pending = try #require(library.pending)
+        #expect(pending.name == "Мой")
+        #expect(pending.isTestCard)
+        #expect(pending.preview != nil)
+        #expect(library.items.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
+
+        library.renamePending("Лист")
+        await library.confirmImport()
+        #expect(library.pending == nil)
+        #expect(library.items.map(\.effect.name) == ["Лист"])
+        #expect(fixture.chain.value.effects.count == 1)
+
+        try FileManager.default.removeItem(at: source)
+        let restarted = await fixture.library()
+        #expect(restarted.items == library.items)
+        #expect(fixture.chain.value.effects.map(\.effect.name) == ["Лист"])
+    }
+
+    @Test func cancelLeavesNothing() async throws {
+        let library = await fixture.library()
+        await library.open([try fixture.file("a.blank")])
+        await library.cancelImport()
+        #expect(library.pending == nil)
+        #expect(library.items.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
+    }
+
+    /// Живой кадр есть — превью на нём.
+    @Test func previewUsesLiveFrame() async throws {
+        fixture.capture.frame = CapturedFrame(frame: VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 64, height: 36)),
+                                              configuration: EffectsConfiguration())
+        let library = await fixture.library()
+        await library.open([try fixture.file("a.blank")])
+        #expect(library.pending?.isTestCard == false)
+        #expect(library.pending?.preview != nil)
+    }
+
+    /// Битый файл — причина в окне, цепочка прежняя; следующий файл из той же пачки открывается.
+    @Test func brokenFileIsReported() async throws {
+        let library = await fixture.library()
+        try await fixture.add("a", to: library)
+        await library.open([try fixture.file("broken.cube", "LUT_3D_SIZE 5")])
+        #expect(library.pending == nil)
+        #expect(library.errorMessage?.contains("от 17 до 65") == true)
+        #expect(fixture.chain.value.effects.count == 1)
+        await library.open([try fixture.file("empty.blank", ""), try fixture.file("b.blank")])
+        #expect(library.errorMessage == "пустой файл")
+        #expect(library.pending?.name == "b")
+    }
+
+    /// Несколько файлов сразу показываются по одному.
+    @Test func filesAreQueued() async throws {
+        let library = await fixture.library()
+        await library.open([try fixture.file("a.blank"), try fixture.file("b.blank")])
+        #expect(library.pending?.name == "a")
+        await library.confirmImport()
+        #expect(library.pending?.name == "b")
+        await library.cancelImport()
+        #expect(library.items.map(\.effect.name) == ["a"])
+    }
+
+    @Test func orderEnablingAndNamesPersist() async throws {
+        let library = await fixture.library()
+        try await fixture.add("a", "b", "c", to: library)
+        let ids = library.items.map(\.id)
+        library.move(ids[2], to: ids[0])
+        #expect(library.items.map(\.effect.name) == ["c", "a", "b"])
+        library.move(ids[2], to: ids[0])
+        #expect(library.items.map(\.effect.name) == ["a", "c", "b"])
+        library.setEnabled(false, for: ids[2])
+        library.rename(ids[1], to: "  бэ ")
+        library.rename(ids[0], to: "   ")
+        library.setArea(.person, for: ids[0])
+        #expect(fixture.chain.value.effects.map(\.effect.name) == ["a", "бэ"])
+        #expect(fixture.chain.value.effects.first?.capabilities == .personMask)
+        let restarted = await fixture.library()
+        #expect(restarted.items == library.items)
+    }
+
+    /// Одинаковые файлы добавляются отдельными эффектами с разными именами.
+    @Test func sameFileTwice() async throws {
+        let library = await fixture.library()
+        try await fixture.add("a", "a", to: library)
+        #expect(library.items.map(\.effect.name) == ["a", "a 2"])
+        #expect(Set(library.items.map(\.id)).count == 2)
+    }
+
+    @Test func removeDeletesFiles() async throws {
+        let library = await fixture.library()
+        try await fixture.add("a", to: library)
+        library.remove(library.items[0].id)
+        #expect(library.items.isEmpty)
+        #expect(fixture.chain.value.effects.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).isEmpty)
+    }
+
+    /// Экспорт и импорт обратно дают тот же эффект с параметрами и областью.
+    @Test func exportRoundTrip() async throws {
+        let library = await fixture.library()
+        await library.open(try #require(library.samples.first))
+        await library.confirmImport()
+        let id = library.items[0].id
+        let strength = try #require(library.items[0].loaded?.parameters.first)
+        library.setParameter(strength, to: 0.4, for: id)
+        library.setArea(.background, for: id)
+        let url = fixture.folder.appendingPathComponent("вечер.zorkoeffect")
+        library.export(id, to: url)
+        #expect(library.errorMessage == nil)
+        await library.open([url])
+        await library.confirmImport()
+        #expect(library.items.count == 2)
+        #expect(library.items[1].effect.content == library.items[0].effect.content)
+        #expect(library.items[1].effect.area == .background)
+    }
+
+    /// Составной эффект из включённых: исходные выключаются, вид задаёт группа.
+    @Test func groupEnabledEffects() async throws {
+        let library = await fixture.library()
+        try await fixture.add("a", to: library)
+        #expect(!library.canGroup)
+        try await fixture.add("b", to: library)
+        library.groupEnabled(name: "Набор")
+        #expect(library.items.map(\.isEnabled) == [false, false, true])
+        #expect(library.items.last?.loaded?.summary == "a + b")
+        let restarted = await fixture.library()
+        #expect(restarted.items == library.items)
+        #expect(fixture.chain.value.effects.map(\.effect.name) == ["Набор"])
+    }
+
+    /// Эффект неизвестного формата и испорченное описание: причина в списке, остальные работают, файлы не трогаем.
+    @Test func damagedEffectsStayWithReason() async throws {
+        let library = await fixture.library()
+        try await fixture.add("a", "b", to: library)
+        let broken = library.items[0].id
+        let description = fixture.directory.appendingPathComponent("\(broken.uuidString)/effect.json")
+        try Data("{".utf8).write(to: description)
+        let restarted = await fixture.library()
+        #expect(restarted.items[0].failure?.contains("повреждено") == true)
+        #expect(restarted.items[1].failure == nil)
+        #expect(fixture.chain.value.effects.map(\.effect.name) == ["b"])
+        restarted.rename(broken, to: "новое")
+        #expect(try Data(contentsOf: description) == Data("{".utf8))
+
+        let withoutFormat = await fixture.library(EffectFormatRegistry([LUTFormat()]))
+        #expect(withoutFormat.items[1].effect.name == "b")
+        #expect(withoutFormat.items[1].failure?.contains("test.blank") == true)
+        #expect(fixture.chain.value.effects.isEmpty)
+    }
+
+    /// Описание, исправленное руками на путь наружу, файлов за папкой не читает.
+    @Test func pathsOutsideFolderAreRejected() async throws {
+        let id = UUID()
+        let folder = fixture.directory.appendingPathComponent(id.uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: fixture.directory.appendingPathComponent("secret.blank"))
+        let reference = CustomEffect.FormatReference(id: "test.blank", version: 1, files: ["blank": "../secret.blank"])
+        let effect = CustomEffect(id: id, name: "a", content: .format(reference))
+        try EffectDescription.encode(effect).write(to: folder.appendingPathComponent("effect.json"))
+        let library = await fixture.library()
+        #expect(library.items.first?.failure?.contains("Небезопасный путь") == true)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct EffectLibraryContainerTests {
+    /// Сборка приложения: зарегистрированный формат проходит от файла до кадра в камере, ядро о нём не знает.
+    /// На время снимка у Kinect включается глубина.
+    @Test func effectReachesCamera() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zorko-effects-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kinect = FakeKinect(), sink = FakeFrameSink()
+        let container = AppContainer(settings: SettingsStore(defaults: makeTestDefaults()),
+                                     permissions: PermissionsService(readCameraStatus: { .authorized }),
+                                     sink: sink, kinectDevice: kinect, makeCamera: { _ in FakeVideoSource() }, listCameras: { [] },
+                                     audio: makeTestAudio(), analyzer: nil, effectsDirectory: folder.appendingPathComponent("Effects"),
+                                     effectFormats: EffectFormatRegistry([BlankFormat()]))
+        container.start()
+        defer { container.shutdown() }
+        kinect.emit(.running)
+        let file = folder.appendingPathComponent("a.blank")
+        try Data("x".utf8).write(to: file)
+        // Кадров нет — превью на рисованном.
+        await container.effectLibrary.open([file])
+        #expect(container.effectLibrary.pending?.isTestCard == true)
+        #expect(!kinect.depthEnabled)
+        await container.effectLibrary.confirmImport()
+        #expect(container.effects.configuration.hasCustomEffects)
+        #expect(container.effects.configuration.requirements.isEmpty)
+
+        kinect.emit(VideoFrame(pixelBuffer: try SyntheticFrames.bars(width: 640, height: 480)))
+        // До кадра в камеру могла уйти заглушка, поэтому ждём белый кадр, а не любой.
+        #expect(await eventually {
+            sink.lastBuffer.flatMap { try? SyntheticFrames.pixel($0, 100, 500) } == [255, 255, 255]
+        })
+    }
+}

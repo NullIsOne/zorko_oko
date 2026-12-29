@@ -12,6 +12,16 @@ public final class OutputController {
     public private(set) var preview: CGImage?
     public private(set) var stats = FramePipeline.Stats(fps: 0, inputWidth: 0, inputHeight: 0)
 
+    /// Замер своих эффектов для отладки; nil — не меряем.
+    public private(set) var effectTimes: FramePipeline.EffectTimes?
+
+    public var measuresEffects = false {
+        didSet {
+            pipeline.measuresEffects = measuresEffects
+            effectTimes = nil
+        }
+    }
+
     public var outputFormat: OutputFormat {
         didSet {
             settings.outputFormat = outputFormat
@@ -94,6 +104,14 @@ private extension OutputController {
             Task { @MainActor in
                 if let self, self.stats != stats {
                     self.stats = stats
+                }
+            }
+        }
+        pipeline.onEffectTimes = { [weak self] times in
+            Task { @MainActor in
+                // Последний замер мог прийти уже после выключения.
+                if let self, self.measuresEffects {
+                    self.effectTimes = times
                 }
             }
         }

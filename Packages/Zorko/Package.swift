@@ -7,6 +7,8 @@ import PackageDescription
 //   ZorkoInput (+ ZorkoInputKinect), ZorkoOutput, ZorkoVision, ZorkoProcessing, ZorkoGestures — картинка,
 //   ZvonkoInput, ZvonkoProcessing, ZvonkoOutput, ZvonkoSpeech — звук; модули одного уровня друг от друга не зависят,
 //   звук не зависит от картинки и наоборот;
+//   ZorkoEffects — ядро своих эффектов (протоколы форматов, цепочка, пакет), лежит под ZorkoProcessing; каждый формат —
+//   свой модуль ZorkoEffect*, тяжёлые зависимости подключаются только к нему;
 //   ZorkoCore — общие типы, его же подключает расширение камеры.
 // SPM не даёт импортировать модуль, от которого таргет не зависит, поэтому правило проверяется при сборке.
 // Отделяемость звука дополнительно проверяет ZvonkoOnlyTests (ModuleBoundaryTests).
@@ -26,6 +28,8 @@ let package = Package(
         .library(name: "ZorkoOutput", targets: ["ZorkoOutput"]),
         .library(name: "ZorkoVision", targets: ["ZorkoVision"]),
         .library(name: "ZorkoProcessing", targets: ["ZorkoProcessing"]),
+        .library(name: "ZorkoEffects", targets: ["ZorkoEffects"]),
+        .library(name: "ZorkoEffectLUT", targets: ["ZorkoEffectLUT"]),
         .library(name: "ZorkoGestures", targets: ["ZorkoGestures"]),
         .library(name: "ZorkoApp", targets: ["ZorkoApp"]),
         .library(name: "ZvonkoInput", targets: ["ZvonkoInput"]),
@@ -53,7 +57,12 @@ let package = Package(
             linkerSettings: homebrewLib
         ),
 
-        // Уровень 2: модули одного уровня, зависят только от ZorkoCore.
+        // Ядро своих эффектов: о конкретных форматах не знает, их регистрирует ZorkoApp.
+        .target(name: "ZorkoEffects", dependencies: ["ZorkoCore"]),
+        // Форматы эффектов: каждый — свой модуль поверх ядра.
+        .target(name: "ZorkoEffectLUT", dependencies: ["ZorkoEffects"]),
+
+        // Уровень 2: модули одного уровня, зависят только от ZorkoCore (ZorkoProcessing — ещё от ядра эффектов).
         .target(name: "ZorkoInput", dependencies: ["ZorkoCore"]),
         .target(
             name: "ZorkoInputKinect",
@@ -62,7 +71,7 @@ let package = Package(
         ),
         .target(name: "ZorkoOutput", dependencies: ["ZorkoCore"]),
         .target(name: "ZorkoVision", dependencies: ["ZorkoCore"]),
-        .target(name: "ZorkoProcessing", dependencies: ["ZorkoCore"]),
+        .target(name: "ZorkoProcessing", dependencies: ["ZorkoCore", "ZorkoEffects"]),
         // Жесты: форма руки, активная зона, распознавание. Чистый Swift без Vision — всё тестируется на синтетике.
         .target(name: "ZorkoGestures", dependencies: ["ZorkoCore"]),
 
@@ -98,8 +107,8 @@ let package = Package(
         .target(
             name: "ZorkoApp",
             dependencies: ["ZorkoCore", "ZorkoInput", "ZorkoInputKinect", "ZorkoOutput", "ZorkoVision", "ZorkoProcessing",
-                           "ZorkoGestures", "ZorkoKinectDevice", "ZvonkoKit", "ZvonkoInputKinect", "ZvonkoProcessing",
-                           "ZvonkoSpeech"]
+                           "ZorkoEffects", "ZorkoEffectLUT", "ZorkoGestures", "ZorkoKinectDevice", "ZvonkoKit",
+                           "ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoSpeech"]
         ),
 
         // Фейки и синтетические кадры и звук для тестов.
@@ -113,8 +122,14 @@ let package = Package(
         .testTarget(name: "ZorkoOutputTests", dependencies: ["ZorkoOutput", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoVisionTests", dependencies: ["ZorkoVision", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoProcessingTests", dependencies: ["ZorkoProcessing", "ZorkoTestSupport"]),
+        .testTarget(name: "ZorkoEffectsTests", dependencies: ["ZorkoEffects", "ZorkoTestSupport"]),
+        // Обработчик кадра — чтобы проверять LUT на настоящем пути кадра.
+        .testTarget(name: "ZorkoEffectLUTTests", dependencies: ["ZorkoEffectLUT", "ZorkoEffects", "ZorkoProcessing", "ZorkoTestSupport"]),
         .testTarget(name: "ZorkoGesturesTests", dependencies: ["ZorkoGestures", "ZorkoTestSupport"]),
-        .testTarget(name: "ZorkoAppTests", dependencies: ["ZorkoApp", "ZorkoGestures", "ZorkoTestSupport", "ZvonkoTestSupport"]),
+        .testTarget(
+            name: "ZorkoAppTests",
+            dependencies: ["ZorkoApp", "ZorkoEffects", "ZorkoEffectLUT", "ZorkoGestures", "ZorkoTestSupport", "ZvonkoTestSupport"]
+        ),
         .testTarget(name: "ZvonkoInputTests", dependencies: ["ZvonkoInput", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoInputKinectTests", dependencies: ["ZvonkoInputKinect", "ZvonkoProcessing", "ZvonkoTestSupport"]),
         .testTarget(name: "ZvonkoProcessingTests", dependencies: ["ZvonkoProcessing", "ZvonkoTestSupport"]),

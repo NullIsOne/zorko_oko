@@ -1,6 +1,8 @@
 import Foundation
 import os
 import ZorkoCore
+import ZorkoEffectLUT
+import ZorkoEffects
 import ZorkoGestures
 import ZorkoInput
 import ZorkoInputKinect
@@ -24,6 +26,10 @@ public final class AppContainer {
     public let kinect: KinectControls
     public let output: OutputController
     public let effects: EffectsController
+    /// Библиотека своих эффектов.
+    public let effectLibrary: EffectLibrary
+    /// Снимок живого кадра: превью нового эффекта и «Кадр-образец».
+    public let frameCapturer: FrameCapturer
     /// Заглушки для звонка: «камеры нет» и «Скоро вернусь».
     public let placeholders: PlaceholderController
     /// «Скоро вернусь»: присутствие перед камерой и кнопка «Я отошёл / Я здесь».
@@ -59,6 +65,8 @@ public final class AppContainer {
                 backgroundsDirectory: URL = EffectsController.defaultBackgroundsDirectory,
                 placeholdersDirectory: URL = PlaceholderController.defaultDirectory,
                 palmItemDirectory: URL = PalmItemController.defaultDirectory,
+                effectsDirectory: URL = EffectLibrary.defaultDirectory,
+                effectFormats: EffectFormatRegistry = AppContainer.effectFormats,
                 obsFacts: (@Sendable () async -> ObsInstaller.Facts)? = nil,
                 speechModels: any SpeechModelProviding = SpeechModels.live(),
                 makeTranscriber: @escaping (SubtitleLanguage) -> any SpeechTranscribing = SubtitleController.liveTranscriber,
@@ -89,6 +97,13 @@ public final class AppContainer {
         let effects = EffectsController(store: settings, target: pipeline, kinect: kinectDevice,
                                         backgroundsDirectory: backgroundsDirectory)
         self.effects = effects
+        let frameCapturer = FrameCapturer(pipeline: pipeline, effects: effects)
+        self.frameCapturer = frameCapturer
+        effectLibrary = EffectLibrary(settings: settings, registry: effectFormats, directory: effectsDirectory,
+                                      capture: frameCapturer) { [weak effects] chain in
+            effects?.customEffects = chain
+        }
+        effectLibrary.mirrorsPreview = { [weak output] in output?.mirrorsPreview ?? false }
         let placeholders = PlaceholderController(store: settings, target: pipeline, directory: placeholdersDirectory)
         self.placeholders = placeholders
         let presence = PresenceController(target: pipeline, placeholders: placeholders, detector: detector)
@@ -161,6 +176,11 @@ public final class AppContainer {
         bind()
     }
 
+    /// Форматы своих эффектов. Новый формат — новый модуль и строка здесь.
+    public nonisolated static var effectFormats: EffectFormatRegistry {
+        EffectFormatRegistry([LUTFormat()])
+    }
+
     /// Настоящие устройства. `usesOwnExtension` — выводить в своё расширение «Zorko Camera», а не в OBS.
     public static func live(usesOwnExtension: Bool) -> AppContainer {
         let settings = SettingsStore(defaults: settingsDefaults())
@@ -200,6 +220,7 @@ public final class AppContainer {
         sources.start()
         audio.start()
         effects.startNightMonitor()
+        effectLibrary.start()
         subtitles.start()
         posture.start()
     }

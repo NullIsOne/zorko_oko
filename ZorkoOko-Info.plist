@@ -2,6 +2,46 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Эффект Zorko Oko</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>io.github.nullisone.zorkooko.effect</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.nullisone.zorkooko.effect</string>
+			<key>UTTypeDescription</key>
+			<string>Эффект Zorko Oko</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeIcons</key>
+			<dict>
+				<key>UTTypeIconText</key>
+				<string>EFFECT</string>
+			</dict>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>zorkoeffect</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Zorko Oko listens to what your Mac plays through the speakers to remove echo from the Zvonko Microphone. Nothing is recorded or saved.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
