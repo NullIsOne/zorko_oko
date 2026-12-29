@@ -199,7 +199,7 @@ public final class EffectProcessor: @unchecked Sendable {
     /// и масштаб. Растяжение vImage на процессоре стоило ~9% CPU даже без эффектов (замер 17.12).
     public func render(_ frame: VideoFrame, configuration: EffectsConfiguration, to format: OutputFormat) -> CVPixelBuffer? {
         let started = ProcessInfo.processInfo.systemUptime
-        let image = effectImage(frame, configuration: configuration)
+        let image = effectImage(frame, configuration: configuration, format: format)
         let maskReady = ProcessInfo.processInfo.systemUptime
         let output = Self.fitted(image, width: format.width, height: format.height)
         guard let buffer = pool(width: format.width, height: format.height).make() else {
@@ -223,25 +223,29 @@ public final class EffectProcessor: @unchecked Sendable {
 
     /// Кадрирование по центру до пропорций выхода и масштаб до его размера (как `FrameRenderer`, но на GPU).
     static func fitted(_ image: CIImage, width: Int, height: Int) -> CIImage {
-        let crop = FrameGeometry.aspectFillCrop(sourceWidth: Int(image.extent.width),
-                                                sourceHeight: Int(image.extent.height),
-                                                targetWidth: width, targetHeight: height)
-        guard crop.width > 0, crop.height > 0 else {
+        let flipped = visibleRect(image.extent, width: width, height: height)
+        guard flipped.width > 0, flipped.height > 0 else {
             return image
         }
-        // Core Image считает y снизу: тот же прямоугольник, отражённый по вертикали.
-        let flipped = CGRect(x: crop.minX, y: image.extent.height - crop.maxY, width: crop.width, height: crop.height)
         let cropped = image.cropped(to: flipped).transformed(by: CGAffineTransform(translationX: -flipped.minX,
                                                                                     y: -flipped.minY))
-        let scale = CGFloat(width) / crop.width
-        guard scale != 1 || CGFloat(height) != crop.height else {
+        let scale = CGFloat(width) / flipped.width
+        guard scale != 1 || CGFloat(height) != flipped.height else {
             return cropped
         }
         let lanczos = CIFilter.lanczosScaleTransform()
         lanczos.inputImage = cropped
         lanczos.scale = Float(scale)
-        lanczos.aspectRatio = Float((CGFloat(height) / crop.height) / scale)
+        lanczos.aspectRatio = Float((CGFloat(height) / flipped.height) / scale)
         return (lanczos.outputImage ?? cropped).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
+    /// Часть кадра, которая попадёт в выход: кадрирование по центру, y снизу.
+    static func visibleRect(_ extent: CGRect, width: Int, height: Int) -> CGRect {
+        let crop = FrameGeometry.aspectFillCrop(sourceWidth: Int(extent.width), sourceHeight: Int(extent.height),
+                                                targetWidth: width, targetHeight: height)
+        // Core Image считает y снизу: тот же прямоугольник, отражённый по вертикали.
+        return CGRect(x: crop.minX, y: extent.height - crop.maxY, width: crop.width, height: crop.height)
     }
 
     /// Дождаться маски, которая сейчас считается (для тестов).
@@ -324,8 +328,9 @@ private extension EffectProcessor {
         return scaled.clampedToExtent().applyingGaussianBlur(sigma: Self.featherSigma).cropped(to: extent)
     }
 
-    /// Граф Core Image кадра с эффектами (без рендера); эффекты выключены — сам кадр.
-    func effectImage(_ frame: VideoFrame, configuration: EffectsConfiguration) -> CIImage {
+    /// Граф Core Image кадра с эффектами (без рендера); эффекты выключены — сам кадр. `format` — выход, по которому
+    /// кадр потом обрежется; nil — кадр остаётся целым.
+    func effectImage(_ frame: VideoFrame, configuration: EffectsConfiguration, format: OutputFormat? = nil) -> CIImage {
         let maskSource = MaskSource(hasDepth: configuration.sourceHasDepth, isInfrared: configuration.isInfrared)
         if maskSource != lastMaskSource {
             lastMaskSource = maskSource
@@ -345,7 +350,9 @@ private extension EffectProcessor {
             return base
         }
         // Свои эффекты — поверх фона, приватности и «глаз и рта».
-        let input = EffectFrame(image: base, mask: mask, depth: frame.depth, face: frame.face, avatarRig: frame.avatarRig)
+        let visible = format.map { Self.visibleRect(base.extent, width: $0.width, height: $0.height) }
+        let input = EffectFrame(image: base, mask: mask, depth: frame.depth, face: frame.face, avatarRig: frame.avatarRig,
+                                visible: visible)
         if keepsChainInput {
             chainInput = input
         }

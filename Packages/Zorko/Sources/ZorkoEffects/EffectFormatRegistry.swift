@@ -34,24 +34,30 @@ public struct EffectFormatRegistry: Sendable {
         formats.flatMap(\.samples)
     }
 
+    /// Форматы, которые принимают файл с таким расширением: у картинки их несколько, выбирает пользователь.
+    public func formats(importing type: String) -> [any EffectFormat] {
+        formats.filter { $0.importTypes.contains(type.lowercased()) }
+    }
+
     /// Расширения файлов, допустимых внутри этого эффекта.
     public func resourceTypes(for effect: CustomEffect) throws -> Set<String> {
         Set(try effect.references.flatMap { try format($0.id).resourceTypes })
     }
 
     /// Файл пользователя → описание эффекта и его файлы (путь → данные). Расширение могут принимать несколько
-    /// форматов: берётся первый, которому файл подошёл.
-    public func importFile(_ file: EffectFile) throws -> (effect: CustomEffect, files: [String: Data]) {
+    /// форматов: берётся `formatID`, а без него — первый, которому файл подошёл.
+    public func importFile(_ file: EffectFile, as formatID: String? = nil) throws -> (effect: CustomEffect, files: [String: Data]) {
         var failure: Error = EffectError.unsupportedFile(file.type)
-        for format in formats where format.importTypes.contains(file.type) {
+        for format in formats(importing: file.type) where formatID == nil || format.id == formatID {
             do {
                 let resources = try format.resources(from: file)
-                _ = try format.load(resources.mapValues(\.data))
+                let content = try format.load(resources.mapValues(\.data))
                 let reference = CustomEffect.FormatReference(id: format.id, version: format.version,
+                                                             parameters: content.suggestedParameters,
                                                              files: resources.mapValues(\.name))
                 let files = Dictionary(resources.values.map { ($0.name, $0.data) }) { first, _ in first }
                 let name = (file.name as NSString).deletingPathExtension
-                return (CustomEffect(name: name, content: .format(reference)), files)
+                return (CustomEffect(name: name, area: format.defaultArea, content: .format(reference)), files)
             } catch {
                 failure = error
             }

@@ -20,9 +20,9 @@ struct BlankFormat: EffectFormat {
         }
     }
 
-    let id = "test.blank"
+    var id = "test.blank"
     let version = 1
-    let title = "Белый лист"
+    var title = "Белый лист"
     let importTypes = ["blank"]
 
     func resources(from file: EffectFile) throws -> [String: EffectFile] {
@@ -141,6 +141,35 @@ private final class LibraryFixture {
         await library.open([try fixture.file("empty.blank", ""), try fixture.file("b.blank")])
         #expect(library.errorMessage == "пустой файл")
         #expect(library.pending?.name == "b")
+    }
+
+    /// Файл подходит нескольким форматам: выбор меняет превью, но не имя и не лист.
+    @Test func pendingFormatCanBeChosen() async throws {
+        let library = await fixture.library(EffectFormatRegistry([BlankFormat(), BlankFormat(id: "test.second", title: "Второй")]))
+        await library.open([try fixture.file("a.blank"), try fixture.file("b.blank")])
+        library.renamePending("Лист")
+        #expect(library.pendingFormats.map(\.title) == ["Белый лист", "Второй"])
+        let id = library.pending?.id
+        #expect(library.pending?.format == "test.blank")
+        await library.choosePendingFormat("test.second")
+        #expect(library.pending?.format == "test.second")
+        #expect(library.pending?.name == "Лист")
+        #expect(library.pending?.id == id)
+        #expect(library.pending?.preview != nil)
+        await library.confirmImport()
+        #expect(library.items.first?.effect.references.map(\.id) == ["test.second"])
+        #expect(library.pending?.name == "b")
+    }
+
+    /// Формат один — выбирать нечего; у встроенного примера он тоже уже выбран.
+    @Test func noChoiceForSingleFormat() async throws {
+        let library = await fixture.library(AppContainer.effectFormats)
+        let sample = try #require(library.samples.first { $0.format == "image.texture" })
+        await library.open(sample)
+        #expect(library.pending?.format == "image.texture")
+        #expect(library.pendingFormats.isEmpty)
+        await library.confirmImport()
+        #expect(library.items.first?.effect.area == .background)
     }
 
     /// Несколько файлов сразу показываются по одному.
@@ -288,5 +317,20 @@ private final class LibraryFixture {
         #expect(await eventually {
             sink.lastBuffer.flatMap { try? SyntheticFrames.pixel($0, 100, 500) } == [255, 255, 255]
         })
+    }
+}
+
+/// Не на главном потоке: примеры LUT в отладочной сборке готовятся секунды, а другие тесты его ждут.
+@Suite struct AppEffectFormatsTests {
+    /// Все форматы приложения: id не повторяются, каждый пример открывается и переживает экспорт.
+    @Test func everySampleSurvivesExport() throws {
+        let registry = AppContainer.effectFormats
+        #expect(Set(registry.formats.map(\.id)).count == registry.formats.count)
+        #expect(Set(registry.samples.map(\.id)).count == registry.samples.count)
+        for sample in registry.samples {
+            let package = try EffectPackage.open(sample.makeFile(), registry: registry, as: sample.format).package
+            let file = EffectFile(name: "x.zorkoeffect", data: try package.archive())
+            #expect(try EffectPackage.open(file, registry: registry).package == package, "\(sample.title)")
+        }
     }
 }

@@ -48,7 +48,8 @@ struct CustomEffectsSection: View {
         } header: {
             Text("Свои эффекты")
         } footer: {
-            Text("LUT (.cube) или готовый эффект (.zorkoeffect). Применяются сверху вниз поверх фона и приватности; "
+            Text("LUT (.cube), картинка (PNG, JPEG, HEIC), набор фильтров (.json) или готовый эффект (.zorkoeffect). "
+                + "Применяются сверху вниз поверх фона и приватности; "
                 + "порядок меняется перетаскиванием")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -91,7 +92,7 @@ private extension CustomEffectsSection {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = viewModel.importTypes.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true
-        panel.message = "LUT (.cube) или эффект Zorko Oko (.zorkoeffect)"
+        panel.message = "LUT (.cube), картинка, набор фильтров (.json) или эффект Zorko Oko (.zorkoeffect)"
         guard panel.runModal() == .OK else {
             return
         }
@@ -151,8 +152,16 @@ private struct CustomEffectRow: View {
                 }
                 .pickerStyle(.segmented)
                 ForEach(loaded.parameters) { parameter in
-                    LabeledContent(parameter.title) {
-                        Slider(value: binding(parameter), in: parameter.range)
+                    if parameter.options.isEmpty {
+                        LabeledContent(parameter.title) {
+                            Slider(value: binding(parameter), in: parameter.range)
+                        }
+                    } else {
+                        Picker(parameter.title, selection: binding(parameter)) {
+                            ForEach(Array(parameter.options.enumerated()), id: \.offset) { index, option in
+                                Text(option).tag(Double(index))
+                            }
+                        }
                     }
                 }
             }
@@ -255,8 +264,17 @@ private struct EffectImportSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let problem = viewModel.pendingProblem(pending) {
-                Text(problem)
+            if !viewModel.pendingFormats.isEmpty {
+                Picker("Использовать как", selection: formatBinding) {
+                    ForEach(viewModel.pendingFormats) { format in
+                        Text(format.title).tag(format.id)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(viewModel.isImporting)
+            }
+            ForEach(warnings, id: \.self) { warning in
+                Text(warning)
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
@@ -272,6 +290,8 @@ private struct EffectImportSheet: View {
                 Button("Добавить") { viewModel.confirmImport() }
                     .keyboardShortcut(.defaultAction)
             }
+            // Пока файл открывается другим форматом, добавлять нечего.
+            .disabled(viewModel.isImporting)
         }
         .padding(16)
         .frame(width: 640)
@@ -281,6 +301,19 @@ private struct EffectImportSheet: View {
 // MARK: - Private
 
 private extension EffectImportSheet {
+    /// Чего не хватает источнику и что сказал формат (картинка уменьшена).
+    var warnings: [String] {
+        [viewModel.pendingProblem(pending)].compactMap { $0 } + pending.loaded.notices
+    }
+
+    var formatBinding: Binding<String> {
+        Binding {
+            pending.format ?? ""
+        } set: { format in
+            viewModel.choosePendingFormat(format)
+        }
+    }
+
     func side(_ title: String, _ image: CGImage?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)

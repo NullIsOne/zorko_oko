@@ -30,6 +30,7 @@ public final class CustomEffectsViewModel {
     public var errorMessage: String? { library.errorMessage }
     public var importTypes: [String] { library.importTypes }
     public var samples: [EffectSample] { library.samples }
+    public var pendingFormats: [EffectLibrary.FormatChoice] { library.pendingFormats }
     public var canGroup: Bool { library.canGroup }
 
     /// Почему эффект сейчас не виден в кадре: сломан или источнику чего-то не хватает; nil — всё в порядке.
@@ -58,6 +59,10 @@ public final class CustomEffectsViewModel {
 
     public func renamePending(_ name: String) {
         library.renamePending(name)
+    }
+
+    public func choosePendingFormat(_ format: String) {
+        Task { await library.choosePendingFormat(format) }
     }
 
     public func confirmImport() {

@@ -14,26 +14,39 @@ public struct EffectFile: Equatable, Sendable {
     public var type: String { (name as NSString).pathExtension.lowercased() }
 }
 
-/// Числовой параметр эффекта: ползунок в окне и значение в `effect.json`.
+/// Параметр эффекта: ползунок или выбор из списка в окне и число в `effect.json`.
 public struct EffectParameter: Equatable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let range: ClosedRange<Double>
     public let defaultValue: Double
+    /// Варианты списка: значение параметра — номер варианта. Пусто — ползунок.
+    public let options: [String]
 
     public init(id: String, title: String, range: ClosedRange<Double>, defaultValue: Double) {
         self.id = id
         self.title = title
         self.range = range
         self.defaultValue = defaultValue
+        options = []
     }
 
-    /// Значение в пределах ползунка; нет или не число — по умолчанию.
+    /// Выбор из списка.
+    public init(id: String, title: String, options: [String], defaultOption: Int = 0) {
+        self.id = id
+        self.title = title
+        self.options = options
+        range = 0 ... Double(max(options.count - 1, 0))
+        defaultValue = Double(defaultOption)
+    }
+
+    /// Значение в пределах ползунка (у списка — целый номер варианта); нет или не число — по умолчанию.
     public func value(in values: [String: Double]) -> Double {
         guard let value = values[id], value.isFinite else {
             return defaultValue
         }
-        return min(max(value, range.lowerBound), range.upperBound)
+        let clamped = min(max(value, range.lowerBound), range.upperBound)
+        return options.isEmpty ? clamped : clamped.rounded()
     }
 }
 
@@ -41,11 +54,14 @@ public struct EffectParameter: Equatable, Identifiable, Sendable {
 public struct EffectSample: Identifiable, Sendable {
     public let id: String
     public let title: String
+    /// Id формата, если файл с таким расширением принимают несколько; nil — первый подходящий.
+    public let format: String?
     public let makeFile: @Sendable () -> EffectFile
 
-    public init(id: String, title: String, makeFile: @escaping @Sendable () -> EffectFile) {
+    public init(id: String, title: String, format: String? = nil, makeFile: @escaping @Sendable () -> EffectFile) {
         self.id = id
         self.title = title
+        self.format = format
         self.makeFile = makeFile
     }
 }
@@ -64,6 +80,8 @@ public protocol EffectFormat: Sendable {
     var resourceTypes: [String] { get }
     var parameters: [EffectParameter] { get }
     var samples: [EffectSample] { get }
+    /// Область нового эффекта: фон-текстуре нужен фон, а не весь кадр.
+    var defaultArea: CustomEffect.Area { get }
 
     /// Файл пользователя → файлы эффекта по ролям («lut» → файл). Содержимое потом проверяет `load`.
     func resources(from file: EffectFile) throws -> [String: EffectFile]
@@ -77,6 +95,7 @@ public extension EffectFormat {
     var resourceTypes: [String] { importTypes }
     var parameters: [EffectParameter] { [] }
     var samples: [EffectSample] { [] }
+    var defaultArea: CustomEffect.Area { .frame }
 
     func upgrade(_ reference: CustomEffect.FormatReference) -> CustomEffect.FormatReference {
         var upgraded = reference
@@ -89,10 +108,16 @@ public extension EffectFormat {
 public protocol EffectContent: Sendable {
     /// Что нужно от источника. Область по маске добавляет ядро.
     var capabilities: EffectCapabilities { get }
+    /// Что сказать пользователю при импорте: например, картинка уменьшена.
+    var notices: [String] { get }
+    /// Начальные значения параметров именно для этого файла; остальные — по умолчанию.
+    var suggestedParameters: [String: Double] { get }
     /// `parameters` — все параметры формата, уже в пределах ползунков.
     func stage(parameters: [String: Double]) -> any EffectStage
 }
 
 public extension EffectContent {
     var capabilities: EffectCapabilities { [] }
+    var notices: [String] { [] }
+    var suggestedParameters: [String: Double] { [:] }
 }

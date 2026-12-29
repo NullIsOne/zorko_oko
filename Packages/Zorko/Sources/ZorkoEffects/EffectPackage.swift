@@ -17,7 +17,9 @@ public struct EffectPackage: Equatable, Sendable {
     }
 
     /// Прочитать файл с диска: `.zorkoeffect` или файл одного из форматов. Размер проверяется до чтения.
-    public static func open(_ url: URL, registry: EffectFormatRegistry) throws -> (package: EffectPackage, loaded: LoadedEffect) {
+    /// `format` — каким форматом открыть файл, если подходят несколько.
+    public static func open(_ url: URL, registry: EffectFormatRegistry, as format: String? = nil) throws
+        -> (package: EffectPackage, loaded: LoadedEffect) {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
             throw EffectError.unreadable
         }
@@ -27,16 +29,16 @@ public struct EffectPackage: Equatable, Sendable {
         guard let data = try? Data(contentsOf: url) else {
             throw EffectError.unreadable
         }
-        return try open(EffectFile(name: url.lastPathComponent, data: data), registry: registry)
+        return try open(EffectFile(name: url.lastPathComponent, data: data), registry: registry, as: format)
     }
 
-    public static func open(_ file: EffectFile, registry: EffectFormatRegistry) throws
+    public static func open(_ file: EffectFile, registry: EffectFormatRegistry, as format: String? = nil) throws
         -> (package: EffectPackage, loaded: LoadedEffect) {
         let package: EffectPackage
         if file.type == fileExtension {
             package = try EffectPackage(archive: file.data, registry: registry)
         } else {
-            let imported = try registry.importFile(file)
+            let imported = try registry.importFile(file, as: format)
             package = EffectPackage(effect: imported.effect, files: imported.files)
         }
         return (package, try package.load(registry))

@@ -11,6 +11,9 @@ struct ToneFormat: EffectFormat {
     var title = "Тон"
     var importTypes = ["tone"]
     var needs: EffectCapabilities = []
+    var defaultArea = CustomEffect.Area.frame
+    var suggested: [String: Double] = [:]
+    var notices: [String] = []
 
     var parameters: [EffectParameter] {
         [EffectParameter(id: "scale", title: "Сила", range: 0 ... 2, defaultValue: 1)]
@@ -24,7 +27,7 @@ struct ToneFormat: EffectFormat {
         guard let data = resources["tone"], let tone = Double(String(decoding: data, as: UTF8.self)) else {
             throw EffectError.invalidContent("в файле не число")
         }
-        return ToneContent(tone: tone, capabilities: needs)
+        return ToneContent(tone: tone, capabilities: needs, notices: notices, suggestedParameters: suggested)
     }
 
     /// В версии 2 сила стала вдвое меньше.
@@ -39,6 +42,8 @@ struct ToneFormat: EffectFormat {
 struct ToneContent: EffectContent {
     let tone: Double
     let capabilities: EffectCapabilities
+    let notices: [String]
+    let suggestedParameters: [String: Double]
 
     func stage(parameters: [String: Double]) -> any EffectStage {
         ToneStage(tone: tone * (parameters["scale"] ?? .nan))

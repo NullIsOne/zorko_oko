@@ -41,14 +41,18 @@ public struct EffectFrame {
     public var depth: DepthFrame?
     public var face: FaceFeatures?
     public var avatarRig: AvatarRig?
+    /// Часть кадра, которую увидят собеседники: кадр Kinect 4:3 обрезается до 16:9 уже после эффектов. Всё, что
+    /// ставится по краям и углам, считается от неё.
+    public var visible: CGRect
 
     public init(image: CIImage, mask: CIImage? = nil, depth: DepthFrame? = nil, face: FaceFeatures? = nil,
-                avatarRig: AvatarRig? = nil) {
+                avatarRig: AvatarRig? = nil, visible: CGRect? = nil) {
         self.image = image
         self.mask = mask
         self.depth = depth
         self.face = face
         self.avatarRig = avatarRig
+        self.visible = visible ?? image.extent
     }
 }
 
