@@ -46,6 +46,7 @@ struct ShaderSource: Equatable {
         struct Parameters {
         \(fields)
         };
+        \(ShaderLibrary.loopGuard)
         #line 1 "\(Self.fileName)"
         \(text)
         #line 1 "zorko"
@@ -80,6 +81,8 @@ private extension ShaderSource {
             (/\b(?:device|threadgroup|threadgroup_imageblock|ray_data|object_data)\b/, "чужая память недоступна"),
             (/\batomic\w*/, "атомарные операции недоступны"),
             (/\b(?:reinterpret_cast|asm|_Pragma)\b/, "такие приёмы не разрешены"),
+            (/\bdo\b/, "такой цикл не разрешён, есть for и while"),
+            (/\b(?i:zorko)\w*/, "имена на «zorko» заняты"),
             (/\w*__\w*/, "имена с «__» не разрешены"),
             (/\[\[|<:|%:|##/, "атрибуты и склейка имён не разрешены"),
         ]
@@ -101,16 +104,58 @@ private extension ShaderSource {
             guard directives.contains(match.1) else {
                 throw failure("«#\(match.1)» не разрешено")
             }
+            if ["define", "undef"].contains(match.1), match.2.contains(/^\s*(?:for|while)\b/) {
+                throw failure("«for» и «while» переопределять нельзя")
+            }
             if match.1 == "include", !["<metal_stdlib>", "<simd/simd.h>"].contains(match.2.trimmingCharacters(in: .whitespaces)) {
                 throw failure("подключать можно только <metal_stdlib>")
             }
         }
+        try checkRecursion(code)
         // `constant` — только для своих постоянных: указатель читал бы чужую память.
         let constants = code.matches(of: /\bconstant\b/).count
         let declarations = code.matches(of: /\bconstant\s+\w+\s+\w+\s*(?:\[[^\]]*\]\s*)*=/).count
         guard constants == declarations else {
             throw failure("«constant» годится только для постоянных: constant float3 name = …")
         }
+    }
+
+    /// Рекурсию Metal собирает, а счётчик витков её не видит. Функция не может вызвать себя, а без объявлений заранее —
+    /// и по кругу через другую.
+    static func checkRecursion(_ code: String) throws {
+        let code = code.replacing(/(?m)^[ \t]*#.*$/, with: "")
+        if let match = topLevel(code).firstMatch(of: /(?:^|[;}])\s*[\w<>,\s&*]+\s(\w+)\s*\([^()=]*\)\s*;/) {
+            throw failure("функция «\(match.1)» объявлена заранее, а нужна сразу с телом")
+        }
+        let statements: Set<Substring> = ["if", "for", "while", "switch"]
+        for match in code.matches(of: /\b(\w+)\s*\([^(){};]*\)\s*(?:const\s*)?\{/) where !statements.contains(match.1) {
+            let body = block(code[match.range.upperBound...])
+            if body.matches(of: /\b(\w+)\s*\(/).contains(where: { $0.1 == match.1 }) {
+                throw failure("функция «\(match.1)» вызывает себя, рекурсия не разрешена. Одноимённой функции дайте другое имя")
+            }
+        }
+    }
+
+    /// Код без содержимого фигурных скобок.
+    static func topLevel(_ code: String) -> String {
+        var depth = 0
+        return String(code.filter { character in
+            depth -= character == "}" ? 1 : 0
+            defer { depth += character == "{" ? 1 : 0 }
+            return depth <= 0
+        })
+    }
+
+    /// Текст до скобки, которая закрывает уже открытую.
+    static func block(_ text: Substring) -> Substring {
+        var depth = 1
+        for index in text.indices {
+            depth += text[index] == "{" ? 1 : text[index] == "}" ? -1 : 0
+            if depth == 0 {
+                return text[..<index]
+            }
+        }
+        return text
     }
 
     /// Код без комментариев; перенос строки обратной чертой склеен — иначе он прятал бы запрещённое слово.

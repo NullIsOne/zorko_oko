@@ -14,9 +14,15 @@ public struct ShaderFormat: EffectFormat {
     public let importTypes = ["metal"]
 
     private let compiler: any ShaderCompiling
+    private let trial: ShaderTrial
 
     public init(compiler: any ShaderCompiling) {
+        self.init(compiler: compiler, trial: ShaderTrial())
+    }
+
+    init(compiler: any ShaderCompiling, trial: ShaderTrial) {
         self.compiler = compiler
+        self.trial = trial
     }
 
     public var samples: [EffectSample] {
@@ -43,7 +49,10 @@ public struct ShaderFormat: EffectFormat {
         } catch let error as ShaderCompileError {
             throw EffectError.invalidContent(Self.reason(error))
         }
-        return ShaderContent(source: source, renderer: try ShaderRenderer(library: library, at: url))
+        let renderer = try ShaderRenderer(library: library, at: url)
+        // Отказ пробы — отказ загрузки: в библиотеку и в звонок такой эффект не попадёт, причина будет в окне.
+        try renderer.prove(ShaderTrial.size, trial: trial, parameters: source.parameters)
+        return ShaderContent(source: source, renderer: renderer, trial: trial)
     }
 }
 
@@ -63,17 +72,21 @@ private extension ShaderFormat {
 struct ShaderContent: EffectContent {
     let source: ShaderSource
     let renderer: ShaderRenderer
+    let trial: ShaderTrial
 
     var capabilities: EffectCapabilities { source.capabilities }
     var parameters: [EffectParameter] { source.parameters }
 
     func stage(parameters: [String: Double]) -> any EffectStage {
-        ShaderStage(renderer: renderer, values: source.parameters.map { Float($0.value(in: parameters)) })
+        ShaderStage(renderer: renderer, trial: trial, parameters: source.parameters,
+                    values: source.parameters.map { Float($0.value(in: parameters)) })
     }
 }
 
 struct ShaderStage: EffectStage {
     let renderer: ShaderRenderer
+    var trial = ShaderTrial()
+    var parameters: [EffectParameter] = []
     let values: [Float]
     let budget = EffectBudget()
 
@@ -84,6 +97,8 @@ struct ShaderStage: EffectStage {
             return frame.image
         }
         do {
+            // Кадр больше проверенного — сначала снова проба.
+            try renderer.prove(frame.image.extent.size, trial: trial, parameters: parameters)
             let result = try renderer.render(frame, values: values, time: ProcessInfo.processInfo.systemUptime)
             budget.record(result.time)
             return result.image

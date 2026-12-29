@@ -51,6 +51,12 @@ import ZorkoEffects
         ("// @slider amount Сила 0 1 0.5", "строка 2: ползунок пишется так"),
         ("// @slider amount \"Сила\" 1 0 0.5", "строка 2: у ползунка неверные пределы"),
         ("// @slider amount \"Сила\" 0 1 5", "строка 2: у ползунка неверные пределы"),
+        ("void a() { do { } while (true); }", "«do»"),
+        ("void a() { for (;;) { zorkoStep = 0; } }", "«zorkoStep»"),
+        ("#define while if", "переопределять нельзя"),
+        ("#undef for", "переопределять нельзя"),
+        ("int a(int n) { return n < 1 ? 0 : a(n - 1); }", "функция «a» вызывает себя"),
+        ("float b(float x);\nfloat a(float x) { return b(x); }\nfloat b(float x) { return a(x); }", "«b» объявлена заранее"),
         ("// @optional mask", "строка 2: необязательной бывает только глубина"),
         ("// @slider a \"А\" 0 1 0\n// @slider a \"Б\" 0 1 0", "строка 3: ползунок «a» уже есть"),
     ])
@@ -71,6 +77,9 @@ import ZorkoEffects
         // device, kernel и __имена в комментариях не мешают
         /* threadgroup
            [[position]] */
+        float wave(float x) { return sin(x); }
+        float waves(float x) { float sum = 0; for (int i = 0; i < 3; ++i) { sum += wave(x); } return sum; }
+        constant float3 sun = float3(1, 1, 0);
         void split(float x, thread float &whole) { whole = floor(x); }
         """ + "\n" + Self.body)
     }

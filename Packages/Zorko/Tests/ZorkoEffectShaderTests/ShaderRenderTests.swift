@@ -132,6 +132,57 @@ struct ShaderRenderTests {
         try expect(out, 100, 100, [0, 0, 255])
     }
 
+    /// Длинный цикл обрывается, обычные работают как написаны: `break`, `continue`, вложенные и `if` без скобок.
+    @Test func loopsAreCut() throws {
+        let loaded = try effect("""
+            int a = 0, b = 0, c = 0;
+            for (int i = 0; i < 5000; ++i) a++;
+            while (b < 3000) { b++; if (b == 2) continue; }
+            for (int i = 0; i < 10; ++i) { if (i == 5) break; for (int k = 0; k < 3; ++k) c++; }
+            if (uv.x > 9.0) for (;;) a++; else c++;
+            return float4(a == 1024 ? 1 : 0, b == 1024 ? 1 : 0, c == 16 ? 1 : 0, 1);
+            """)
+        let out = try #require(processor.process(VideoFrame(pixelBuffer: try gradient()), configuration: configuration(loaded)))
+        try expect(out, 10, 10, [255, 255, 255])
+    }
+
+    /// Не прошёл пробу — не загружается: ни в библиотеку, ни в звонок. Предел подставной, GPU не нагружается.
+    @Test func trialRefusesOnLoad() throws {
+        let format = ShaderFormat(compiler: LocalShaderCompiler(), trial: ShaderTrial(limit: 0))
+        let error = #expect(throws: EffectError.self) {
+            try format.load(["shader": Data(ShaderSample.fog.source.utf8)])
+        }
+        #expect(error?.localizedDescription.hasPrefix("Слишком медленный") == true)
+    }
+
+    /// Кадр больше проверенного — снова проба; не прошёл — кадр прежний, эффект отказал.
+    @Test func largerFrameIsProvenAgain() throws {
+        let content = try sampleRenderer(.fog)
+        let stage = ShaderStage(renderer: content.renderer, trial: ShaderTrial(limit: 0), parameters: content.parameters, values: [1, 1])
+        func apply(_ width: CGFloat, _ height: CGFloat) -> Bool {
+            let image = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: width, height: height))
+            return stage.apply(to: EffectFrame(image: image)) !== image
+        }
+        #expect(apply(1280, 720))
+        #expect(apply(640, 480))
+        #expect(stage.failure == nil)
+        #expect(!apply(1920, 1080))
+        #expect(stage.failure != nil)
+    }
+
+    /// GPU не ответил вовремя — кадра нет, и этот шейдер больше не запускается.
+    @Test func hungShaderIsNotRunAgain() throws {
+        let source = try ShaderSource(parsing: Data(ShaderSample.fog.source.utf8))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("zorko-\(UUID().uuidString).metallib")
+        let library = try LocalShaderCompiler().compile(source.program, installName: url.path)
+        let renderer = try ShaderRenderer(library: library, at: url, hangLimit: 0)
+        for _ in 0 ..< 2 {
+            #expect(throws: EffectError.invalidContent("Шейдер завис: GPU не ответил вовремя")) {
+                try renderer.render(EffectFrame(image: Self.gray), values: [1, 1], time: 0)
+            }
+        }
+    }
+
     /// Экспорт в `.zorkoeffect` и обратно.
     @Test func survivesExport() throws {
         let sample = try #require(registry.samples.first)

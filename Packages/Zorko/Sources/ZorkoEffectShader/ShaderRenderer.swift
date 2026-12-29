@@ -33,24 +33,39 @@ final class ShaderRenderer: @unchecked Sendable {
         ]))
     }()
 
+    /// Дольше кадр не ждём, с: GPU завис, а вместе с ним встал бы звонок.
+    static let hangLimit: TimeInterval = 1
+
     private static let broken = EffectError.invalidContent("Шейдер завис или сломался при рендере")
+
+    private static let hung = EffectError.invalidContent("Шейдер завис: GPU не ответил вовремя")
+
+    private struct Textures: @unchecked Sendable {
+        let all: [CVMetalTexture]
+    }
 
     private let shared: Shared
     private let pipeline: MTLComputePipelineState
+    private let hangLimit: TimeInterval
     private let lock = NSLock()
     // Под `lock`.
     private var textureCache: CVMetalTextureCache?
     private var pool: PixelBufferPool?
     private var depthTexture: MTLTexture?
+    /// Кадр такой площади уже проверен пробой.
+    private var provenPixels = 0.0
+    /// Не дождались GPU: этот шейдер больше не запускается.
+    private var isHung = false
     private let emptyDepth: MTLTexture
 
     /// `library` — собранная библиотека, `url` — путь, с которым её собирали: пока ядро связывается, файл лежит там.
-    init(library: Data, at url: URL) throws {
+    init(library: Data, at url: URL, hangLimit: TimeInterval = ShaderRenderer.hangLimit) throws {
         guard let shared = Self.shared, let emptyDepth = Self.makeDepthTexture(shared.device, width: 1, height: 1) else {
             throw EffectError.invalidContent("Этот Mac не поддерживает свои шейдеры")
         }
         self.shared = shared
         self.emptyDepth = emptyDepth
+        self.hangLimit = hangLimit
         defer { try? FileManager.default.removeItem(at: url) }
         do {
             try library.write(to: url)
@@ -68,6 +83,18 @@ final class ShaderRenderer: @unchecked Sendable {
         CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, shared.device, nil, &textureCache)
     }
 
+    /// Проба на кадрах до `size`; меньшие кадры потом не проверяются.
+    func prove(_ size: CGSize, trial: ShaderTrial, parameters: [EffectParameter]) throws {
+        let pixels = size.width * size.height
+        guard lock.withLock({ provenPixels }) < pixels else {
+            return
+        }
+        try trial.run(size, parameters: parameters) { size, values, time in
+            try render(Self.trialFrame(size), values: values, time: time).time
+        }
+        lock.withLock { provenPixels = max(provenPixels, pixels) }
+    }
+
     /// Кадр после шейдера; ждёт GPU. `values` — ползунки по порядку.
     func render(_ frame: EffectFrame, values: [Float], time: TimeInterval) throws -> (image: CIImage, time: TimeInterval) {
         try lock.withLock { try renderLocked(frame, values: values, time: time) }
@@ -83,7 +110,19 @@ private extension ShaderRenderer {
         return device.makeTexture(descriptor: descriptor)
     }
 
+    /// Кадр для пробы: слева фон, справа человек, глубина разная — шейдер пройдёт по всем своим веткам.
+    static func trialFrame(_ size: CGSize) -> EffectFrame {
+        let extent = CGRect(origin: .zero, size: size)
+        let person = CIImage(color: .white).cropped(to: CGRect(x: size.width / 2, y: 0, width: size.width / 2, height: size.height * 0.7))
+        let depth = DepthFrame(width: 64, height: 36, millimeters: (0 ..< 64 * 36).map { UInt16($0 % 64 * 80) })
+        return EffectFrame(image: CIImage(color: .gray).cropped(to: extent),
+                           mask: person.composited(over: CIImage(color: .black).cropped(to: extent)), depth: depth)
+    }
+
     func renderLocked(_ frame: EffectFrame, values: [Float], time: TimeInterval) throws -> (image: CIImage, time: TimeInterval) {
+        guard !isHung else {
+            throw Self.hung
+        }
         let extent = frame.image.extent
         let width = Int(extent.width), height = Int(extent.height)
         if pool?.width != width || pool?.height != height {
@@ -119,9 +158,18 @@ private extension ShaderRenderer {
         let group = MTLSize(width: groupWidth, height: min(max(pipeline.maxTotalThreadsPerThreadgroup / groupWidth, 1), 16), depth: 1)
         encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: group)
         encoder.endEncoding()
+        let done = DispatchSemaphore(value: 0)
+        // Текстуры живут, пока GPU не закончит, даже если мы его не дождались.
+        let textures = Textures(all: [color, mask, target])
+        commands.addCompletedHandler { _ in
+            withExtendedLifetime(textures) {}
+            done.signal()
+        }
         commands.commit()
-        commands.waitUntilCompleted()
-        withExtendedLifetime((color, mask, target)) {}
+        guard done.wait(timeout: .now() + hangLimit) == .success else {
+            isHung = true
+            throw Self.hung
+        }
         if let textureCache {
             CVMetalTextureCacheFlush(textureCache, 0)
         }

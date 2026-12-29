@@ -36,6 +36,19 @@ enum ShaderLibrary {
 
     """
 
+    /// Больше витков у цикла пользователя не бывает.
+    static let maximumLoopSteps = 1024
+
+    /// Стоит перед текстом пользователя: каждый его цикл обрывается на `maximumLoopSteps`, поэтому бесконечный цикл
+    /// не вешает GPU. Счётчик у каждого цикла свой: общего на точку кадра в Metal завести негде.
+    static let loopGuard = """
+    #include <simd/simd.h>
+    #define for(...) for (int zorkoStep = 0, zorkoOnce = 1; zorkoOnce; zorkoOnce = 0) \\
+        for (__VA_ARGS__) if (++zorkoStep > \(maximumLoopSteps)) break; else
+    #define while(...) for (; __VA_ARGS__; )
+
+    """
+
     /// Ядро: единственное, что пишет в кадр. Функция пользователя только возвращает цвет.
     static let kernel = types + """
     \(entry);
