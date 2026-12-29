@@ -16,8 +16,10 @@ struct WhiteFormat: EffectFormat {
             self
         }
 
+        /// Просил мимику, а её нет — кадр как есть, как у аватара.
         func apply(to frame: EffectFrame) -> CIImage {
-            CIImage(color: .white).cropped(to: frame.image.extent)
+            capabilities.contains(.avatarRig) && frame.avatarRig == nil
+                ? frame.image : CIImage(color: .white).cropped(to: frame.image.extent)
         }
     }
 

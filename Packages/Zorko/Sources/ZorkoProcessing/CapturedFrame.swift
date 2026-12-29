@@ -18,9 +18,12 @@ public struct CapturedFrame: @unchecked Sendable {
         guard let copy = Self.copy(frame.pixelBuffer) else {
             return nil
         }
-        self.init(frame: VideoFrame(pixelBuffer: copy, time: frame.time, depth: frame.depth, personMask: frame.personMask,
-                                    face: frame.face),
-                  configuration: configuration)
+        var captured = VideoFrame(pixelBuffer: copy, time: frame.time, depth: frame.depth, personMask: frame.personMask,
+                                  face: frame.face)
+        captured.avatarRig = frame.avatarRig
+        // На снимке аватар уже появился целиком.
+        captured.avatarRig?.opacity = 1
+        self.init(frame: captured, configuration: configuration)
     }
 
     /// Рисованный кадр, когда живого нет: серая шкала и цветные полосы, в середине «человек» телесного цвета с маской.

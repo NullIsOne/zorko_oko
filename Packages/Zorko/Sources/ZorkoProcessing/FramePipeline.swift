@@ -74,6 +74,9 @@ public final class FramePipeline: @unchecked Sendable {
     /// Замер своих эффектов, примерно 2 раза в секунду, пока включён `measuresEffects`.
     public var onEffectTimes: (@Sendable (EffectTimes) -> Void)?
 
+    /// Мимика аватара с частотой превью, пока включён `measuresEffects`; nil — лица нет или аватара в цепочке нет.
+    public var onAvatarRig: (@Sendable (AvatarRig?) -> Void)?
+
     /// Свой эффект отказал на ходу: его пора выключить и показать причину. Вызывается не на главном потоке.
     public var onEffectFailure: (@Sendable (UUID, EffectError) -> Void)? {
         get { effects.onEffectFailure }
@@ -102,6 +105,8 @@ public final class FramePipeline: @unchecked Sendable {
     static let brightnessInterval = 15
     /// Через сколько кадров мерить свои эффекты.
     static let measureInterval = 15
+    /// Сколько снимок ждёт мимику, с.
+    static let rigTimeout: TimeInterval = 0.5
 
     private let lock = NSLock()
     private let analyzer: FrameAnalyzer?
@@ -275,12 +280,14 @@ public final class FramePipeline: @unchecked Sendable {
         }
     }
 
-    /// Снимок ближайшего живого кадра с маской и глубиной, даже если эффектам они сейчас не нужны (превью нового
+    /// Снимок ближайшего живого кадра с маской, глубиной и мимикой, даже если эффектам они сейчас не нужны (превью нового
     /// эффекта, «Кадр-образец»). Маска или глубина не появились за `timeout` — снимок без них; кадров нет — nil.
     /// `completion` вызывается ровно один раз, не на главном потоке.
     public func captureFrame(timeout: TimeInterval = 2, completion: @escaping @Sendable (CapturedFrame?) -> Void) {
-        let deadline = clock() + timeout
-        lock.withLock { captures.append(CaptureRequest(deadline: deadline, completion: completion)) }
+        let now = clock()
+        let request = CaptureRequest(deadline: now + timeout, rigDeadline: now + min(Self.rigTimeout, timeout),
+                                     completion: completion)
+        lock.withLock { captures.append(request) }
     }
 
     /// Заглушка сейчас уходит в камеру.
@@ -387,6 +394,8 @@ private extension FramePipeline {
 
     struct CaptureRequest {
         let deadline: TimeInterval
+        /// Мимику ждём недолго: лица в кадре может и не быть.
+        let rigDeadline: TimeInterval
         let completion: @Sendable (CapturedFrame?) -> Void
     }
 
@@ -423,7 +432,7 @@ private extension FramePipeline {
         let wantsMouth = subtitles?.wantsMouth == true
         var requirements = configuration.requirements.union(wantsMouth ? .faceLandmarks : [])
         if capturing {
-            requirements.formUnion(configuration.maskRequirements)
+            requirements.formUnion(configuration.maskRequirements.union(.avatarRig))
         }
         reportBrightnessIfDue(input, configuration: configuration)
         let started = ProcessInfo.processInfo.systemUptime
@@ -470,6 +479,9 @@ private extension FramePipeline {
         } else if let preview {
             emitPreview(output, mirrored: preview)
         }
+        if preview != nil, let onAvatarRig, measuresEffects {
+            onAvatarRig(analyzedFrame.avatarRig)
+        }
         let now = ProcessInfo.processInfo.systemUptime
         if measuring {
             // После отправки: замер задерживает только следующий кадр.
@@ -502,10 +514,13 @@ private extension FramePipeline {
         let needed = configuration.maskRequirements
         let ready = (!needed.contains(.depth) || frame.depth != nil)
             && (!needed.contains(.personMask) || frame.personMask != nil)
+        let hasRig = frame.avatarRig != nil
+        func isFinished(_ request: CaptureRequest) -> Bool {
+            now >= request.deadline || ready && (hasRig || now >= request.rigDeadline)
+        }
         let finished = lock.withLock { () -> [CaptureRequest] in
-            let finished = captures.filter { ready || now >= $0.deadline }
-            captures.removeAll { ready || now >= $0.deadline }
-            return finished
+            defer { captures.removeAll(where: isFinished) }
+            return captures.filter(isFinished)
         }
         guard !finished.isEmpty else {
             return

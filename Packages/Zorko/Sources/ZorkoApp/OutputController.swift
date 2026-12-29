@@ -15,10 +15,14 @@ public final class OutputController {
     /// Замер своих эффектов для отладки; nil — не меряем.
     public private(set) var effectTimes: FramePipeline.EffectTimes?
 
+    /// Мимика аватара для отладки; nil — лица нет или не меряем.
+    public private(set) var avatarRig: AvatarRig?
+
     public var measuresEffects = false {
         didSet {
             pipeline.measuresEffects = measuresEffects
             effectTimes = nil
+            avatarRig = nil
         }
     }
 
@@ -112,6 +116,13 @@ private extension OutputController {
                 // Последний замер мог прийти уже после выключения.
                 if let self, self.measuresEffects {
                     self.effectTimes = times
+                }
+            }
+        }
+        pipeline.onAvatarRig = { [weak self] rig in
+            Task { @MainActor in
+                if let self, self.measuresEffects, self.avatarRig != rig {
+                    self.avatarRig = rig
                 }
             }
         }
