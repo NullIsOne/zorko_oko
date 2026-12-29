@@ -146,4 +146,24 @@ private final class LateMaskAnalyzer: FrameAnalyzer, @unchecked Sendable {
         #expect(measured.frame > 0)
         #expect(try SyntheticFrames.pixel(try #require(sink.lastBuffer), 960, 540) == [255, 255, 255])
     }
+
+    /// Мимика для отладки идёт с частотой превью и только по просьбе.
+    @Test func reportsRig() throws {
+        let time = Box<TimeInterval>(100)
+        let pipeline = FramePipeline(sink: FakeFrameSink()) { time.value }
+        let rigs = Box<[AvatarRig?]>([])
+        pipeline.onPreview = { _ in }
+        pipeline.wantsPreview = true
+        pipeline.onAvatarRig = { rig in rigs.update { $0.append(rig) } }
+        var frame = VideoFrame(pixelBuffer: try checkerFrame())
+        frame.avatarRig = AvatarRig(faceRect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2), mouthOpen: 0.7)
+        for measures in [false, true] {
+            pipeline.measuresEffects = measures
+            time.update { $0 += 1 }
+            pipeline.push(frame)
+            pipeline.waitUntilIdle()
+            #expect(rigs.value.count == (measures ? 1 : 0))
+        }
+        #expect(rigs.value.first??.mouthOpen == 0.7)
+    }
 }
